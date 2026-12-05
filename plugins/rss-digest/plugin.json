@@ -1,0 +1,46 @@
+{
+  "id": "rss-digest",
+  "name": "RSS 订阅与每日简报",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "订阅 RSS 2.0 / Atom 1.0 技术博客，定时安全拉取更新，支持 DeepSeek 生成每日精选简报，并一键存入知识库或跳转网页剪藏深读。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:write",
+    "llm:invoke",
+    "network:outbound",
+    "scheduler:register"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "refresh_interval_minutes",
+      "label": "自动拉取间隔 (分钟)",
+      "type": "number",
+      "min": 30,
+      "max": 1440,
+      "default": 360
+    },
+    {
+      "key": "max_items_per_feed",
+      "label": "单源最多保留条目数",
+      "type": "number",
+      "min": 3,
+      "max": 30,
+      "default": 10
+    },
+    {
+      "key": "ai_digest",
+      "label": "启用 DeepSeek 生成订阅精选简报",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

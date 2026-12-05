@@ -1,0 +1,37 @@
+{
+  "id": "snippet-vault",
+  "name": "命令与片段速查箱",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "个人常用命令、SQL、脚本与配置片段速查箱，支持 {{VAR_NAME}} 占位符实时替换、一键复制、使用频次排序及存入工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_language",
+      "type": "select",
+      "options": [
+        "bash",
+        "docker",
+        "sql",
+        "python",
+        "git",
+        "nginx",
+        "other"
+      ],
+      "default": "bash",
+      "label": "新建片段默认语言"
+    }
+  ]
+}

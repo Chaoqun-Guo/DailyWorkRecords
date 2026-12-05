@@ -1,0 +1,56 @@
+{
+  "id": "ocr-clipper",
+  "name": "截图 OCR 转笔记",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "上传或粘贴工作截图，自动托管原图附件，支持 OpenAI 兼容视觉模型 OCR 识别及 DeepSeek AI 结构化润色后保存为工作记录或知识文章。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:write",
+    "knowledge:write",
+    "llm:invoke",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "vision_api_url",
+      "label": "视觉模型 API 地址 (OpenAI 兼容)",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "key": "vision_api_key",
+      "label": "视觉模型 API Key",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "vision_model",
+      "label": "视觉模型名称",
+      "type": "string",
+      "default": "gpt-4o-mini"
+    },
+    {
+      "key": "default_target",
+      "label": "默认保存目标",
+      "type": "select",
+      "options": ["record", "knowledge"],
+      "default": "record"
+    },
+    {
+      "key": "ai_refine",
+      "label": "启用 DeepSeek AI 结构化润色",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

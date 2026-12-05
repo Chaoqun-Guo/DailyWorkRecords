@@ -1,0 +1,41 @@
+{
+  "id": "semantic-linker",
+  "name": "隐含语义关联推荐",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "基于本地 TF-IDF 余弦相似度与共享标签加权算法，自动扫描工作记录、知识库与问题追踪之间的隐含语义关联，支持一键写入 [[双向链接]]。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "problems:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "min_score",
+      "label": "最低相似度阈值 (%)",
+      "type": "number",
+      "min": 5,
+      "max": 95,
+      "default": 18
+    },
+    {
+      "key": "max_results",
+      "label": "最多返回推荐条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    }
+  ]
+}

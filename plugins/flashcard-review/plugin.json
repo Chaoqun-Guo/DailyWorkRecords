@@ -1,0 +1,36 @@
+{
+  "id": "flashcard-review",
+  "name": "知识闪卡间隔回顾",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "基于 SM-2 间隔重复算法自动调度知识库文章与长期记忆卡片，支持 DeepSeek 出题自测或本地要点提炼，强化长期知识留存。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "daily_limit",
+      "label": "每日推荐回顾卡片上限",
+      "type": "number",
+      "min": 1,
+      "max": 50,
+      "default": 10
+    },
+    {
+      "key": "ai_quiz",
+      "label": "启用 DeepSeek 自动出题自测",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

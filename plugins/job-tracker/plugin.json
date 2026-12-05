@@ -1,0 +1,46 @@
+{
+  "id": "job-tracker",
+  "name": "求职进程管理",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "全流程记录求职投递、笔试、各轮面试复盘与 Offer 谈判进程，支持拖拽看板流转、面试任务提醒、面经写入工作记录与 AI 面试备战清单。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:write",
+    "tasks:write",
+    "knowledge:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "target_role",
+      "type": "string",
+      "default": "",
+      "label": "默认目标岗位方向（如：后端开发 / AI 工程师）"
+    },
+    {
+      "key": "default_view",
+      "type": "select",
+      "default": "board",
+      "options": [
+        "board",
+        "list"
+      ],
+      "label": "默认视图模式（board 看板 / list 列表）"
+    },
+    {
+      "key": "auto_create_task",
+      "type": "boolean",
+      "default": true,
+      "label": "填写下一轮跟进日期时默认勾选自动创建待办任务"
+    }
+  ]
+}

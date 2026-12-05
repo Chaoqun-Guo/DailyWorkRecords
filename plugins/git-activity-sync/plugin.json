@@ -1,0 +1,52 @@
+{
+  "id": "git-activity-sync",
+  "name": "Git 提交动态转记录",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "从 GitHub / Gitea / GitLab 远程仓库或粘贴的 git log 日志提取提交动态，自动按日期与类型归类，并借助 AI 提炼为简洁工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:write",
+    "projects:read",
+    "llm:invoke",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "provider",
+      "label": "Git 托管平台类型",
+      "type": "select",
+      "options": [
+        "github",
+        "gitea",
+        "gitlab"
+      ],
+      "default": "github"
+    },
+    {
+      "key": "api_base",
+      "label": "API 基础地址",
+      "type": "string",
+      "default": "https://api.github.com"
+    },
+    {
+      "key": "api_token",
+      "label": "个人访问令牌 (PAT)",
+      "type": "secret"
+    },
+    {
+      "key": "default_repo",
+      "label": "默认仓库 (owner/repo)",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}

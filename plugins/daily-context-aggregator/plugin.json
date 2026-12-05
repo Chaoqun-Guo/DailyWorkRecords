@@ -1,0 +1,42 @@
+{
+  "id": "daily-context-aggregator",
+  "name": "每日事实流聚合",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "按日期跨工作记录、任务、问题排查与知识库自动聚合当日时间线事实流，支持 DeepSeek 润色日终小结并一键存为工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "tasks:read",
+    "problems:read",
+    "knowledge:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_record_type",
+      "label": "保存为工作记录类型",
+      "type": "select",
+      "options": [
+        "log",
+        "note"
+      ],
+      "default": "log"
+    },
+    {
+      "key": "ai_draft",
+      "label": "启用 DeepSeek 润色日终小结",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

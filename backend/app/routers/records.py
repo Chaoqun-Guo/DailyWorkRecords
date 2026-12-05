@@ -1,0 +1,159 @@
+"""Work records, Inbox, versions, and trash API routes (A-010 ~ A-022)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.auth import require_auth
+from app.database import Database, get_db
+from app.schemas.common import ok_response, paginated_data
+from app.schemas.record import (
+    RecordBatchRequest,
+    RecordClassifyRequest,
+    RecordCreate,
+    RecordUpdate,
+)
+from app.services.record_service import RecordService
+
+router = APIRouter(prefix="/api/v1/records", tags=["Records"], dependencies=[Depends(require_auth)])
+
+
+def _svc(request: Request, db: Database) -> RecordService:
+    return RecordService(db, request.app.state.settings)
+
+
+@router.post("", status_code=201)
+def create_record(
+    body: RecordCreate, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).create_record(body))
+
+
+@router.get("")
+def list_records(
+    request: Request,
+    status: str | None = None,
+    type: str | None = None,
+    project_id: str | None = None,
+    task_id: str | None = None,
+    problem_id: str | None = None,
+    tag: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    q: str | None = None,
+    sort: str = "-created_at",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items, total = _svc(request, db).list_records(
+        status=status,
+        rec_type=type,
+        project_id=project_id,
+        task_id=task_id,
+        problem_id=problem_id,
+        tag=tag,
+        start_date=start_date,
+        end_date=end_date,
+        q=q,
+        sort=sort,
+        page=page,
+        page_size=page_size,
+    )
+    return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.get("/inbox")
+def list_inbox(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items, total = _svc(request, db).list_records(status="inbox", page=page, page_size=page_size)
+    return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.get("/trash")
+def list_trash(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items, total = _svc(request, db).list_trash(page=page, page_size=page_size)
+    return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.post("/batch")
+def batch_records(
+    body: RecordBatchRequest, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).batch_action(body))
+
+
+@router.get("/{record_id}")
+def get_record(
+    record_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).get_record(record_id))
+
+
+@router.put("/{record_id}")
+def update_record(
+    record_id: str, body: RecordUpdate, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).update_record(record_id, body))
+
+
+@router.delete("/{record_id}")
+def delete_record(
+    record_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    _svc(request, db).soft_delete(record_id)
+    return ok_response(None, message="已移入回收站")
+
+
+@router.post("/{record_id}/restore")
+def restore_record(
+    record_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).restore_record(record_id))
+
+
+@router.delete("/{record_id}/permanent")
+def permanent_delete_record(
+    record_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    _svc(request, db).permanent_delete(record_id)
+    return ok_response(None, message="已彻底删除")
+
+
+@router.post("/{record_id}/classify")
+def classify_inbox_record(
+    record_id: str,
+    body: RecordClassifyRequest,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).classify_inbox(record_id, body))
+
+
+@router.get("/{record_id}/versions")
+def list_record_versions(
+    record_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    items = _svc(request, db).get_versions(record_id)
+    return ok_response({"items": items})
+
+
+@router.post("/{record_id}/versions/{version_number}/rollback")
+def rollback_record_version(
+    record_id: str,
+    version_number: int,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).rollback_version(record_id, version_number))

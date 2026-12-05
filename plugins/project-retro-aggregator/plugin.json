@@ -1,0 +1,41 @@
+{
+  "id": "project-retro-aggregator",
+  "name": "项目全景复盘",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "跨里程碑、任务、工作记录、问题故障与知识文档聚合项目全景数据，生成《项目复盘白皮书》并沉淀至知识库或工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "projects:read",
+    "records:read",
+    "tasks:read",
+    "problems:read",
+    "knowledge:read",
+    "knowledge:write",
+    "records:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_save_target",
+      "label": "复盘白皮书默认保存目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    },
+    {
+      "key": "include_open_tasks",
+      "label": "报告包含未完成遗留任务",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

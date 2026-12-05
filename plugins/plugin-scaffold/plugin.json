@@ -1,0 +1,37 @@
+{
+  "id": "plugin-scaffold",
+  "name": "插件脚手架生成器",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "可视化生成标准 DailyWorkRecords 插件工程结构、后端路由、原生 ESM 前端代码、测试用例与 ZIP 安装包。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_author",
+      "label": "默认作者署名",
+      "type": "string",
+      "default": "local"
+    },
+    {
+      "key": "default_version",
+      "label": "默认初始版本",
+      "type": "string",
+      "default": "0.1.0"
+    },
+    {
+      "key": "include_tests_by_default",
+      "label": "默认附带 pytest 测试模板",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

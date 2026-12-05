@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Worklog · 个人工作记录与知识管理系统</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("worklog_theme") || "system";
+        var mode = saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+        var resolved = mode === "system"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+          : mode;
+        document.documentElement.dataset.theme = resolved;
+        document.documentElement.dataset.themeMode = mode;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/css/variables.css" />
+  <link rel="stylesheet" href="/css/reset.css" />
+  <link rel="stylesheet" href="/css/layout.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/markdown.css" />
+  <link rel="stylesheet" href="/css/toast.css" />
+  <link rel="stylesheet" href="/css/responsive.css" />
+  <link rel="stylesheet" href="/vendor/highlight.min.css" />
+</head>
+<body>
+  <div id="app-root">
+    <!-- Top Bar -->
+    <header id="topbar" class="topbar hidden">
+      <div class="topbar-left">
+        <button id="menu-toggle-btn" class="icon-btn mobile-only" aria-label="菜单">☰</button>
+        <a href="#/dashboard" class="brand">
+          <span class="brand-icon">📓</span>
+          <span class="brand-name">Worklog</span>
+        </a>
+      </div>
+      <div class="topbar-center">
+        <div class="global-search-wrap">
+          <span class="search-icon">🔍</span>
+          <input
+            id="global-search-input"
+            type="search"
+            placeholder="全局搜索记录、任务、问题、知识… (Ctrl+K)"
+            autocomplete="off"
+          />
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="quick-record-btn" class="btn btn-primary btn-sm" title="快速记录 (Ctrl+N)">
+          + 快速记录
+        </button>
+        <button id="theme-toggle-btn" class="btn btn-ghost btn-sm" type="button" title="切换主题（跟随系统/浅色/深色）">🖥️ 跟随系统</button>
+        <a href="#/settings" id="sync-badge" class="sync-badge" title="查看同步状态">
+          <span class="sync-dot"></span>
+          <span id="sync-badge-text">本地</span>
+        </a>
+        <button id="logout-btn" class="btn btn-ghost btn-sm" title="退出登录">登出</button>
+      </div>
+    </header>
+
+    <div id="app-body" class="app-body">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar hidden">
+        <nav class="nav-list" id="nav-list">
+          <a href="#/dashboard" class="nav-item" data-route="dashboard">
+            <span class="nav-icon">🏠</span><span class="nav-label">首页概览</span>
+          </a>
+          <a href="#/notes" class="nav-item" data-route="notes">
+            <span class="nav-icon">📝</span><span class="nav-label">工作记录</span>
+          </a>
+          <a href="#/tasks" class="nav-item" data-route="tasks">
+            <span class="nav-icon">✅</span><span class="nav-label">任务管理</span>
+          </a>
+          <a href="#/projects" class="nav-item" data-route="projects">
+            <span class="nav-icon">📁</span><span class="nav-label">项目管理</span>
+          </a>
+          <a href="#/problems" class="nav-item" data-route="problems">
+            <span class="nav-icon">🎯</span><span class="nav-label">问题追踪</span>
+          </a>
+          <a href="#/reports" class="nav-item" data-route="reports">
+            <span class="nav-icon">📊</span><span class="nav-label">报告管理</span>
+          </a>
+          <a href="#/knowledge" class="nav-item" data-route="knowledge">
+            <span class="nav-icon">🧠</span><span class="nav-label">知识库</span>
+          </a>
+          <a href="#/search" class="nav-item" data-route="search">
+            <span class="nav-icon">🔍</span><span class="nav-label">全文搜索</span>
+          </a>
+          <a href="#/settings" class="nav-item" data-route="settings">
+            <span class="nav-icon">⚙️</span><span class="nav-label">系统配置</span>
+          </a>
+        </nav>
+        <div class="sidebar-footer">
+          <button id="sidebar-quick-btn" class="btn btn-primary btn-block">+ 快速记录</button>
+        </div>
+      </aside>
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+      <!-- Main Content -->
+      <main id="main-content" class="main-content"></main>
+    </div>
+
+    <!-- Bottom Status Bar -->
+    <footer id="statusbar" class="statusbar hidden">
+      <div class="statusbar-left">
+        <span id="status-sync">同步: 就绪</span>
+        <span class="sep">|</span>
+        <span id="status-save">保存状态: 已同步</span>
+      </div>
+      <div class="statusbar-right">
+        <span id="status-db">Markdown-first · SQLite FTS5</span>
+      </div>
+    </footer>
+
+    <!-- Mobile Bottom Tab Nav -->
+    <nav id="mobile-nav" class="mobile-nav hidden">
+      <a href="#/dashboard" data-route="dashboard">🏠<span>概览</span></a>
+      <a href="#/notes" data-route="notes">📝<span>记录</span></a>
+      <a href="#/tasks" data-route="tasks">✅<span>任务</span></a>
+      <a href="#/reports" data-route="reports">📊<span>报告</span></a>
+      <a href="#/knowledge" data-route="knowledge">🧠<span>知识</span></a>
+    </nav>
+
+    <!-- Mobile FAB -->
+    <button id="mobile-fab" class="mobile-fab hidden" aria-label="快速记录">+</button>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <div id="modal-root"></div>
+
+  <script src="/vendor/markdown-it.min.js"></script>
+  <script src="/vendor/dompurify.min.js"></script>
+  <script src="/vendor/highlight.min.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

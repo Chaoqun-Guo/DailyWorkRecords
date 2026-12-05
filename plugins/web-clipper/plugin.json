@@ -1,0 +1,57 @@
+{
+  "id": "web-clipper",
+  "name": "网页智能剪藏",
+  "version": "1.0.0",
+  "min_app_version": "2.0.0",
+  "description": "支持 URL 安全抓取或粘贴 HTML/文本，提取干净 Markdown 正文，可选 DeepSeek AI 提炼摘要并推荐标签后存入知识库或工作记录。",
+  "author": "Worklog Team",
+  "default_enabled": true,
+  "permissions": [
+    "records:write",
+    "knowledge:write",
+    "llm:invoke",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register",
+    "table_prefix": "plg_web_clipper_"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "ai_summarize",
+      "label": "抓取时自动调用 LLM 生成摘要与推荐标签",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "default_target",
+      "label": "默认保存目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    },
+    {
+      "key": "max_content_chars",
+      "label": "正文提取最大字符数（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "custom_user_agent",
+      "label": "抓取请求 User-Agent",
+      "type": "string",
+      "default": "WorklogWebClipper/1.0"
+    },
+    {
+      "key": "extractor_api_token",
+      "label": "可选第三方抓取服务 Token（加密托管）",
+      "type": "secret",
+      "required": false
+    }
+  ]
+}

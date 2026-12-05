@@ -1,0 +1,44 @@
+{
+  "id": "doc-importer",
+  "name": "文档批量拆解",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "纯标准库解析 .md/.txt/.html/.csv/.docx/.epub/.pdf 或粘贴正文，按标题层级自动拆解为多章节（跳过代码块内井号），可选 DeepSeek AI 补全摘要与标签后批量导入知识库或工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:write",
+    "records:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_target",
+      "label": "默认导入目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    },
+    {
+      "key": "max_sections",
+      "label": "单次最大拆解章节数",
+      "type": "number",
+      "min": 1,
+      "max": 50,
+      "default": 20
+    },
+    {
+      "key": "ai_summarize",
+      "label": "导入时用 DeepSeek 生成标签与摘要",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}

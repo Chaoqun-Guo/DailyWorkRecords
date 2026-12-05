@@ -1,0 +1,32 @@
+{
+  "id": "vault-janitor",
+  "name": "知识库健康体检与治理",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "自动诊断知识库中的悬空双向链接、无归属孤岛文档、超期未读剪藏与重复相似标签，给出健康度评分并提供一键批量治理能力。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:read",
+    "knowledge:write",
+    "records:read",
+    "problems:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "stale_unread_days",
+      "label": "超期未读剪藏判定天数",
+      "type": "number",
+      "default": 30,
+      "min": 1,
+      "max": 365
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: worklog-backend
+    restart: unless-stopped
+    ports:
+      - "${WORKLOG_PORT:-8080}:8080"
+    environment:
+      - WORKLOG_ROOT=/app/worklog
+      - WORKLOG_DATA_DIR=/app/data
+      - WORKLOG_PLUGINS_DIR=/app/plugins
+      - WORKLOG_SECRET_KEY=${WORKLOG_SECRET_KEY}
+      - WORKLOG_ADMIN_PASSWORD=${WORKLOG_ADMIN_PASSWORD}
+      - MAX_UPLOAD_SIZE=${MAX_UPLOAD_SIZE:-20971520}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - TZ=${TZ:-Asia/Shanghai}
+      - SYNC_ENABLED=${SYNC_ENABLED:-false}
+      - WEBDAV_URL=${WEBDAV_URL:-}
+      - WEBDAV_USER=${WEBDAV_USER:-}
+      - WEBDAV_PASS=${WEBDAV_PASS:-}
+      - SYNC_INTERVAL=${SYNC_INTERVAL:-300}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_API_URL=${LLM_API_URL:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+    volumes:
+      - ./worklog:/app/worklog
+      - ./data:/app/data
+      - ./plugins:/app/plugins:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/system/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  webdav:
+    image: rclone/rclone:latest
+    container_name: worklog-webdav
+    restart: unless-stopped
+    command:
+      - serve
+      - webdav
+      - /data/webdav
+      - --addr
+      - :8081
+      - --user
+      - ${WEBDAV_USER:-worklog}
+      - --pass
+      - ${WEBDAV_PASS:-worklog123}
+    volumes:
+      - ./data/webdav:/data/webdav
+    ports:
+      - "${WEBDAV_PORT:-8081}:8081"
+
+  sync:
+    build:
+      context: .
+      dockerfile: docker/sync.Dockerfile
+    container_name: worklog-sync
+    restart: unless-stopped
+    environment:
+      - WEBDAV_URL=${WEBDAV_URL:-}
+      - WEBDAV_USER=${WEBDAV_USER:-}
+      - WEBDAV_PASS=${WEBDAV_PASS:-}
+      - SYNC_INTERVAL=${SYNC_INTERVAL:-300}
+      - SYNC_ENABLED=${SYNC_ENABLED:-false}
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - ./worklog:/data/worklog:ro
+      - ./data/logs:/var/log/rclone
+    depends_on:
+      backend:
+        condition: service_healthy
+      webdav:
+        condition: service_started

@@ -1,0 +1,45 @@
+{
+  "id": "focus-timer",
+  "name": "专注番茄钟与工时",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "番茄钟倒计时专注计时、桌面快捷计时组件、今日/本周专注工时统计，支持完成时一键同步写入工作记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:write",
+    "tasks:read",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "focus_minutes",
+      "type": "number",
+      "default": 25,
+      "min": 5,
+      "max": 120,
+      "label": "默认专注时长 (分钟)"
+    },
+    {
+      "key": "break_minutes",
+      "type": "number",
+      "default": 5,
+      "min": 1,
+      "max": 45,
+      "label": "默认休息时长 (分钟)"
+    },
+    {
+      "key": "auto_save_record",
+      "type": "boolean",
+      "default": true,
+      "label": "完成专注时默认勾选同步写入工作记录"
+    }
+  ]
+}

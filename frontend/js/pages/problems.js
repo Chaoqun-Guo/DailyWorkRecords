@@ -1,0 +1,336 @@
+import { api } from "../api.js";
+import { renderKnowledgeGraph } from "../components/graph-view.js";
+import { confirmDialog, openModal } from "../components/modal.js";
+import { renderPagination } from "../components/pagination.js";
+import { emptyState, skeletonLines } from "../components/skeleton.js";
+import { showToast } from "../components/toast.js";
+import { mountEntityActions } from "../plugin-loader.js";
+import { refreshLookups, store } from "../state.js";
+import { entityHref, escapeHtml } from "../utils.js";
+
+const STATUS_ICON = { open: "🔴", investigating: "🟡", resolved: "🟢" };
+
+export async function renderProblems(container, { param }) {
+  let selectedId = param || "";
+  let filterStatus = "";
+  let page = 1;
+  const pageSize = 20;
+
+  container.innerHTML = `
+    <div class="page-header">
+      <h1 class="page-title">问题追踪</h1>
+      <div style="display:flex;gap:8px">
+        <select id="prob-status-filter" class="select" style="width:140px">
+          <option value="">全部状态</option>
+          <option value="open">待排查 open</option>
+          <option value="investigating">排查中 investigating</option>
+          <option value="resolved">已解决 resolved</option>
+        </select>
+        <button class="btn btn-primary btn-sm" id="prob-create-btn">+ 新建问题</button>
+      </div>
+    </div>
+    <div class="split-2">
+      <div>
+        <div id="prob-list-panel" class="list-panel">${skeletonLines(4)}</div>
+        <div id="prob-pagination"></div>
+      </div>
+      <div id="prob-detail-panel" class="card">${emptyState("🎯", "选择左侧问题查看详情与三段式排查记录")}</div>
+    </div>
+  `;
+
+  container.querySelector("#prob-create-btn").onclick = () => {
+    openModal({
+      title: "新建问题记录",
+      bodyHtml: `
+        <div class="form-group">
+          <label class="form-label">问题标题 *</label>
+          <input id="pm-title" class="input" placeholder="简述遇到的问题…" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">严重程度</label>
+            <select id="pm-sev" class="select">
+              <option value="low">low</option>
+              <option value="medium" selected>medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">所属项目</label>
+            <select id="pm-proj" class="select">
+              <option value="">无</option>
+              ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">问题现象</label>
+          <textarea id="pm-phenom" class="textarea" rows="3"></textarea>
+        </div>
+      `,
+      footerHtml: `<button class="btn btn-primary" id="pm-save">保存</button>`,
+      onMount: (box, close) => {
+        box.querySelector("#pm-save").onclick = async () => {
+          const title = box.querySelector("#pm-title").value.trim();
+          if (!title) return showToast("请填写问题标题", "warning");
+          const created = await api.post("/problems", {
+            title,
+            severity: box.querySelector("#pm-sev").value,
+            project_id: box.querySelector("#pm-proj").value || null,
+            phenomenon: box.querySelector("#pm-phenom").value,
+          });
+          close();
+          await refreshLookups();
+          selectedId = created.id;
+          showToast("问题已记录", "success");
+          await loadList();
+          await loadDetail(created.id);
+        };
+      },
+    });
+  };
+
+  async function loadList() {
+    const panel = container.querySelector("#prob-list-panel");
+    const pagEl = container.querySelector("#prob-pagination");
+    const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (filterStatus) qs.set("status", filterStatus);
+    const res = await api.get(`/problems?${qs.toString()}`);
+    renderPagination(pagEl, {
+      page,
+      pageSize,
+      total: res.total,
+      onPageChange: (p) => { page = p; loadList(); },
+    });
+    if (!res.items.length) {
+      panel.innerHTML = emptyState("🎯", "暂无问题记录");
+      return;
+    }
+    panel.innerHTML = res.items
+      .map(
+        (p) => `
+      <div class="list-item ${p.id === selectedId ? "selected" : ""}" data-prob-id="${p.id}">
+        <div style="display:flex;justify-content:space-between">
+          <strong>${STATUS_ICON[p.status] || ""} ${escapeHtml(p.title)}</strong>
+          <span class="badge badge-${p.severity}">${p.severity}</span>
+        </div>
+        <div style="font-size:12px;color:var(--color-text-secondary);margin-top:4px">
+          ${escapeHtml(p.project_name || "未关联项目")} · ${p.status}
+        </div>
+      </div>`
+      )
+      .join("");
+    panel.querySelectorAll("[data-prob-id]").forEach((el) => {
+      el.onclick = () => {
+        selectedId = el.dataset.probId;
+        loadList();
+        loadDetail(selectedId);
+      };
+    });
+  }
+
+  async function loadDetail(id) {
+    const detail = container.querySelector("#prob-detail-panel");
+    const [p, recChoices] = await Promise.all([
+      api.get(`/problems/${id}`),
+      api.get("/records?page_size=50"),
+    ]);
+
+    detail.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        <input id="pd-title" class="input" style="flex:1;font-weight:700" value="${escapeHtml(p.title)}" />
+        <select id="pd-status" class="select" style="width:150px">
+          <option value="open" ${p.status === "open" ? "selected" : ""}>🔴 open</option>
+          <option value="investigating" ${p.status === "investigating" ? "selected" : ""}>🟡 investigating</option>
+          <option value="resolved" ${p.status === "resolved" ? "selected" : ""}>🟢 resolved</option>
+        </select>
+        <button class="btn btn-sm" id="pd-ai-suggest">🤖 AI 分析建议</button>
+        <span id="pd-plugin-actions" style="display:contents"></span>
+        <button class="btn btn-primary btn-sm" id="pd-save">保存全部</button>
+        <button class="btn btn-sm btn-danger" id="pd-del">删除</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label">1. 问题现象</label>
+        <textarea id="pd-phenom" class="textarea" rows="4">${escapeHtml(p.phenomenon)}</textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">2. 原因分析</label>
+        <textarea id="pd-cause" class="textarea" rows="4">${escapeHtml(p.root_cause)}</textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">3. 解决方案</label>
+        <textarea id="pd-sol" class="textarea" rows="4">${escapeHtml(p.solution)}</textarea>
+      </div>
+      <div style="padding-top:10px;border-top:1px solid var(--color-border)">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <strong style="font-size:12px">关联工作记录 (${p.related_records?.length || 0})</strong>
+          <select id="pd-link-rec" class="select" style="width:220px">
+            <option value="">选择已有记录关联到此问题…</option>
+            ${recChoices.items.map((r) => `<option value="${r.id}">${escapeHtml(r.title || r.excerpt || r.record_date)}</option>`).join("")}
+          </select>
+          <button class="btn btn-sm" id="pd-link-btn">关联</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${(p.related_records || []).map((r) => `<a href="#/notes/${r.id}" class="tag-pill" style="color:var(--color-primary)">${escapeHtml(r.title || r.record_date)}</a>`).join("")}
+        </div>
+        ${
+          p.backlinks?.length
+            ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+                <strong style="font-size:12px">反向链接：</strong>
+                ${p.backlinks.map((b) => `<a href="${entityHref(b.source_type, b.source_id)}" class="tag-pill" style="color:var(--color-primary)">← ${escapeHtml(b.title)}</a>`).join("")}
+              </div>`
+            : ""
+        }
+        <details open class="local-graph-card">
+          <summary class="local-graph-header">
+            <strong>🕸️ 关系预览（1 跳图谱）</strong>
+            <a href="#/knowledge/graph?center=${encodeURIComponent(`problem:${id}`)}" class="btn btn-sm btn-ghost">在全局图谱中查看 →</a>
+          </summary>
+          <div id="pd-local-graph"></div>
+        </details>
+      </div>
+    `;
+
+    detail.querySelector("#pd-status").onchange = async (e) => {
+      await api.patch(`/problems/${id}/status`, { status: e.target.value });
+      showToast(e.target.value === "resolved" ? "问题已解决，已沉淀至知识库" : "问题状态已更新", "success");
+      loadList();
+      loadDetail(id);
+    };
+    mountEntityActions(detail.querySelector("#pd-plugin-actions"), "problem", p);
+
+    detail.querySelector("#pd-save").onclick = async () => {
+      await api.put(`/problems/${id}`, {
+        title: detail.querySelector("#pd-title").value.trim(),
+        phenomenon: detail.querySelector("#pd-phenom").value,
+        root_cause: detail.querySelector("#pd-cause").value,
+        solution: detail.querySelector("#pd-sol").value,
+      });
+      await refreshLookups();
+      showToast("问题分析已保存", "success");
+      loadList();
+    };
+
+    function appendFieldText(textareaEl, heading, items) {
+      if (!textareaEl || !items.length) return false;
+      const appended = `${heading}\n${items.map((item) => `- ${item}`).join("\n")}`;
+      const existing = textareaEl.value;
+      textareaEl.value = existing.trim()
+        ? `${existing.replace(/\s+$/, "")}\n\n${appended}`
+        : appended;
+      return true;
+    }
+
+    function openAiSuggestModal(res) {
+      const causes = Array.isArray(res.root_cause_suggestions) ? res.root_cause_suggestions : [];
+      const actions = Array.isArray(res.action_items) ? res.action_items : [];
+      const offlineBanner = !res.available
+        ? `<div class="ai-offline-banner">${escapeHtml(res.message || "当前处于离线/降级模式（未启用 LLM），以下为基于本地上下文生成的排查建议：")}</div>`
+        : "";
+      openModal({
+        title: "🤖 AI 问题分析建议",
+        bodyHtml: `
+          ${offlineBanner}
+          <div class="ai-suggest-box">
+            <div class="ai-suggest-head">
+              <strong>可能根因假设</strong>
+              <button type="button" class="btn btn-sm btn-primary" id="ai-append-cause" ${causes.length ? "" : "disabled"}>追加到原因分析</button>
+            </div>
+            <ul class="ai-suggest-list">
+              ${causes.length ? causes.map((c) => `<li>${escapeHtml(c)}</li>`).join("") : "<li>暂无根因假设建议</li>"}
+            </ul>
+          </div>
+          <div class="ai-suggest-box">
+            <div class="ai-suggest-head">
+              <strong>推荐行动项</strong>
+              <button type="button" class="btn btn-sm btn-primary" id="ai-append-sol" ${actions.length ? "" : "disabled"}>追加到解决方案</button>
+            </div>
+            <ul class="ai-suggest-list">
+              ${actions.length ? actions.map((a) => `<li>${escapeHtml(a)}</li>`).join("") : "<li>暂无行动建议</li>"}
+            </ul>
+          </div>
+        `,
+        footerHtml: `<button type="button" class="btn" id="ai-suggest-close">关闭</button>`,
+        onMount: (box, close) => {
+          box.style.maxWidth = "680px";
+          box.querySelector("#ai-suggest-close").onclick = close;
+          const appendCauseBtn = box.querySelector("#ai-append-cause");
+          appendCauseBtn.onclick = () => {
+            const causeEl = detail.querySelector("#pd-cause");
+            if (!appendFieldText(causeEl, "【AI 根因假设】", causes)) return;
+            appendCauseBtn.disabled = true;
+            appendCauseBtn.textContent = "✓ 已追加";
+            showToast("已追加到输入区，请确认后点击保存分析", "success");
+          };
+          const appendSolBtn = box.querySelector("#ai-append-sol");
+          appendSolBtn.onclick = () => {
+            const solEl = detail.querySelector("#pd-sol");
+            if (!appendFieldText(solEl, "【AI 推荐行动项】", actions)) return;
+            appendSolBtn.disabled = true;
+            appendSolBtn.textContent = "✓ 已追加";
+            showToast("已追加到输入区，请确认后点击保存分析", "success");
+          };
+        },
+      });
+    }
+
+    detail.querySelector("#pd-ai-suggest").onclick = async () => {
+      const aiBtn = detail.querySelector("#pd-ai-suggest");
+      aiBtn.disabled = true;
+      aiBtn.textContent = "分析中…";
+      try {
+        const res = await api.post(`/problems/${id}/ai-suggest`);
+        if (!aiBtn.isConnected) return;
+        openAiSuggestModal(res);
+      } catch (err) {
+        if (!aiBtn.isConnected) return;
+        showToast(err.message || "AI 分析建议获取失败", "error");
+      } finally {
+        if (!aiBtn.isConnected) return;
+        aiBtn.disabled = false;
+        aiBtn.textContent = "🤖 AI 分析建议";
+      }
+    };
+
+    detail.querySelector("#pd-link-btn").onclick = async () => {
+      const rid = detail.querySelector("#pd-link-rec").value;
+      if (!rid) return;
+      await api.put(`/records/${rid}`, { problem_id: id });
+      showToast("记录已关联到当前问题", "success");
+      loadDetail(id);
+    };
+
+    detail.querySelector("#pd-del").onclick = async () => {
+      const ok = await confirmDialog({
+        title: "删除问题",
+        message: "问题记录将移入回收站，可在回收站恢复。",
+        confirmText: "移入回收站",
+      });
+      if (!ok) return;
+      await api.del(`/problems/${id}`);
+      await refreshLookups();
+      selectedId = "";
+      detail.innerHTML = emptyState("🎯", "问题已移入回收站");
+      showToast("问题已移入回收站", "success");
+      loadList();
+    };
+
+    renderKnowledgeGraph(detail.querySelector("#pd-local-graph"), {
+      centerType: "problem",
+      centerId: id,
+      depth: 1,
+      compact: true,
+      height: 230,
+    });
+  }
+
+  container.querySelector("#prob-status-filter").onchange = (e) => {
+    filterStatus = e.target.value;
+    page = 1;
+    loadList();
+  };
+
+  await loadList();
+  if (selectedId) await loadDetail(selectedId);
+}

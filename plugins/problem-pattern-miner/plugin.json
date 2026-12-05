@@ -1,0 +1,39 @@
+{
+  "id": "problem-pattern-miner",
+  "name": "高频问题模式挖掘",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "扫描历史故障与问题记录，基于纯 Python 技术关键词提取与聚类挖掘高频复发模式，自动归纳《排查 SOP 与防呆清单》并沉淀为长期记忆。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "problems:read",
+    "knowledge:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "min_cluster_size",
+      "label": "最小聚类问题数阈值",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "default": 2
+    },
+    {
+      "key": "top_k",
+      "label": "最多展示高频模式数",
+      "type": "number",
+      "min": 1,
+      "max": 30,
+      "default": 8
+    }
+  ]
+}

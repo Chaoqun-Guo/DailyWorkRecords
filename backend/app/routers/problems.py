@@ -1,0 +1,88 @@
+"""Problem tracking API routes (A-070 ~ A-076)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.auth import require_auth
+from app.database import Database, get_db
+from app.schemas.common import ok_response, paginated_data
+from app.schemas.problem import ProblemCreate, ProblemStatusUpdate, ProblemUpdate
+from app.services.problem_service import ProblemService
+
+router = APIRouter(
+    prefix="/api/v1/problems", tags=["Problems"], dependencies=[Depends(require_auth)]
+)
+
+
+def _svc(request: Request, db: Database) -> ProblemService:
+    return ProblemService(db, request.app.state.settings)
+
+
+@router.post("", status_code=201)
+def create_problem(
+    body: ProblemCreate, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).create_problem(body))
+
+
+@router.get("")
+def list_problems(
+    request: Request,
+    status: str | None = None,
+    severity: str | None = None,
+    project_id: str | None = None,
+    q: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items, total = _svc(request, db).list_problems(
+        status=status, severity=severity, project_id=project_id, q=q, page=page, page_size=page_size
+    )
+    return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.get("/{problem_id}")
+def get_problem(problem_id: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+    return ok_response(_svc(request, db).get_problem(problem_id))
+
+
+@router.put("/{problem_id}")
+def update_problem(
+    problem_id: str, body: ProblemUpdate, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).update_problem(problem_id, body))
+
+
+@router.patch("/{problem_id}/status")
+def update_problem_status(
+    problem_id: str,
+    body: ProblemStatusUpdate,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).change_status(problem_id, body.status))
+
+
+@router.get("/{problem_id}/records")
+def get_problem_records(
+    problem_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    items, total = _svc(request, db).get_related_records(problem_id)
+    return ok_response(paginated_data(items, total, 1, 100))
+
+
+@router.delete("/{problem_id}")
+def delete_problem(problem_id: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+    _svc(request, db).soft_delete(problem_id)
+    return ok_response(None, message="问题记录已移入回收站")
+
+
+@router.post("/{problem_id}/ai-suggest")
+def ai_suggest_problem(
+    problem_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).ai_suggest(problem_id))

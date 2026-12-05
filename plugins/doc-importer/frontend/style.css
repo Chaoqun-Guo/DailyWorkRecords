@@ -1,0 +1,89 @@
+.docimp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.docimp-mode-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.docimp-warning {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning);
+  color: var(--color-text);
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+.docimp-sections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.docimp-section-item {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: var(--color-bg-secondary);
+}
+
+.docimp-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docimp-section-preview {
+  margin-top: 6px;
+  padding-left: 24px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.docimp-batch-item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.docimp-batch-item:last-child {
+  border-bottom: none;
+}
+
+.docimp-batch-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.docimp-batch-link {
+  font-size: 12px;
+  color: var(--color-primary);
+  text-decoration: none;
+  background: var(--color-primary-soft);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.docimp-batch-link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 900px) {
+  .docimp-layout {
+    grid-template-columns: 1fr;
+  }
+}

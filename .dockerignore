@@ -1,0 +1,11 @@
+.venv/
+.git/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+worklog/
+data/
+tests/
+docs/
+.DS_Store

@@ -1,0 +1,41 @@
+{
+  "id": "skill-radar-aggregator",
+  "name": "个人能力分布雷达",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "跨模块聚合工作记录、知识库、问题排查、任务与项目数据，生成纯 SVG 个人能力分布雷达图、月度产出趋势与结构分析，支持一键导出能力快照到知识库。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "knowledge:read",
+    "knowledge:write",
+    "problems:read",
+    "tasks:read",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_days",
+      "label": "默认统计窗口 (天)",
+      "type": "select",
+      "options": ["30", "90", "180", "365"],
+      "default": "90"
+    },
+    {
+      "key": "max_axes",
+      "label": "雷达图最多维度数",
+      "type": "number",
+      "min": 3,
+      "max": 10,
+      "default": 6
+    }
+  ]
+}

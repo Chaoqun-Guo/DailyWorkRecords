@@ -1,0 +1,92 @@
+"""Admin and anonymous public routes for read-only share links."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+
+from app.auth import require_auth
+from app.database import Database, get_db
+from app.schemas.common import ok_response
+from app.schemas.share import ShareCreateRequest, ShareEntityType, ShareVerifyRequest
+from app.services.share_service import ShareService
+
+admin_router = APIRouter(
+    prefix="/api/v1/shares",
+    tags=["Shares"],
+    dependencies=[Depends(require_auth)],
+)
+
+public_router = APIRouter(
+    prefix="/api/v1/public/shares",
+    tags=["PublicShares"],
+)
+
+
+def _svc(request: Request, db: Database) -> ShareService:
+    return ShareService(db, request.app.state.settings)
+
+
+@admin_router.get("")
+def list_shares(
+    request: Request,
+    entity_type: ShareEntityType | None = None,
+    entity_id: str | None = None,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """List created share links with optional entity filtering."""
+    items = _svc(request, db).list_shares(entity_type=entity_type, entity_id=entity_id)
+    return ok_response({"items": items, "total": len(items)})
+
+
+@admin_router.post("", status_code=201)
+def create_share(
+    body: ShareCreateRequest,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Create a read-only share link for a record, knowledge article, or report."""
+    return ok_response(_svc(request, db).create_share(body))
+
+
+@admin_router.delete("/inactive")
+def cleanup_inactive_shares(
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Permanently delete all revoked or expired share links."""
+    return ok_response(_svc(request, db).cleanup_inactive_shares())
+
+
+@admin_router.delete("/{share_id}")
+def revoke_or_delete_share(
+    share_id: str,
+    request: Request,
+    permanent: bool = Query(default=False),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Revoke an active share link by default, or delete it permanently when permanent=true."""
+    return ok_response(_svc(request, db).revoke_share(share_id, permanent=permanent))
+
+
+@public_router.get("/{share_code}")
+def get_public_share(
+    share_code: str,
+    request: Request,
+    x_share_token: str | None = Header(default=None, alias="X-Share-Token"),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Anonymous reader endpoint returning locked metadata or unlocked sanitized content."""
+    return ok_response(_svc(request, db).get_public_share(share_code, share_token=x_share_token))
+
+
+@public_router.post("/{share_code}/verify")
+def verify_public_share(
+    share_code: str,
+    body: ShareVerifyRequest,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Verify share password and return a 12h scoped share JWT."""
+    return ok_response(_svc(request, db).verify_public_share(share_code, body.password))

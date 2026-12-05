@@ -1,0 +1,27 @@
+# Environment & secrets
+.env
+*.env.local
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Runtime data & worklog
+worklog/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.tmp
+*.tmp.*
+
+# OS & IDE
+.DS_Store
+.vscode/
+.idea/

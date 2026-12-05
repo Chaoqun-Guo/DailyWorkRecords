@@ -1,0 +1,268 @@
+.sr-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.sr-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sr-period-note {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-bottom: 12px;
+}
+
+.sr-main-grid {
+  align-items: stretch;
+}
+
+.sr-radar-svg {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  display: block;
+  margin: 4px auto 8px;
+}
+
+.sr-grid-ring {
+  fill: none;
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.sr-spoke {
+  stroke: var(--color-border);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.sr-ring-tick {
+  fill: var(--color-text-muted);
+  font-size: 9px;
+}
+
+.sr-radar-area {
+  fill: var(--color-primary);
+  fill-opacity: 0.22;
+  stroke: var(--color-primary);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.sr-poly-stroke {
+  stroke: var(--color-primary);
+  stroke-linecap: round;
+}
+
+.sr-vertex {
+  fill: var(--color-primary);
+  stroke: var(--color-bg);
+  stroke-width: 1.5;
+}
+
+.sr-axis-label {
+  fill: var(--color-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sr-axis-score {
+  fill: var(--color-primary);
+  font-weight: 700;
+}
+
+.sr-axes-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.sr-axis-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  font-size: 11px;
+}
+
+.sr-axis-chip-name {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.sr-axis-chip-meta {
+  color: var(--color-text-muted);
+}
+
+.sr-legend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-bottom: 12px;
+}
+
+.sr-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 5px;
+}
+
+.sr-c-rec { background: #3b82f6; }
+.sr-c-know { background: #8b5cf6; }
+.sr-c-prob { background: #f59e0b; }
+.sr-c-task { background: #10b981; }
+
+.sr-bars-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-height: 195px;
+  padding: 8px 4px 4px;
+  overflow-x: auto;
+}
+
+.sr-bar-col {
+  flex: 1 0 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.sr-bar-total {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.sr-bar-track {
+  width: 24px;
+  height: 145px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--color-bg-secondary);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.sr-bar-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.sr-seg {
+  width: 100%;
+}
+
+.sr-bar-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.sr-sub-section {
+  margin-top: 12px;
+}
+
+.sr-sub-section:first-of-type {
+  margin-top: 4px;
+}
+
+.sr-sub-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-bottom: 6px;
+}
+
+.sr-dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sr-dist-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.sr-dist-name {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sr-dist-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-bg-muted);
+  overflow: hidden;
+}
+
+.sr-dist-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.sr-dist-val {
+  text-align: right;
+  font-weight: 600;
+}
+
+.sr-proj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sr-proj-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  text-decoration: none;
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.sr-proj-row:hover {
+  border-color: var(--color-primary);
+}
+
+.sr-proj-name {
+  font-weight: 600;
+}
+
+.sr-proj-nums {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.sr-empty {
+  text-align: center;
+  padding: 36px 20px;
+}

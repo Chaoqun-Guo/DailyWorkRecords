@@ -1,0 +1,46 @@
+{
+  "id": "slide-brief-exporter",
+  "name": "汇报幻灯片导出",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "将周报/日报或任意 Markdown 一键结构化为 16:9 汇报幻灯片预览稿，支持在线微调要点并导出零依赖可打印/可交互 HTML5 演示文稿。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "reports:read",
+    "projects:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "theme",
+      "label": "默认演示主题",
+      "type": "select",
+      "options": [
+        "indigo-modern",
+        "slate-minimal",
+        "dark-tech"
+      ],
+      "default": "indigo-modern"
+    },
+    {
+      "key": "presenter_name",
+      "label": "默认汇报人署名",
+      "type": "string",
+      "default": "汇报人"
+    },
+    {
+      "key": "use_ai_structuring",
+      "label": "启用 DeepSeek 智能分页排版",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

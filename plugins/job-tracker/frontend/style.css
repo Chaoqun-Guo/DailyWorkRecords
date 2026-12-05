@@ -1,0 +1,106 @@
+.jt-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.jt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.jt-board {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  align-items: flex-start;
+}
+
+.jt-col {
+  min-width: 240px;
+  width: 240px;
+  flex: 0 0 240px;
+  background: var(--color-bg-secondary, var(--color-bg-muted));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.jt-col.jt-col-over {
+  border-color: var(--color-primary);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.jt-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.jt-col-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 60px;
+}
+
+.jt-card {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.jt-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.jt-card.jt-dragging {
+  opacity: 0.45;
+}
+
+.jt-card.jt-selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.jt-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.jt-event-item {
+  border-left: 3px solid var(--color-primary);
+  padding: 8px 12px;
+  background: var(--color-bg-secondary, var(--color-bg-muted));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.jt-event-item.failed {
+  border-left-color: var(--color-danger);
+}
+
+.jt-event-item.passed {
+  border-left-color: var(--color-success);
+}
+
+@media (max-width: 960px) {
+  .jt-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

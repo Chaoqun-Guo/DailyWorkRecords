@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "unit: Pure unit tests for utilities, security, and markdown parsing",
+    "api: API schema validation, auth, permissions, and error contract tests",
+    "integration: Multi-module backend, SQLite, FTS5, and disk persistence integration tests",
+    "smoke: Fast critical-path health, auth, and frontend asset smoke checks",
+    "regression: Defect regression tests ensuring fixed bugs do not recur",
+    "system: Real Docker multi-container, WebDAV sync, and system contract tests",
+    "e2e: End-to-end multi-step business workflow tests against live deployment",
+]

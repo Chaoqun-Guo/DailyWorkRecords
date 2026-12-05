@@ -1,0 +1,41 @@
+{
+  "id": "ical-agenda",
+  "name": "日历日程与 ICS 订阅",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "将未完成到期任务与项目里程碑导出为受令牌保护的 RFC 5545 只读 ICS 日历订阅源，支持导入外部 .ics 会议日程并与当日任务同屏对齐及一键存为会议记录。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "tasks:read",
+    "projects:read",
+    "records:write",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "feed_token",
+      "label": "ICS 订阅只读访问令牌",
+      "type": "secret"
+    },
+    {
+      "key": "include_milestones",
+      "label": "ICS 订阅包含项目里程碑",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "external_ics_url",
+      "label": "外部只读日历 ICS 地址 (可选)",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}
