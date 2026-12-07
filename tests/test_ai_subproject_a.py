@@ -677,3 +677,91 @@ def test_clean_str_list_skips_none():
     ]
     assert _clean_str_list(None) == []
     assert _clean_str_list("  单条建议  ") == ["单条建议"]
+
+
+def test_system_llm_runtime_config_encryption_hydration_and_probe(
+    isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
+    """Runtime UI/API LLM settings persist encrypted in app_config, hydrate at startup, and probe cleanly."""
+    import sqlite3
+    import httpx
+    from unittest.mock import MagicMock
+    from app.main import create_app
+
+    reset_settings_cache()
+    app1 = create_app()
+    with TestClient(app1) as tc1:
+        tok = tc1.post("/api/v1/auth/login", json={"password": "test-pass-123"}).json()["data"]["access_token"]
+        hdrs = {"Authorization": f"Bearer {tok}"}
+
+        g0 = tc1.get("/api/v1/system/llm-config", headers=hdrs)
+        assert g0.status_code == 200
+        d0 = g0.json()["data"]
+        assert d0["configured"] is False
+        assert d0["key_source"] == "none"
+
+        put_res = tc1.put(
+            "/api/v1/system/llm-config",
+            headers=hdrs,
+            json={
+                "api_url": "https://api.siliconflow.cn/v1/",
+                "model": "Qwen/Qwen2.5-72B-Instruct",
+                "api_key": "sk-runtime-secret-123456",
+            },
+        )
+        assert put_res.status_code == 200
+        pd = put_res.json()["data"]
+        assert pd["configured"] is True
+        assert pd["key_source"] == "database"
+        assert pd["has_db_key"] is True
+        assert pd["api_url"] == "https://api.siliconflow.cn/v1"
+        assert pd["model"] == "Qwen/Qwen2.5-72B-Instruct"
+        assert "123456" not in pd["api_key_masked"]
+
+        # Verify raw DB stores enc_v1 ciphertext rather than plaintext key
+        with sqlite3.connect(isolated_env["data"] / "worklog.db") as conn:
+            row = conn.execute("SELECT value FROM app_config WHERE key = 'system:llm_config'").fetchone()
+        assert row is not None
+        assert "sk-runtime-secret-123456" not in row[0]
+        assert "enc_v1$" in row[0]
+
+        # Probe connectivity endpoint with mocked httpx.post
+        captured: dict[str, object] = {}
+
+        def fake_probe(url: str, *, headers: dict, json: dict, timeout: float):
+            captured["url"] = url
+            captured["auth"] = headers.get("Authorization")
+            captured["model"] = json.get("model")
+            resp = MagicMock()
+            resp.raise_for_status.return_value = None
+            resp.json.return_value = {"choices": [{"message": {"content": "OK"}}]}
+            return resp
+
+        monkeypatch.setattr(httpx, "post", fake_probe)
+        probe_res = tc1.post("/api/v1/system/llm-config/test", headers=hdrs, json={})
+        assert probe_res.status_code == 200
+        pr = probe_res.json()["data"]
+        assert pr["ok"] is True
+        assert pr["reply"] == "OK"
+        assert captured["url"] == "https://api.siliconflow.cn/v1/chat/completions"
+        assert captured["auth"] == "Bearer sk-runtime-secret-123456"
+        assert captured["model"] == "Qwen/Qwen2.5-72B-Instruct"
+
+    # Restart simulation: fresh create_app() hydrates persisted encrypted LLM config
+    reset_settings_cache()
+    app2 = create_app()
+    with TestClient(app2) as tc2:
+        tok2 = tc2.post("/api/v1/auth/login", json={"password": "test-pass-123"}).json()["data"]["access_token"]
+        hdrs2 = {"Authorization": f"Bearer {tok2}"}
+
+        g2 = tc2.get("/api/v1/system/llm-config", headers=hdrs2)
+        assert g2.status_code == 200
+        d2 = g2.json()["data"]
+        assert d2["configured"] is True
+        assert d2["key_source"] == "database"
+        assert d2["model"] == "Qwen/Qwen2.5-72B-Instruct"
+
+        clr = tc2.put("/api/v1/system/llm-config", headers=hdrs2, json={"clear_api_key": True})
+        assert clr.status_code == 200
+        assert clr.json()["data"]["configured"] is False
+        assert clr.json()["data"]["has_db_key"] is False

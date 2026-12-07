@@ -36,6 +36,20 @@
       "label": "报告包含未完成遗留任务",
       "type": "boolean",
       "default": true
+    },
+    {
+      "key": "max_items_per_section",
+      "label": "白皮书各分类最多展示条目数（0 表示全部展示）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 复盘最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
     }
   ]
 }

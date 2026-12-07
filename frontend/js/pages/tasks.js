@@ -4,7 +4,7 @@ import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { refreshLookups, store } from "../state.js";
-import { debounce, escapeHtml } from "../utils.js";
+import { debounce, escapeHtml, formatTimeShort } from "../utils.js";
 
 const STATUS_LABELS = {
   todo: "待办",
@@ -14,10 +14,14 @@ const STATUS_LABELS = {
 };
 
 export async function renderTasks(container) {
-  let currentView = "kanban"; // kanban | list | today | overdue
+  let currentView = "kanban"; // kanban | list | today | overdue | history
   let filterProject = "";
   let filterPriority = "";
+  let filterStatus = "";
+  let filterDueAfter = "";
+  let filterDueBefore = "";
   let filterQ = "";
+  let sortBy = "priority";
   let page = 1;
   const pageSize = 50;
 
@@ -25,26 +29,57 @@ export async function renderTasks(container) {
     <div class="page-header">
       <h1 class="page-title">任务管理</h1>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input id="task-q-filter" class="input" style="width:150px" placeholder="搜索任务…" />
-        <select id="task-prio-filter" class="select" style="width:110px">
-          <option value="">全部优先级</option>
-          <option value="P0">P0</option>
-          <option value="P1">P1</option>
-          <option value="P2">P2</option>
-          <option value="P3">P3</option>
-        </select>
-        <select id="task-proj-filter" class="select" style="width:140px">
-          <option value="">全部项目</option>
-          ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
-        </select>
         <div class="tabs" style="margin:0;border:none">
           <button class="tab-btn active" data-tview="kanban">看板</button>
           <button class="tab-btn" data-tview="list">列表</button>
           <button class="tab-btn" data-tview="today">今日待办</button>
           <button class="tab-btn" data-tview="overdue">逾期任务</button>
+          <button class="tab-btn" data-tview="history">🏁 历史任务</button>
         </div>
         <button class="btn btn-primary btn-sm" id="task-create-btn">+ 新建任务</button>
       </div>
+    </div>
+    <div class="task-filter-bar" id="task-filter-bar" role="search" aria-label="任务筛选与排序">
+      <input id="task-q-filter" type="search" class="input task-filter-search" placeholder="搜索任务标题或描述…" aria-label="搜索任务" />
+      <select id="task-status-filter" class="select select-sm task-filter-select" aria-label="按任务状态筛选">
+        <option value="">全部状态</option>
+        <option value="todo">待办</option>
+        <option value="doing">进行中</option>
+        <option value="done">已完成</option>
+        <option value="cancelled">已取消</option>
+      </select>
+      <select id="task-prio-filter" class="select select-sm task-filter-select" aria-label="按优先级筛选">
+        <option value="">全部优先级</option>
+        <option value="P0">P0</option>
+        <option value="P1">P1</option>
+        <option value="P2">P2</option>
+        <option value="P3">P3</option>
+      </select>
+      <select id="task-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
+        <option value="">全部项目</option>
+        ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
+      </select>
+      <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-secondary)">
+        <span>截止</span>
+        <input id="task-due-after" type="date" class="input task-filter-date" aria-label="截止日期起" />
+        <span>至</span>
+        <input id="task-due-before" type="date" class="input task-filter-date" aria-label="截止日期止" />
+      </span>
+      <select id="task-sort-filter" class="select select-sm task-filter-select" aria-label="任务排序方式">
+        <option value="priority">排序：优先级优先</option>
+        <option value="due_date">排序：截止时间 ↑</option>
+        <option value="-due_date">排序：截止时间 ↓</option>
+        <option value="-created_at">排序：最新创建</option>
+        <option value="created_at">排序：最早创建</option>
+        <option value="-completed_at">排序：最近完成</option>
+      </select>
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:8px">
+        <span id="task-filter-count" style="font-size:12px;color:var(--color-text-muted);white-space:nowrap">加载中…</span>
+        <button type="button" id="task-filter-reset" class="btn btn-sm" disabled>↺ 清空筛选</button>
+      </span>
+    </div>
+    <div id="task-history-banner" class="card hidden" style="margin-bottom:10px;padding:8px 12px;font-size:12px;color:var(--color-text-secondary)">
+      🏁 <strong>历史任务归档区</strong>：自动收纳「已超过截止日期」且状态为「已完成」的任务，保持当前看板清爽；如需重启跟进可点击「重新打开」。
     </div>
     <div id="tasks-view-body">${skeletonLines(4)}</div>
     <div id="tasks-pagination"></div>
@@ -165,27 +200,92 @@ export async function renderTasks(container) {
     });
   }
 
+  const statusFilterEl = container.querySelector("#task-status-filter");
+  const countEl = container.querySelector("#task-filter-count");
+  const resetBtnEl = container.querySelector("#task-filter-reset");
+  const historyBannerEl = container.querySelector("#task-history-banner");
+
+  function hasActiveTaskFilters() {
+    const defaultSort = currentView === "history" ? "-completed_at" : "priority";
+    return Boolean(
+      filterProject ||
+        filterPriority ||
+        filterStatus ||
+        filterDueAfter ||
+        filterDueBefore ||
+        filterQ ||
+        sortBy !== defaultSort
+    );
+  }
+
+  function syncTaskFilterControls() {
+    if (statusFilterEl) {
+      const fixedStatusView = currentView === "history" || currentView === "overdue";
+      statusFilterEl.disabled = fixedStatusView;
+      statusFilterEl.title = fixedStatusView
+        ? currentView === "history"
+          ? "历史任务视图固定仅显示已完成任务"
+          : "逾期视图仅统计待办/进行中任务"
+        : "";
+    }
+    if (historyBannerEl) {
+      historyBannerEl.classList.toggle("hidden", currentView !== "history");
+    }
+    if (resetBtnEl) {
+      resetBtnEl.disabled = !hasActiveTaskFilters();
+    }
+  }
+
+  let loadSeq = 0;
+
   async function loadTasks() {
+    const mySeq = ++loadSeq;
     const body = container.querySelector("#tasks-view-body");
     const pagEl = container.querySelector("#tasks-pagination");
     pagEl.innerHTML = "";
+    syncTaskFilterControls();
     try {
       let items = [];
       let total = 0;
+      const commonQs = new URLSearchParams();
+      if (filterProject) commonQs.set("project_id", filterProject);
+      if (filterPriority) commonQs.set("priority", filterPriority);
+      if (filterStatus && currentView !== "history" && currentView !== "overdue") {
+        commonQs.set("status", filterStatus);
+      }
+      if (filterDueAfter) commonQs.set("due_after", filterDueAfter);
+      if (filterDueBefore) commonQs.set("due_before", filterDueBefore);
+      if (filterQ) commonQs.set("q", filterQ);
+
       if (currentView === "today") {
-        const res = await api.get("/tasks/today");
+        if (sortBy && sortBy !== "priority") commonQs.set("sort", sortBy);
+        const res = await api.get(`/tasks/today?${commonQs.toString()}`);
         items = res.items;
         total = res.total;
       } else if (currentView === "overdue") {
-        const res = await api.get("/tasks/overdue");
+        if (sortBy && sortBy !== "priority") commonQs.set("sort", sortBy);
+        const res = await api.get(`/tasks/overdue?${commonQs.toString()}`);
         items = res.items;
         total = res.total;
+      } else if (currentView === "history") {
+        commonQs.set("page", String(page));
+        commonQs.set("page_size", String(pageSize));
+        commonQs.set("sort", sortBy || "-completed_at");
+        const res = await api.get(`/tasks/history?${commonQs.toString()}`);
+        items = res.items;
+        total = res.total;
+        renderPagination(pagEl, {
+          page,
+          pageSize,
+          total,
+          onPageChange: (p) => { page = p; loadTasks(); },
+        });
       } else {
-        const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-        if (filterProject) qs.set("project_id", filterProject);
-        if (filterPriority) qs.set("priority", filterPriority);
-        if (filterQ) qs.set("q", filterQ);
-        const res = await api.get(`/tasks?${qs.toString()}`);
+        commonQs.set("scope", "active");
+        commonQs.set("page", String(page));
+        commonQs.set("page_size", String(pageSize));
+        commonQs.set("sort", sortBy || "priority");
+        const res = await api.get(`/tasks?${commonQs.toString()}`);
         items = res.items;
         total = res.total;
         if (currentView === "list") {
@@ -198,8 +298,17 @@ export async function renderTasks(container) {
         }
       }
 
+      if (mySeq !== loadSeq || !body.isConnected) return;
+      if (countEl) countEl.textContent = `共 ${total} 项`;
+
       if (!items.length) {
-        body.innerHTML = emptyState("📋", currentView === "overdue" ? "太棒了，当前没有逾期任务！" : "暂无匹配任务");
+        const emptyText =
+          currentView === "overdue"
+            ? "太棒了，当前没有逾期任务！"
+            : currentView === "history"
+              ? "暂无超过截止日期的已完成历史任务"
+              : "暂无匹配任务";
+        body.innerHTML = emptyState("📋", emptyText);
         return;
       }
 
@@ -259,30 +368,44 @@ export async function renderTasks(container) {
           });
         });
       } else {
+        const isHistory = currentView === "history";
         body.innerHTML = `
           <div class="card table-wrap">
             <table class="table">
               <thead>
-                <tr><th>标题</th><th>状态</th><th>优先级</th><th>项目</th><th>截止日期</th><th>操作</th></tr>
+                <tr>
+                  <th>标题</th>
+                  <th>状态</th>
+                  <th>优先级</th>
+                  <th>项目</th>
+                  <th>截止日期</th>
+                  ${isHistory ? "<th>完成时间</th>" : ""}
+                  <th>操作</th>
+                </tr>
               </thead>
               <tbody>
                 ${items
                   .map(
                     (t) => `
-                  <tr>
+                  <tr data-task-row-id="${t.id}">
                     <td>
                       <strong>${escapeHtml(t.title)}</strong>
-                      ${t.overdue_days > 0 ? `<span class="badge badge-danger">逾期 ${t.overdue_days}天</span>` : ""}
+                      ${!isHistory && t.overdue_days > 0 ? `<span class="badge badge-danger">逾期 ${t.overdue_days}天</span>` : ""}
+                      ${isHistory ? `<span class="badge">已归档</span>` : ""}
                     </td>
                     <td>
-                      <select class="select" style="width:110px" data-status-sel="${t.id}">
+                      <select class="select select-sm" style="width:110px" data-status-sel="${t.id}">
                         ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}" ${t.status === k ? "selected" : ""}>${v}</option>`).join("")}
                       </select>
                     </td>
                     <td><span class="badge badge-${t.priority.toLowerCase()}">${t.priority}</span></td>
                     <td>${escapeHtml(t.project_name || "-")}</td>
                     <td>${escapeHtml(t.due_date || "-")}</td>
-                    <td><button class="btn btn-sm" data-edit-task="${t.id}">编辑</button></td>
+                    ${isHistory ? `<td style="font-size:12px;color:var(--color-text-secondary)">${escapeHtml(t.completed_at ? formatTimeShort(t.completed_at) : "-")}</td>` : ""}
+                    <td style="white-space:nowrap">
+                      ${isHistory ? `<button class="btn btn-sm" data-reopen-task="${t.id}" title="重新打开并回到活跃看板">↺ 重新打开</button> ` : ""}
+                      <button class="btn btn-sm" data-edit-task="${t.id}">编辑</button>
+                    </td>
                   </tr>`
                   )
                   .join("")}
@@ -294,6 +417,13 @@ export async function renderTasks(container) {
           sel.onchange = async () => {
             await api.patch(`/tasks/${sel.dataset.statusSel}/status`, { status: sel.value });
             showToast("状态已更新", "success");
+            loadTasks();
+          };
+        });
+        body.querySelectorAll("[data-reopen-task]").forEach((btn) => {
+          btn.onclick = async () => {
+            await api.patch(`/tasks/${btn.dataset.reopenTask}/status`, { status: "todo" });
+            showToast("任务已重新打开并恢复到活跃看板", "success");
             loadTasks();
           };
         });
@@ -312,14 +442,53 @@ export async function renderTasks(container) {
   container.querySelector("#task-create-btn").onclick = () => openTaskModal();
   container.querySelector("#task-proj-filter").onchange = (e) => { filterProject = e.target.value; page = 1; loadTasks(); };
   container.querySelector("#task-prio-filter").onchange = (e) => { filterPriority = e.target.value; page = 1; loadTasks(); };
+  container.querySelector("#task-status-filter").onchange = (e) => { filterStatus = e.target.value; page = 1; loadTasks(); };
+  container.querySelector("#task-due-after").onchange = (e) => { filterDueAfter = e.target.value; page = 1; loadTasks(); };
+  container.querySelector("#task-due-before").onchange = (e) => { filterDueBefore = e.target.value; page = 1; loadTasks(); };
+  container.querySelector("#task-sort-filter").onchange = (e) => { sortBy = e.target.value || "priority"; page = 1; loadTasks(); };
   container.querySelector("#task-q-filter").addEventListener("input", debounce((e) => {
     filterQ = e.target.value.trim();
     page = 1;
     loadTasks();
   }, 300));
+  container.querySelector("#task-q-filter").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      filterQ = e.target.value.trim();
+      page = 1;
+      loadTasks();
+    }
+  });
+  container.querySelector("#task-filter-reset").onclick = () => {
+    filterProject = "";
+    filterPriority = "";
+    filterStatus = "";
+    filterDueAfter = "";
+    filterDueBefore = "";
+    filterQ = "";
+    sortBy = currentView === "history" ? "-completed_at" : "priority";
+    container.querySelector("#task-q-filter").value = "";
+    container.querySelector("#task-proj-filter").value = "";
+    container.querySelector("#task-prio-filter").value = "";
+    container.querySelector("#task-status-filter").value = "";
+    container.querySelector("#task-due-after").value = "";
+    container.querySelector("#task-due-before").value = "";
+    container.querySelector("#task-sort-filter").value = sortBy;
+    page = 1;
+    loadTasks();
+  };
   container.querySelectorAll("[data-tview]").forEach((btn) => {
     btn.onclick = () => {
+      const prevView = currentView;
       currentView = btn.dataset.tview;
+      if (currentView === "history" && prevView !== "history" && sortBy === "priority") {
+        sortBy = "-completed_at";
+        container.querySelector("#task-sort-filter").value = sortBy;
+      } else if (prevView === "history" && currentView !== "history" && sortBy === "-completed_at") {
+        sortBy = "priority";
+        container.querySelector("#task-sort-filter").value = sortBy;
+      }
+      page = 1;
       container.querySelectorAll("[data-tview]").forEach((b) => b.classList.toggle("active", b === btn));
       loadTasks();
     };

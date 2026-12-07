@@ -9,7 +9,13 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from app.auth import require_auth
 from app.database import Database, get_db
 from app.schemas.common import ok_response
-from app.schemas.share import ShareCreateRequest, ShareEntityType, ShareVerifyRequest
+from app.schemas.share import (
+    ShareBatchRequest,
+    ShareCreateRequest,
+    ShareEntityType,
+    ShareStatusFilter,
+    ShareVerifyRequest,
+)
 from app.services.share_service import ShareService
 
 admin_router = APIRouter(
@@ -33,11 +39,32 @@ def list_shares(
     request: Request,
     entity_type: ShareEntityType | None = None,
     entity_id: str | None = None,
+    status: ShareStatusFilter | None = None,
+    has_password: bool | None = None,
+    q: str | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    """List created share links with optional entity filtering."""
-    items = _svc(request, db).list_shares(entity_type=entity_type, entity_id=entity_id)
+    """List created share links with optional entity, status, password, and keyword filters."""
+    items = _svc(request, db).list_shares(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        status=status,
+        has_password=has_password,
+        q=q,
+    )
     return ok_response({"items": items, "total": len(items)})
+
+
+@admin_router.post("/batch")
+def batch_shares(
+    body: ShareBatchRequest,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Batch revoke or permanently delete selected share links."""
+    res = _svc(request, db).batch_action(body.ids, body.action)
+    verb = "吊销" if body.action == "revoke" else "永久删除"
+    return ok_response(res, message=f"已批量{verb} {res['affected']} 条分享链接")
 
 
 @admin_router.post("", status_code=201)

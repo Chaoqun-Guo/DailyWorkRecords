@@ -98,6 +98,22 @@ def invalidate_tokens(db: Database, settings: Settings) -> int:
         return new_ver
 
 
+def verify_admin_password(db: Database, settings: Settings, password: str) -> bool:
+    """Verify the admin password for high-risk confirmations without issuing or rotating tokens."""
+    ensure_auth_initialized(db, settings)
+    with db.read_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM app_config WHERE key = 'admin_password_hash'"
+        ).fetchone()
+    if row is None or not verify_password(password, row["value"]):
+        logger.warning(
+            "High-risk admin password verification failed",
+            extra={"data": {"action": "verify_password_failed"}},
+        )
+        raise AppError("E-1004", "管理员密码校验失败", status_code=400)
+    return True
+
+
 def change_admin_password(
     db: Database, settings: Settings, old_password: str, new_password: str
 ) -> None:

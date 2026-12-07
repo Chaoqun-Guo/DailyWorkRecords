@@ -123,8 +123,13 @@ def _call_vision_ocr(
             },
         ],
         "temperature": 0.1,
-        "max_tokens": 2048,
     }
+    try:
+        ocr_vis_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+    except (TypeError, ValueError):
+        ocr_vis_tok = 0
+    if ocr_vis_tok > 0:
+        payload["max_tokens"] = ocr_vis_tok
 
     try:
         with httpx.Client(follow_redirects=False, timeout=VISION_TIMEOUT) as client:
@@ -303,6 +308,10 @@ def register(ctx: PluginContext) -> None:
         if want_ai and raw_ocr_text:
             llm = ctx.llm
             if llm.is_configured():
+                try:
+                    ocr_ref_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+                except (TypeError, ValueError):
+                    ocr_ref_tok = 0
                 res = llm.chat(
                     [
                         {
@@ -320,7 +329,7 @@ def register(ctx: PluginContext) -> None:
                         },
                     ],
                     temperature=0.2,
-                    max_tokens=1500,
+                    max_tokens=(ocr_ref_tok if ocr_ref_tok > 0 else None),
                     timeout=30.0,
                 )
                 if res["available"] and res["content"]:
@@ -434,8 +443,11 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/history")
     def list_history() -> dict[str, Any]:
-        items = _load_history(ctx)
-        return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+        raw_items = _load_history(ctx)
+        active_items, persist_kept = ctx.filter_active_history(raw_items)
+        if len(persist_kept) != len(raw_items):
+            _save_history(ctx, persist_kept)
+        return {"code": 0, "message": "ok", "data": {"items": active_items, "total": len(active_items)}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:

@@ -9,13 +9,26 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
-from app.auth import authenticate_user, change_admin_password, invalidate_tokens, require_auth
+from app.auth import (
+    authenticate_user,
+    change_admin_password,
+    invalidate_tokens,
+    require_auth,
+    verify_admin_password,
+)
 from app.config import Settings, request_id_ctx
 from app.database import Database, get_db
 from app.schemas.auth import ChangePasswordRequest, LoginRequest
 from app.schemas.common import ok_response
 from app.services.integrity_service import IntegrityService
+from app.services.llm_service import (
+    get_llm_runtime_config,
+    test_llm_connection,
+    update_llm_runtime_config,
+)
+from app.services.system_init_service import InitResourceId, SystemInitService
 from app.utils.security_utils import mask_secret
 from app.utils.time_utils import now_iso
 
@@ -99,6 +112,22 @@ def change_password(
     return ok_response(None, message="密码已修改，请重新登录")
 
 
+class VerifyPasswordRequest(BaseModel):
+    password: str
+
+
+@router.post("/auth/verify-password")
+def verify_password_endpoint(
+    body: VerifyPasswordRequest,
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Verify admin password for high-risk dual confirmation dialogs."""
+    verify_admin_password(db, request.app.state.settings, body.password)
+    return ok_response({"verified": True})
+
+
 @router.get("/system/config")
 def get_system_config(
     request: Request,
@@ -139,3 +168,103 @@ def integrity_check(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     return ok_response(IntegrityService(db, request.app.state.settings).check())
+
+
+@router.get("/system/initialize/preview")
+def system_initialize_preview(
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Preview selectable system resources and current item counts before initialization."""
+    return ok_response(SystemInitService(db, request.app.state.settings).preview())
+
+
+@router.post("/system/initialize")
+def system_initialize(
+    body: SystemInitializeRequest,
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Selectively initialize checked system resources across SQLite and disk."""
+    settings: Settings = request.app.state.settings
+    if body.confirm_text is not None and body.confirm_text.strip() != "INIT":
+        from app.exceptions import AppError
+
+        raise AppError("E-3001", "二次确认关键词必须为 INIT", status_code=400)
+    if body.admin_password is not None:
+        verify_admin_password(db, settings, body.admin_password)
+    plugin_manager = getattr(request.app.state, "plugin_manager", None)
+    res = SystemInitService(db, settings).initialize(
+        list(body.resources), plugin_manager=plugin_manager
+    )
+    return ok_response(res, message=f"已完成 {len(res['initialized'])} 项资源初始化")
+
+
+class LLMConfigUpdateRequest(BaseModel):
+    api_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+
+
+class LLMConfigTestRequest(BaseModel):
+    api_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class SystemInitializeRequest(BaseModel):
+    resources: list[InitResourceId] = Field(..., min_length=1)
+    confirm_text: str | None = None
+    admin_password: str | None = None
+
+
+@router.get("/system/llm-config")
+def get_llm_config(
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(get_llm_runtime_config(db, request.app.state.settings))
+
+
+@router.put("/system/llm-config")
+def put_llm_config(
+    body: LLMConfigUpdateRequest,
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    updated = update_llm_runtime_config(
+        db,
+        request.app.state.settings,
+        api_url=body.api_url,
+        model=body.model,
+        api_key=body.api_key,
+        clear_api_key=body.clear_api_key,
+    )
+    return ok_response(updated, message="AI 模型配置已保存并即时生效")
+
+
+@router.post("/system/llm-config/test")
+def probe_llm_config(
+    request: Request,
+    body: LLMConfigTestRequest | None = None,
+    _user: dict[str, Any] = Depends(require_auth),
+) -> dict[str, Any]:
+    current = request.app.state.settings
+    temp_settings = Settings.model_construct(
+        **{
+            **current.model_dump(),
+            "llm_api_url": (body.api_url.strip().rstrip("/") if body and body.api_url is not None else current.llm_api_url),
+            "llm_model": (body.model.strip() if body and body.model is not None else current.llm_model),
+            "llm_api_key": (
+                body.api_key.strip()
+                if body and body.api_key is not None and body.api_key.strip()
+                else current.llm_api_key
+            ),
+        }
+    )
+    return ok_response(test_llm_connection(temp_settings))

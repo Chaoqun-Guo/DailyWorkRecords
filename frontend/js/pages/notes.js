@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
+import { openManualLinkPicker, renderOutgoingLinksHtml } from "../components/manual-link-modal.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
@@ -17,6 +18,58 @@ const BUILTIN_TEMPLATES = {
 };
 
 const CUSTOM_TPL_KEY = "worklog_custom_templates";
+const NOTES_GROUP_PREF_KEY = "worklog_notes_group_mode";
+const AUTO_GROUP_THRESHOLD = 8;
+
+function getIsoWeekGroup(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ""));
+  if (!m) return { key: "unknown", label: "未标注日期" };
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo, d));
+  const dayNum = dt.getUTCDay() || 7;
+  const monday = new Date(dt);
+  monday.setUTCDate(dt.getUTCDate() - dayNum + 1);
+  const sunday = new Date(monday);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  const thurs = new Date(dt);
+  thurs.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(thurs.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((thurs - yearStart) / 86400000 + 1) / 7);
+  const pad = (n) => String(n).padStart(2, "0");
+  const monLbl = `${pad(monday.getUTCMonth() + 1)}-${pad(monday.getUTCDate())}`;
+  const sunLbl = `${pad(sunday.getUTCMonth() + 1)}-${pad(sunday.getUTCDate())}`;
+  const isoYear = thurs.getUTCFullYear();
+  return {
+    key: `${isoYear}-W${pad(weekNo)}`,
+    label: `${isoYear} 年 第 ${weekNo} 周 (${monLbl} ~ ${sunLbl})`,
+  };
+}
+
+function resolveRecordGroup(record, mode, today) {
+  const dateStr = String(record.record_date || record.created_at || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { key: "unknown", label: "未标注日期" };
+  }
+  if (mode === "month") {
+    const [y, m] = dateStr.split("-");
+    return { key: `${y}-${m}`, label: `${y} 年 ${Number(m)} 月` };
+  }
+  if (mode === "day") {
+    return {
+      key: dateStr,
+      label: dateStr === today ? `${dateStr}（今天）` : dateStr,
+    };
+  }
+  const wk = getIsoWeekGroup(dateStr);
+  const curWk = getIsoWeekGroup(today);
+  return {
+    key: wk.key,
+    label: wk.key === curWk.key ? `${wk.label} · 本周` : wk.label,
+  };
+}
 
 function getAllTemplates() {
   let custom = {};
@@ -51,7 +104,11 @@ export async function renderNotes(container, { param, query }) {
   let filterTag = "";
   let filterType = "";
   let page = 1;
-  const pageSize = 20;
+  let pageSize = 20;
+  let groupMode = localStorage.getItem(NOTES_GROUP_PREF_KEY) || "auto";
+  if (!["auto", "week", "month", "day", "none"].includes(groupMode)) groupMode = "auto";
+  const collapsedGroups = new Set();
+  const expandedOverrides = new Set();
   let selectedId = param || "";
   let selectedIds = new Set();
   let items = [];
@@ -137,6 +194,24 @@ export async function renderNotes(container, { param, query }) {
           <span id="batch-count" style="font-size:12px;font-weight:600">已选 0 项</span>
           <button class="btn btn-sm" id="batch-organize-btn">批量整理</button>
           <button class="btn btn-sm btn-danger" id="batch-del-btn">批量删除</button>
+        </div>
+        <div id="notes-group-bar" class="notes-group-bar">
+          <select id="notes-group-mode" class="select select-sm notes-group-select" aria-label="记录分组折叠方式" title="记录较多时可按周/月/日折叠收纳">
+            <option value="auto" ${groupMode === "auto" ? "selected" : ""}>智能折叠 (≥${AUTO_GROUP_THRESHOLD}条按周)</option>
+            <option value="week" ${groupMode === "week" ? "selected" : ""}>按周折叠</option>
+            <option value="month" ${groupMode === "month" ? "selected" : ""}>按月折叠</option>
+            <option value="day" ${groupMode === "day" ? "selected" : ""}>按日折叠</option>
+            <option value="none" ${groupMode === "none" ? "selected" : ""}>平铺列表不折叠</option>
+          </select>
+          <select id="notes-page-size" class="select select-sm notes-group-select" aria-label="每页记录条数">
+            <option value="20" ${pageSize === 20 ? "selected" : ""}>20 条/页</option>
+            <option value="50" ${pageSize === 50 ? "selected" : ""}>50 条/页</option>
+            <option value="100" ${pageSize === 100 ? "selected" : ""}>100 条/页</option>
+          </select>
+          <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center">
+            <button type="button" id="notes-expand-all" class="btn btn-sm">展开全部</button>
+            <button type="button" id="notes-collapse-all" class="btn btn-sm">折叠全部</button>
+          </span>
         </div>
         <div id="notes-list-panel" class="list-panel">${skeletonLines(4)}</div>
         <div id="notes-pagination"></div>
@@ -292,12 +367,21 @@ export async function renderNotes(container, { param, query }) {
     }
   };
 
+  let notesLoadSeq = 0;
+
   async function loadList() {
+    const mySeq = ++notesLoadSeq;
     const listPanel = container.querySelector("#notes-list-panel");
     const pagEl = container.querySelector("#notes-pagination");
     selectedIds.clear();
     updateBatchBar();
+    const groupBarEl = container.querySelector("#notes-group-bar");
+    const expandAllBtn = container.querySelector("#notes-expand-all");
+    const collapseAllBtn = container.querySelector("#notes-collapse-all");
     try {
+      if (groupBarEl) {
+        groupBarEl.classList.toggle("hidden", activeTab === "trash");
+      }
       if (activeTab === "trash") {
         const res = await api.get(`/records/trash?page=${page}&page_size=${pageSize}`);
         items = res.items;
@@ -393,6 +477,7 @@ export async function renderNotes(container, { param, query }) {
       if (filterType) qs.set("type", filterType);
 
       const res = await api.get(`/records?${qs.toString()}`);
+      if (mySeq !== notesLoadSeq || !listPanel.isConnected) return;
       items = res.items;
       renderPagination(pagEl, {
         page,
@@ -408,12 +493,10 @@ export async function renderNotes(container, { param, query }) {
         return;
       }
 
-      listPanel.innerHTML = items
-        .map(
-          (r) => `
+      const renderRecordRowHtml = (r) => `
         <div class="list-item ${r.id === selectedId ? "selected" : ""}" data-rec-id="${r.id}">
           <div style="display:flex;align-items:flex-start;gap:8px">
-            <input type="checkbox" data-check-id="${r.id}" style="margin-top:4px" />
+            <input type="checkbox" data-check-id="${r.id}" ${selectedIds.has(r.id) ? "checked" : ""} style="margin-top:4px" />
             <div style="flex:1;min-width:0">
               <div style="display:flex;justify-content:space-between;gap:6px">
                 <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.title || r.excerpt || "Inbox 碎片")}</strong>
@@ -424,9 +507,77 @@ export async function renderNotes(container, { param, query }) {
               </div>
             </div>
           </div>
-        </div>`
-        )
-        .join("");
+        </div>`;
+
+      const effectiveGroupMode =
+        groupMode === "auto"
+          ? items.length >= AUTO_GROUP_THRESHOLD
+            ? "week"
+            : "none"
+          : groupMode;
+
+      if (expandAllBtn) expandAllBtn.classList.toggle("hidden", effectiveGroupMode === "none");
+      if (collapseAllBtn) collapseAllBtn.classList.toggle("hidden", effectiveGroupMode === "none");
+
+      if (effectiveGroupMode === "none") {
+        listPanel.innerHTML = items.map(renderRecordRowHtml).join("");
+      } else {
+        const today = todayISO();
+        const groups = [];
+        const groupMap = new Map();
+        for (const r of items) {
+          const g = resolveRecordGroup(r, effectiveGroupMode, today);
+          let entry = groupMap.get(g.key);
+          if (!entry) {
+            entry = { key: g.key, label: g.label, items: [] };
+            groupMap.set(g.key, entry);
+            groups.push(entry);
+          }
+          entry.items.push(r);
+        }
+
+        listPanel.innerHTML = groups
+          .map((g, idx) => {
+            const containsSelected = selectedId && g.items.some((it) => it.id === selectedId);
+            const isCollapsed =
+              !containsSelected &&
+              (collapsedGroups.has(g.key) || (idx > 0 && !expandedOverrides.has(g.key)));
+            return `
+              <div class="notes-group" data-group-key="${escapeHtml(g.key)}">
+                <button type="button" class="notes-group-header" data-toggle-group="${escapeHtml(g.key)}" aria-expanded="${isCollapsed ? "false" : "true"}">
+                  <span class="notes-group-title">
+                    <span class="notes-group-chevron">${isCollapsed ? "▸" : "▾"}</span>
+                    <span>${escapeHtml(g.label)}</span>
+                  </span>
+                  <span class="badge">${g.items.length} 条</span>
+                </button>
+                <div class="notes-group-body ${isCollapsed ? "hidden" : ""}" data-group-body="${escapeHtml(g.key)}">
+                  ${g.items.map(renderRecordRowHtml).join("")}
+                </div>
+              </div>`;
+          })
+          .join("");
+
+        listPanel.querySelectorAll("[data-toggle-group]").forEach((hdrBtn) => {
+          hdrBtn.onclick = () => {
+            const gKey = hdrBtn.dataset.toggleGroup;
+            const bodyEl = listPanel.querySelector(`[data-group-body="${CSS.escape(gKey)}"]`);
+            const chevEl = hdrBtn.querySelector(".notes-group-chevron");
+            if (!bodyEl) return;
+            const nextCollapsed = !bodyEl.classList.contains("hidden");
+            bodyEl.classList.toggle("hidden", nextCollapsed);
+            hdrBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+            if (chevEl) chevEl.textContent = nextCollapsed ? "▸" : "▾";
+            if (nextCollapsed) {
+              collapsedGroups.add(gKey);
+              expandedOverrides.delete(gKey);
+            } else {
+              collapsedGroups.delete(gKey);
+              expandedOverrides.add(gKey);
+            }
+          };
+        });
+      }
 
       listPanel.querySelectorAll("[data-check-id]").forEach((cb) => {
         cb.onclick = (e) => e.stopPropagation();
@@ -508,12 +659,19 @@ export async function renderNotes(container, { param, query }) {
     const detail = container.querySelector("#notes-detail-panel");
     detail.innerHTML = skeletonLines(5);
     try {
-      const rec = await api.get(`/records/${id}`);
+      let rec = await api.get(`/records/${id}`);
+      const renderRecOutgoingHtml = (links) =>
+        renderOutgoingLinksHtml(links, {
+          unlinkPrefix: "data-rec-unlink",
+          emptyText: "暂无手动/双向关联，点击上方「🔗 手动关联」选择目标内容",
+        });
+
       detail.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
           <input id="det-title" class="input" style="flex:1;font-weight:700" value="${escapeHtml(rec.title)}" placeholder="记录标题" />
           <div style="display:flex;gap:6px">
             ${rec.status === "inbox" ? `<button class="btn btn-primary btn-sm" id="det-classify">整理归档</button>` : ""}
+            <button class="btn btn-sm btn-primary" id="det-manual-link-btn" title="手动关联知识文档、工作记录、问题或项目">🔗 手动关联</button>
             <button class="btn btn-sm" id="det-ai-tags" title="LLM 辅助建议标签">🤖 AI 标签</button>
             <button class="btn btn-sm" id="det-share" title="创建只读分享链接">🔗 分享</button>
             <button class="btn btn-sm" id="det-versions">版本历史</button>
@@ -574,6 +732,15 @@ export async function renderNotes(container, { param, query }) {
                 </div>`
               : ""
           }
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--color-border)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong style="font-size:12px">已关联内容 (<span id="det-out-count">${rec.outgoing_links?.length || 0}</span>)</strong>
+              <button type="button" class="btn btn-sm btn-ghost" id="det-add-link-inline">+ 添加手动关联</button>
+            </div>
+            <div id="det-outgoing-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${renderRecOutgoingHtml(rec.outgoing_links)}
+            </div>
+          </div>
           ${
             rec.backlinks?.length
               ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--color-border)">
@@ -600,7 +767,7 @@ export async function renderNotes(container, { param, query }) {
 
       const saveAll = async (newContent) => {
         const tags = detail.querySelector("#det-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-        await api.put(`/records/${id}`, {
+        rec = await api.put(`/records/${id}`, {
           title: detail.querySelector("#det-title").value.trim(),
           content: newContent,
           project_id: detail.querySelector("#det-proj").value || "",
@@ -609,6 +776,7 @@ export async function renderNotes(container, { param, query }) {
           record_date: detail.querySelector("#det-date").value,
           tags,
         });
+        refreshRecLinksUI(rec);
         await refreshLookups();
         loadList();
       };
@@ -623,6 +791,68 @@ export async function renderNotes(container, { param, query }) {
           loadDetail(id);
         },
       });
+
+      function refreshRecLinksUI(updatedRec) {
+        const outEl = detail.querySelector("#det-outgoing-list");
+        const cntEl = detail.querySelector("#det-out-count");
+        if (cntEl) cntEl.textContent = String((updatedRec.outgoing_links || []).length);
+        if (outEl) {
+          outEl.innerHTML = renderRecOutgoingHtml(updatedRec.outgoing_links);
+          bindRecUnlinkButtons();
+        }
+        renderKnowledgeGraph(detail.querySelector("#det-local-graph"), {
+          centerType: "record",
+          centerId: id,
+          depth: 1,
+          compact: true,
+          height: 230,
+        });
+      }
+
+      function bindRecUnlinkButtons() {
+        detail.querySelectorAll("[data-rec-unlink-title]").forEach((ubtn) => {
+          ubtn.onclick = async (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const tTitle = ubtn.dataset.recUnlinkTitle || "";
+            const tId = ubtn.dataset.recUnlinkId || "";
+            try {
+              await ed.saveNow?.();
+              const qs = new URLSearchParams();
+              if (tTitle) qs.set("target_title", tTitle);
+              if (tId) qs.set("target_id", tId);
+              const res = await api.del(`/records/${id}/links?${qs.toString()}`);
+              rec = res.record;
+              ed.setValue(rec.content || "");
+              refreshRecLinksUI(rec);
+              showToast(`已移除关联「${tTitle}」`, "info");
+            } catch (err) {
+              showToast(err.message || "移除关联失败", "error");
+            }
+          };
+        });
+      }
+      bindRecUnlinkButtons();
+
+      const openRecManualLinkModal = async () => {
+        await ed.saveNow?.();
+        const displayTitle =
+          detail.querySelector("#det-title")?.value.trim() || rec.title || `工作记录 (${rec.record_date})`;
+        openManualLinkPicker({
+          title: `🔗 手动关联到「${displayTitle}」`,
+          currentEntityType: "record",
+          currentEntityId: id,
+          getExistingLinks: () => rec.outgoing_links || [],
+          linkEndpoint: `/records/${id}/links`,
+          onLinked: (r) => {
+            rec = r.record;
+            ed.setValue(rec.content || "");
+            refreshRecLinksUI(rec);
+          },
+        });
+      };
+      detail.querySelector("#det-manual-link-btn").onclick = openRecManualLinkModal;
+      detail.querySelector("#det-add-link-inline").onclick = openRecManualLinkModal;
 
       detail.querySelector("#det-title").onchange = () => ed.saveNow();
       detail.querySelector("#det-proj").onchange = () => ed.saveNow();
@@ -713,7 +943,7 @@ export async function renderNotes(container, { param, query }) {
                     <button class="btn btn-sm btn-primary" data-rb="${v.version_number}">回滚此版本</button>
                   </div>
                   <div style="font-size:12px;color:var(--color-text-muted)">${escapeHtml(v.created_at)}</div>
-                  <pre style="margin-top:6px;white-space:pre-wrap;font-size:12px;background:var(--color-bg-secondary);padding:8px;border-radius:4px">${escapeHtml((v.content || "").slice(0, 300))}</pre>
+                  <pre style="margin-top:6px;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;background:var(--color-bg-secondary);padding:8px;border-radius:4px">${escapeHtml(v.content || "")}</pre>
                 </div>`
                 )
                 .join("")
@@ -754,6 +984,42 @@ export async function renderNotes(container, { param, query }) {
   container.querySelector("#nf-proj").onchange = (e) => { filterProject = e.target.value; page = 1; loadList(); };
   container.querySelector("#nf-tag").onchange = (e) => { filterTag = e.target.value; page = 1; loadList(); };
   container.querySelector("#nf-type").onchange = (e) => { filterType = e.target.value; page = 1; loadList(); };
+  container.querySelector("#notes-group-mode").onchange = (e) => {
+    groupMode = e.target.value || "auto";
+    localStorage.setItem(NOTES_GROUP_PREF_KEY, groupMode);
+    collapsedGroups.clear();
+    expandedOverrides.clear();
+    loadList();
+  };
+  container.querySelector("#notes-page-size").onchange = (e) => {
+    pageSize = Number(e.target.value || 20) || 20;
+    page = 1;
+    loadList();
+  };
+  container.querySelector("#notes-expand-all").onclick = () => {
+    container.querySelectorAll("#notes-list-panel .notes-group").forEach((grp) => {
+      const k = grp.dataset.groupKey;
+      collapsedGroups.delete(k);
+      expandedOverrides.add(k);
+      grp.querySelector(".notes-group-body")?.classList.remove("hidden");
+      const btn = grp.querySelector("[data-toggle-group]");
+      if (btn) btn.setAttribute("aria-expanded", "true");
+      const chev = grp.querySelector(".notes-group-chevron");
+      if (chev) chev.textContent = "▾";
+    });
+  };
+  container.querySelector("#notes-collapse-all").onclick = () => {
+    container.querySelectorAll("#notes-list-panel .notes-group").forEach((grp) => {
+      const k = grp.dataset.groupKey;
+      collapsedGroups.add(k);
+      expandedOverrides.delete(k);
+      grp.querySelector(".notes-group-body")?.classList.add("hidden");
+      const btn = grp.querySelector("[data-toggle-group]");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+      const chev = grp.querySelector(".notes-group-chevron");
+      if (chev) chev.textContent = "▸";
+    });
+  };
 
   await loadList();
   if (selectedId) {

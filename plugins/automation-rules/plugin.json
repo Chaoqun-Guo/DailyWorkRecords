@@ -1,0 +1,41 @@
+{
+  "id": "automation-rules",
+  "name": "轻量化自动化规则引擎",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "基于安全声明式 If-Then 规则引擎的自动化工作流插件：支持按标签/关键词、逾期任务、滞留问题自动创建任务、工作记录、知识文档或更新阅读状态，支持幂等去重、试运行预览与定时巡检。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "tasks:read",
+    "tasks:write",
+    "problems:read",
+    "knowledge:read",
+    "knowledge:write",
+    "scheduler:register"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "poll_interval_minutes",
+      "label": "巡检间隔（分钟）",
+      "type": "number",
+      "min": 1,
+      "default": 15
+    },
+    {
+      "key": "enabled_engine",
+      "label": "启用定时自动巡检引擎",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

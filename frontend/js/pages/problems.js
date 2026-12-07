@@ -6,28 +6,62 @@ import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
-import { entityHref, escapeHtml } from "../utils.js";
+import { debounce, entityHref, escapeHtml } from "../utils.js";
 
 const STATUS_ICON = { open: "🔴", investigating: "🟡", resolved: "🟢" };
 
 export async function renderProblems(container, { param }) {
   let selectedId = param || "";
   let filterStatus = "";
+  let filterSeverity = "";
+  let filterProject = "";
+  let filterQ = "";
+  let filterStartDate = "";
+  let filterEndDate = "";
+  let sortBy = "-updated_at";
   let page = 1;
   const pageSize = 20;
+  let listSeq = 0;
 
   container.innerHTML = `
     <div class="page-header">
       <h1 class="page-title">问题追踪</h1>
-      <div style="display:flex;gap:8px">
-        <select id="prob-status-filter" class="select" style="width:140px">
-          <option value="">全部状态</option>
-          <option value="open">待排查 open</option>
-          <option value="investigating">排查中 investigating</option>
-          <option value="resolved">已解决 resolved</option>
-        </select>
-        <button class="btn btn-primary btn-sm" id="prob-create-btn">+ 新建问题</button>
-      </div>
+      <button class="btn btn-primary btn-sm" id="prob-create-btn">+ 新建问题</button>
+    </div>
+    <div class="task-filter-bar" id="prob-filter-bar" role="search" aria-label="问题筛选与排序">
+      <input id="prob-q-filter" type="search" class="input task-filter-search" placeholder="搜索问题标题、现象、根因或解决方案…" aria-label="搜索问题" />
+      <select id="prob-status-filter" class="select select-sm task-filter-select" aria-label="按问题状态筛选">
+        <option value="">全部状态</option>
+        <option value="open">待排查 open</option>
+        <option value="investigating">排查中 investigating</option>
+        <option value="resolved">已解决 resolved</option>
+      </select>
+      <select id="prob-sev-filter" class="select select-sm task-filter-select" aria-label="按严重程度筛选">
+        <option value="">全部严重程度</option>
+        <option value="critical">critical</option>
+        <option value="high">high</option>
+        <option value="medium">medium</option>
+        <option value="low">low</option>
+      </select>
+      <select id="prob-proj-filter" class="select select-sm task-filter-select" aria-label="按所属项目筛选">
+        <option value="">全部项目</option>
+        <option value="__none__">未关联项目</option>
+        ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
+      </select>
+      <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-secondary)">
+        <span>创建</span>
+        <input id="prob-start-date" type="date" class="input task-filter-date" aria-label="创建日期起" />
+        <span>至</span>
+        <input id="prob-end-date" type="date" class="input task-filter-date" aria-label="创建日期止" />
+      </span>
+      <select id="prob-sort-filter" class="select select-sm task-filter-select" aria-label="问题排序方式">
+        <option value="-updated_at">排序：最近更新</option>
+        <option value="-created_at">排序：最新创建</option>
+        <option value="created_at">排序：最早创建</option>
+        <option value="-severity">排序：严重程度 ↓</option>
+        <option value="severity">排序：严重程度 ↑</option>
+      </select>
+      <button type="button" class="btn btn-sm" id="prob-filter-reset">重置</button>
     </div>
     <div class="split-2">
       <div>
@@ -92,11 +126,22 @@ export async function renderProblems(container, { param }) {
   };
 
   async function loadList() {
+    const seq = ++listSeq;
     const panel = container.querySelector("#prob-list-panel");
     const pagEl = container.querySelector("#prob-pagination");
-    const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    const qs = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+      sort: sortBy,
+    });
     if (filterStatus) qs.set("status", filterStatus);
+    if (filterSeverity) qs.set("severity", filterSeverity);
+    if (filterProject) qs.set("project_id", filterProject);
+    if (filterQ.trim()) qs.set("q", filterQ.trim());
+    if (filterStartDate) qs.set("start_date", filterStartDate);
+    if (filterEndDate) qs.set("end_date", filterEndDate);
     const res = await api.get(`/problems?${qs.toString()}`);
+    if (seq !== listSeq || !panel?.isConnected) return;
     renderPagination(pagEl, {
       page,
       pageSize,
@@ -325,10 +370,70 @@ export async function renderProblems(container, { param }) {
     });
   }
 
-  container.querySelector("#prob-status-filter").onchange = (e) => {
-    filterStatus = e.target.value;
+  const applyProblemFilterChange = () => {
     page = 1;
     loadList();
+  };
+  const qEl = container.querySelector("#prob-q-filter");
+  const sevEl = container.querySelector("#prob-sev-filter");
+  const projEl = container.querySelector("#prob-proj-filter");
+  const statusEl = container.querySelector("#prob-status-filter");
+  const startEl = container.querySelector("#prob-start-date");
+  const endEl = container.querySelector("#prob-end-date");
+  const sortEl = container.querySelector("#prob-sort-filter");
+
+  const debouncedProbSearch = debounce(() => {
+    filterQ = qEl.value;
+    applyProblemFilterChange();
+  }, 220);
+  qEl.oninput = debouncedProbSearch;
+  qEl.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      filterQ = qEl.value;
+      applyProblemFilterChange();
+    }
+  };
+  statusEl.onchange = (e) => {
+    filterStatus = e.target.value;
+    applyProblemFilterChange();
+  };
+  sevEl.onchange = (e) => {
+    filterSeverity = e.target.value;
+    applyProblemFilterChange();
+  };
+  projEl.onchange = (e) => {
+    filterProject = e.target.value;
+    applyProblemFilterChange();
+  };
+  startEl.onchange = (e) => {
+    filterStartDate = e.target.value;
+    applyProblemFilterChange();
+  };
+  endEl.onchange = (e) => {
+    filterEndDate = e.target.value;
+    applyProblemFilterChange();
+  };
+  sortEl.onchange = (e) => {
+    sortBy = e.target.value;
+    applyProblemFilterChange();
+  };
+  container.querySelector("#prob-filter-reset").onclick = () => {
+    filterStatus = "";
+    filterSeverity = "";
+    filterProject = "";
+    filterQ = "";
+    filterStartDate = "";
+    filterEndDate = "";
+    sortBy = "-updated_at";
+    qEl.value = "";
+    statusEl.value = "";
+    sevEl.value = "";
+    projEl.value = "";
+    startEl.value = "";
+    endEl.value = "";
+    sortEl.value = "-updated_at";
+    applyProblemFilterChange();
   };
 
   await loadList();

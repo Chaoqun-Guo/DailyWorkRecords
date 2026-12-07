@@ -15,7 +15,8 @@ export function register(uiCtx) {
     const focusId = query?.get("focus_id") || "";
     const cfg = uiCtx.plugin?.config || {};
     let minScore = Math.max(5, Math.min(95, Number(cfg.min_score ?? 18) || 18));
-    const maxResults = Math.max(5, Math.min(100, Number(cfg.max_results ?? 30) || 30));
+    const maxResultsRaw = cfg.max_results === undefined || cfg.max_results === null ? 30 : Number(cfg.max_results);
+    const maxResults = Number.isFinite(maxResultsRaw) && maxResultsRaw >= 0 ? Math.floor(maxResultsRaw) : 30;
     let lastData = null;
 
     container.innerHTML = `

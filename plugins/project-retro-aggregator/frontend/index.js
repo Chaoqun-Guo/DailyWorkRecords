@@ -242,8 +242,8 @@ export function register(uiCtx) {
               <span class="badge ${statusBadgeClass(p.status)}">${esc(p.status)}</span>
               <a href="#/problems/${esc(p.id)}" class="pra-item-title">${esc(p.title)}</a>
             </div>
-            ${p.phenomenon ? `<div class="pra-item-desc">现象：${esc(p.phenomenon.slice(0, 120))}</div>` : ""}
-            ${p.solution ? `<div class="pra-item-solution">方案：${esc(p.solution.slice(0, 120))}</div>` : ""}
+            ${p.phenomenon ? `<div class="pra-item-desc">现象：${esc(p.phenomenon)}</div>` : ""}
+            ${p.solution ? `<div class="pra-item-solution">方案：${esc(p.solution)}</div>` : ""}
           </div>`
         )
         .join("");

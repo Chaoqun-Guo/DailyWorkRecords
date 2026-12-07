@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { confirmDialog, openModal } from "./components/modal.js";
+import { renderPagination } from "./components/pagination.js";
 import { showToast } from "./components/toast.js";
 import { parseHash, registerRoute, unregisterRoute } from "./router.js";
 import { refreshLookups, store } from "./state.js";
@@ -343,11 +344,13 @@ function createPluginUiContext(plugin) {
       get: (path) => api.get(path.startsWith("/") ? path : `/plugins/${pid}/${path}`),
       post: (path, body, opts) => api.post(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, body, opts),
       put: (path, body) => api.put(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, body),
+      patch: (path, body) => api.patch(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, body),
       del: (path) => api.del(path.startsWith("/") ? path : `/plugins/${pid}/${path}`),
       upload: (path, formData) => api.upload(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, formData),
     },
     openModal,
     confirmDialog,
+    renderPagination,
     showToast,
     escapeHtml,
     renderSafeMarkdown,

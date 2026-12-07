@@ -32,8 +32,14 @@
       "label": "最多展示高频模式数",
       "type": "number",
       "min": 1,
-      "max": 30,
       "default": 8
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 归纳最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
     }
   ]
 }

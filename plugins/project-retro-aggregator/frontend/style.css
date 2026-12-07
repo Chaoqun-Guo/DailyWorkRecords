@@ -51,8 +51,6 @@
 }
 
 .pra-scroll-list {
-  max-height: 290px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -162,8 +160,6 @@
   background: var(--color-bg-secondary);
   padding: 16px;
   min-height: 360px;
-  max-height: 540px;
-  overflow-y: auto;
 }
 
 .pra-footer-bar {

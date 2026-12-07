@@ -11,9 +11,11 @@ from app.database import Database, get_db
 from app.repositories.tag_repo import TagRepo
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.knowledge import (
+    EntityNodeType,
     KnowledgeCreate,
     KnowledgeUpdate,
     LLMAssistRequest,
+    ManualLinkCreate,
     RagAskRequest,
     TagCreate,
     TagUpdate,
@@ -107,11 +109,43 @@ def get_knowledge_graph(
 def suggest_knowledge_links(
     request: Request,
     q: str = Query(default="", max_length=100),
-    limit: int = Query(default=12, ge=1, le=30),
+    entity_type: EntityNodeType | None = None,
+    limit: int = Query(default=20, ge=1, le=50),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    items = _svc(request, db).suggest_links(q=q, limit=limit)
+    items = _svc(request, db).suggest_links(q=q, limit=limit, entity_type=entity_type)
     return ok_response({"items": items, "total": len(items)})
+
+
+@router.post("/articles/{article_id}/links")
+def add_article_manual_link(
+    article_id: str,
+    body: ManualLinkCreate,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    res = _svc(request, db).add_manual_link(
+        article_id,
+        target_type=body.target_type,
+        target_id=body.target_id,
+        target_title=body.target_title,
+    )
+    msg = "该文档已存在此关联" if res["already_linked"] else f"已手动关联「{res['target_title']}」"
+    return ok_response(res, message=msg)
+
+
+@router.delete("/articles/{article_id}/links")
+def remove_article_manual_link(
+    article_id: str,
+    request: Request,
+    target_title: str = Query(default=""),
+    target_id: str | None = Query(default=None),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    res = _svc(request, db).remove_manual_link(
+        article_id, target_title=target_title, target_id=target_id
+    )
+    return ok_response(res, message="已移除手动关联")
 
 
 @router.get("/articles")
@@ -121,11 +155,28 @@ def list_articles(
     reading_status: str | None = None,
     project_id: str | None = None,
     tag: str | None = None,
+    q: str | None = None,
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    has_source: bool | None = None,
+    sort: str = Query(default="-updated_at"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    items, total = _svc(request, db).list_articles(type, reading_status, project_id, tag, page, page_size)
+    items, total = _svc(request, db).list_articles(
+        type,
+        reading_status,
+        project_id,
+        tag,
+        page,
+        page_size,
+        q=q,
+        start_date=start_date,
+        end_date=end_date,
+        has_source=has_source,
+        sort=sort,
+    )
     return ok_response(paginated_data(items, total, page, page_size))
 
 

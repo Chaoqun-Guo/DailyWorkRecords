@@ -423,10 +423,30 @@ class ReportService:
         )
 
     def list_reports(
-        self, report_type: str | None = None, project_id: str | None = None, page: int = 1, page_size: int = 20
+        self,
+        report_type: str | None = None,
+        project_id: str | None = None,
+        status: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        q: str | None = None,
+        sort: str = "-report_date",
+        page: int = 1,
+        page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
         with self.db.read_conn() as conn:
-            return ReportRepo.list_reports(conn, report_type, project_id, page, page_size)
+            return ReportRepo.list_reports(
+                conn,
+                report_type=report_type,
+                project_id=project_id,
+                status=status,
+                start_date=start_date,
+                end_date=end_date,
+                q=q,
+                sort=sort,
+                page=page,
+                page_size=page_size,
+            )
 
     def get_report(self, report_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:

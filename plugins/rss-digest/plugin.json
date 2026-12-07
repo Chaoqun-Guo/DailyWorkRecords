@@ -24,21 +24,60 @@
       "key": "refresh_interval_minutes",
       "label": "自动拉取间隔 (分钟)",
       "type": "number",
-      "min": 30,
-      "max": 1440,
+      "min": 5,
       "default": 360
     },
     {
       "key": "max_items_per_feed",
-      "label": "单源最多保留条目数",
+      "label": "单源最多保留条目数（0 表示不限制）",
       "type": "number",
-      "min": 3,
-      "max": 30,
+      "min": 0,
       "default": 10
     },
     {
+      "key": "max_summary_chars",
+      "label": "条目摘要最大字符数（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "digest_max_items",
+      "label": "简报默认纳入文章数（0 表示全部）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "digest_max_tokens",
+      "label": "AI 简报最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "fetch_timeout_seconds",
+      "label": "单次抓取超时时间 (秒)",
+      "type": "number",
+      "min": 5,
+      "default": 20
+    },
+    {
+      "key": "max_fetch_mb",
+      "label": "单次抓取最大响应体积 (MB)",
+      "type": "number",
+      "min": 1,
+      "default": 5
+    },
+    {
+      "key": "custom_user_agent",
+      "label": "抓取请求 User-Agent",
+      "type": "string",
+      "default": "WorklogRSSDigest/1.0 (+https://localhost)"
+    },
+    {
       "key": "ai_digest",
-      "label": "启用 DeepSeek 生成订阅精选简报",
+      "label": "启用 AI 生成订阅精选简报",
       "type": "boolean",
       "default": true
     }

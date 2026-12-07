@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
+import { openManualLinkPicker, renderOutgoingLinksHtml } from "../components/manual-link-modal.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
@@ -7,13 +8,19 @@ import { showToast } from "../components/toast.js";
 import { mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
-import { entityHref, escapeHtml } from "../utils.js";
+import { entityHref, escapeHtml, formatTimeShort } from "../utils.js";
 import { openCreateShareModal } from "./share.js";
 
 export async function renderKnowledge(container, { param, query }) {
   let tab = "memory"; // memory | articles | projects | tags | resolved | graph
   let filterReading = "";
   let filterProject = "";
+  let filterTag = "";
+  let filterQ = "";
+  let filterStartDate = "";
+  let filterEndDate = "";
+  let filterHasSource = "";
+  let sortBy = "-updated_at";
   let selectedArticleId = param && param !== "graph" ? param : "";
   let centerType = "";
   let centerId = "";
@@ -122,15 +129,26 @@ export async function renderKnowledge(container, { param, query }) {
   };
 
   async function openArticleDetail(id, detContainer) {
-    const art = await api.get(`/knowledge/articles/${id}`);
+    let art = await api.get(`/knowledge/articles/${id}`);
+    const renderOutgoingHtml = (links) =>
+      renderOutgoingLinksHtml(links, {
+        unlinkPrefix: "data-ka-unlink",
+        emptyText: "暂无手动/双向关联，点击右侧「+ 手动关联」选择目标文件",
+      });
+
     detContainer.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
         <h3 style="margin:0;flex:1">${escapeHtml(art.title)}</h3>
-        <select id="ka-rstat" class="select" style="width:120px">
+        <select id="ka-rstat" class="select" style="width:110px" title="阅读状态">
           <option value="unread" ${art.reading_status === "unread" ? "selected" : ""}>unread</option>
           <option value="reading" ${art.reading_status === "reading" ? "selected" : ""}>reading</option>
           <option value="read" ${art.reading_status === "read" ? "selected" : ""}>read</option>
         </select>
+        <select id="ka-proj" class="select" style="width:150px" title="关联所属项目">
+          <option value="">未关联项目</option>
+          ${store.projects.map((p) => `<option value="${p.id}" ${art.project_id === p.id ? "selected" : ""}>📁 ${escapeHtml(p.name)}</option>`).join("")}
+        </select>
+        <button class="btn btn-sm btn-primary" id="ka-manual-link-btn" title="手动关联其他知识文档、工作记录、问题或项目">🔗 手动关联</button>
         <button class="btn btn-sm" id="ka-ai-sum" title="LLM 自动摘要">🤖 AI 摘要</button>
         <button class="btn btn-sm" id="ka-share" title="创建只读分享链接">🔗 分享</button>
         <span id="ka-plugin-actions" style="display:contents"></span>
@@ -139,6 +157,15 @@ export async function renderKnowledge(container, { param, query }) {
       ${art.source_url ? `<p style="font-size:12px">来源: <a href="${escapeHtml(art.source_url)}" target="_blank" style="color:var(--color-primary)">${escapeHtml(art.source_url)}</a></p>` : ""}
       <div id="ka-ed-mount"></div>
       <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--color-border)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12px">已关联内容 (<span id="ka-out-count">${art.outgoing_links?.length || 0}</span>)</strong>
+          <button type="button" class="btn btn-sm btn-ghost" id="ka-add-link-inline">+ 添加手动关联</button>
+        </div>
+        <div id="ka-outgoing-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          ${renderOutgoingHtml(art.outgoing_links)}
+        </div>
+      </div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--color-border)">
         <strong style="font-size:12px">反向链接 (${art.backlinks?.length || 0})</strong>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
           ${(art.backlinks || []).map((b) => `<a href="${entityHref(b.source_type, b.source_id)}" class="tag-pill" style="color:var(--color-primary)">← ${escapeHtml(b.title)}</a>`).join("") || "<span style='font-size:12px;color:var(--color-text-muted)'>暂无引用</span>"}
@@ -155,6 +182,18 @@ export async function renderKnowledge(container, { param, query }) {
     detContainer.querySelector("#ka-rstat").onchange = async (e) => {
       await api.put(`/knowledge/articles/${art.id}`, { reading_status: e.target.value });
       showToast("阅读状态已更新", "success");
+    };
+    detContainer.querySelector("#ka-proj").onchange = async (e) => {
+      const nextProj = e.target.value;
+      art = await api.put(`/knowledge/articles/${art.id}`, { project_id: nextProj });
+      showToast(nextProj ? "已关联到所选项目" : "已取消项目关联", "success");
+      renderKnowledgeGraph(detContainer.querySelector("#ka-local-graph"), {
+        centerType: "knowledge",
+        centerId: id,
+        depth: 1,
+        compact: true,
+        height: 240,
+      });
     };
     detContainer.querySelector("#ka-share").onclick = () => {
       openCreateShareModal({
@@ -179,9 +218,72 @@ export async function renderKnowledge(container, { param, query }) {
     const kaEd = mountMarkdownEditor(detContainer.querySelector("#ka-ed-mount"), {
       initialValue: art.content,
       onSave: async (val) => {
-        await api.put(`/knowledge/articles/${art.id}`, { content: val });
+        const saved = await api.put(`/knowledge/articles/${art.id}`, { content: val });
+        art = saved;
+        refreshLinksUI(saved);
       },
     });
+
+    function refreshLinksUI(updatedArt) {
+      const outEl = detContainer.querySelector("#ka-outgoing-list");
+      const cntEl = detContainer.querySelector("#ka-out-count");
+      if (cntEl) cntEl.textContent = String((updatedArt.outgoing_links || []).length);
+      if (outEl) {
+        outEl.innerHTML = renderOutgoingHtml(updatedArt.outgoing_links);
+        bindUnlinkButtons();
+      }
+      renderKnowledgeGraph(detContainer.querySelector("#ka-local-graph"), {
+        centerType: "knowledge",
+        centerId: id,
+        depth: 1,
+        compact: true,
+        height: 240,
+      });
+    }
+
+    function bindUnlinkButtons() {
+      detContainer.querySelectorAll("[data-ka-unlink-title]").forEach((ubtn) => {
+        ubtn.onclick = async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const tTitle = ubtn.dataset.kaUnlinkTitle || "";
+          const tId = ubtn.dataset.kaUnlinkId || "";
+          try {
+            await kaEd.saveNow?.();
+            const qs = new URLSearchParams();
+            if (tTitle) qs.set("target_title", tTitle);
+            if (tId) qs.set("target_id", tId);
+            const res = await api.del(`/knowledge/articles/${art.id}/links?${qs.toString()}`);
+            art = res.article;
+            kaEd.setValue(art.content || "");
+            refreshLinksUI(art);
+            showToast(`已移除关联「${tTitle}」`, "info");
+          } catch (err) {
+            showToast(err.message || "移除关联失败", "error");
+          }
+        };
+      });
+    }
+    bindUnlinkButtons();
+
+    const openManualLinkModal = async () => {
+      await kaEd.saveNow?.();
+      openManualLinkPicker({
+        title: `🔗 手动关联文件到「${art.title}」`,
+        currentEntityType: "knowledge",
+        currentEntityId: art.id,
+        getExistingLinks: () => art.outgoing_links || [],
+        linkEndpoint: `/knowledge/articles/${art.id}/links`,
+        onLinked: (r) => {
+          art = r.article;
+          kaEd.setValue(art.content || "");
+          refreshLinksUI(art);
+        },
+      });
+    };
+
+    detContainer.querySelector("#ka-manual-link-btn").onclick = openManualLinkModal;
+    detContainer.querySelector("#ka-add-link-inline").onclick = openManualLinkModal;
     detContainer.querySelector("#ka-ai-sum").onclick = async () => {
       const res = await api.post("/knowledge/llm/assist", {
         action: "summarize",
@@ -221,39 +323,136 @@ export async function renderKnowledge(container, { param, query }) {
     body.innerHTML = skeletonLines(4);
 
     if (tab === "memory" || tab === "articles") {
-      const qs = new URLSearchParams({
-        type: tab === "memory" ? "memory" : "article",
-        page: String(page),
-        page_size: String(pageSize),
-      });
-      if (tab === "articles" && filterReading) qs.set("reading_status", filterReading);
-      if (filterProject) qs.set("project_id", filterProject);
+      const tagOptions = Array.isArray(store.tags) ? store.tags : [];
+      const hasActiveFilters = () =>
+        Boolean(
+          (tab === "articles" && filterReading) ||
+            filterProject ||
+            filterTag ||
+            filterQ.trim() ||
+            filterStartDate ||
+            filterEndDate ||
+            filterHasSource ||
+            sortBy !== "-updated_at"
+        );
 
-      const res = await api.get(`/knowledge/articles?${qs.toString()}`);
-      const filterBar = `
-        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-          ${
-            tab === "articles"
-              ? `<select id="ka-filter-read" class="select" style="width:150px">
-                  <option value="">全部阅读状态</option>
-                  <option value="unread" ${filterReading === "unread" ? "selected" : ""}>未读 unread</option>
-                  <option value="reading" ${filterReading === "reading" ? "selected" : ""}>在读 reading</option>
-                  <option value="read" ${filterReading === "read" ? "selected" : ""}>已读 read</option>
-                </select>`
-              : ""
-          }
-          <select id="ka-filter-proj" class="select" style="width:170px">
-            <option value="">全部项目</option>
-            ${store.projects.map((p) => `<option value="${p.id}" ${filterProject === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
-          </select>
+      body.innerHTML = `
+        <div class="ka-filter-bar" id="ka-filter-bar" role="search" aria-label="知识库筛选与排序">
+          <div class="ka-filter-row">
+            <input
+              type="search"
+              id="ka-filter-q"
+              class="input ka-filter-search"
+              value="${escapeHtml(filterQ)}"
+              placeholder="搜索标题、正文、标签或来源 URL..."
+              aria-label="搜索知识文档"
+            />
+            ${
+              tab === "articles"
+                ? `<select id="ka-filter-read" class="select select-sm ka-filter-select" aria-label="按阅读状态筛选">
+                    <option value="">全部阅读状态</option>
+                    <option value="unread" ${filterReading === "unread" ? "selected" : ""}>未读 unread</option>
+                    <option value="reading" ${filterReading === "reading" ? "selected" : ""}>在读 reading</option>
+                    <option value="read" ${filterReading === "read" ? "selected" : ""}>已读 read</option>
+                  </select>`
+                : ""
+            }
+            <select id="ka-filter-proj" class="select select-sm ka-filter-select" aria-label="按项目筛选">
+              <option value="">全部项目</option>
+              ${store.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${filterProject === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+            <select id="ka-filter-tag" class="select select-sm ka-filter-select" aria-label="按标签筛选">
+              <option value="">全部标签</option>
+              ${tagOptions.map((t) => `<option value="${escapeHtml(t.name)}" ${filterTag === t.name ? "selected" : ""}>#${escapeHtml(t.name)}</option>`).join("")}
+            </select>
+            <select id="ka-filter-source" class="select select-sm ka-filter-select" aria-label="按来源筛选">
+              <option value="">全部来源</option>
+              <option value="true" ${filterHasSource === "true" ? "selected" : ""}>含外部链接/剪藏</option>
+              <option value="false" ${filterHasSource === "false" ? "selected" : ""}>无外部链接 (原创)</option>
+            </select>
+          </div>
+          <div class="ka-filter-row">
+            <span class="ka-filter-date-group">
+              <span>创建时间</span>
+              <input type="date" id="ka-filter-start" class="input ka-filter-date" value="${escapeHtml(filterStartDate)}" aria-label="创建开始日期" />
+              <span>至</span>
+              <input type="date" id="ka-filter-end" class="input ka-filter-date" value="${escapeHtml(filterEndDate)}" aria-label="创建结束日期" />
+            </span>
+            <select id="ka-sort" class="select select-sm ka-filter-select" aria-label="排序方式">
+              <option value="-updated_at" ${sortBy === "-updated_at" ? "selected" : ""}>排序：更新时间 ↓ (最近更新)</option>
+              <option value="-created_at" ${sortBy === "-created_at" ? "selected" : ""}>排序：创建时间 ↓ (最新创建)</option>
+              <option value="created_at" ${sortBy === "created_at" ? "selected" : ""}>排序：创建时间 ↑ (最早创建)</option>
+              <option value="updated_at" ${sortBy === "updated_at" ? "selected" : ""}>排序：更新时间 ↑ (最早更新)</option>
+              <option value="title" ${sortBy === "title" ? "selected" : ""}>排序：标题 A → Z</option>
+              <option value="-title" ${sortBy === "-title" ? "selected" : ""}>排序：标题 Z → A</option>
+            </select>
+            <span class="ka-filter-meta-right">
+              <span id="ka-filter-count" class="ka-filter-count">加载中…</span>
+              <button type="button" id="ka-filter-reset" class="btn btn-sm" ${hasActiveFilters() ? "" : "disabled"}>↺ 清空筛选</button>
+            </span>
+          </div>
         </div>
+        <div id="ka-results-host">${skeletonLines(4)}</div>
       `;
 
-      if (!res.items.length) {
-        body.innerHTML = `${filterBar}${emptyState("🧠", `暂无${tab === "memory" ? "长期记忆" : "技术资料"}文档`)}`;
-      } else {
-        body.innerHTML = `
-          ${filterBar}
+      const resultsHost = body.querySelector("#ka-results-host");
+      const countEl = body.querySelector("#ka-filter-count");
+      const resetBtn = body.querySelector("#ka-filter-reset");
+      const qEl = body.querySelector("#ka-filter-q");
+      const readEl = body.querySelector("#ka-filter-read");
+      const projEl = body.querySelector("#ka-filter-proj");
+      const tagEl = body.querySelector("#ka-filter-tag");
+      const sourceEl = body.querySelector("#ka-filter-source");
+      const startEl = body.querySelector("#ka-filter-start");
+      const endEl = body.querySelector("#ka-filter-end");
+      const sortEl = body.querySelector("#ka-sort");
+
+      let searchTimer = null;
+      let kaLoadSeq = 0;
+
+      async function loadArticlesList() {
+        const mySeq = ++kaLoadSeq;
+        const currentTab = tab;
+        const qs = new URLSearchParams({
+          type: currentTab === "memory" ? "memory" : "article",
+          page: String(page),
+          page_size: String(pageSize),
+          sort: sortBy || "-updated_at",
+        });
+        if (currentTab === "articles" && filterReading) qs.set("reading_status", filterReading);
+        if (filterProject) qs.set("project_id", filterProject);
+        if (filterTag) qs.set("tag", filterTag);
+        if (filterQ.trim()) qs.set("q", filterQ.trim());
+        if (filterStartDate) qs.set("start_date", filterStartDate);
+        if (filterEndDate) qs.set("end_date", filterEndDate);
+        if (filterHasSource === "true" || filterHasSource === "false") {
+          qs.set("has_source", filterHasSource);
+        }
+
+        if (resetBtn) resetBtn.disabled = !hasActiveFilters();
+        resultsHost.innerHTML = skeletonLines(4);
+
+        const res = await api.get(`/knowledge/articles?${qs.toString()}`);
+        if (mySeq !== kaLoadSeq || !resultsHost.isConnected || tab !== currentTab) return;
+
+        if (countEl) {
+          countEl.textContent = `共 ${res.total} 条`;
+        }
+
+        if (!res.items.length) {
+          resultsHost.innerHTML = `
+            ${emptyState("🧠", hasActiveFilters() ? "没有符合当前筛选条件的知识文档" : `暂无${currentTab === "memory" ? "长期记忆" : "技术资料"}文档`)}
+            ${
+              hasActiveFilters()
+                ? `<div style="text-align:center;margin-top:8px"><button type="button" class="btn btn-sm" data-ka-clear-filters>清空筛选条件</button></div>`
+                : ""
+            }
+          `;
+          resultsHost.querySelector("[data-ka-clear-filters]")?.addEventListener("click", resetAllFilters);
+          return;
+        }
+
+        resultsHost.innerHTML = `
           <div class="split-2">
             <div>
               <div class="list-panel" id="ka-list">
@@ -261,13 +460,23 @@ export async function renderKnowledge(container, { param, query }) {
                   .map(
                     (a) => `
                   <div class="list-item ${a.id === selectedArticleId ? "selected" : ""}" data-ka-id="${a.id}">
-                    <div style="display:flex;justify-content:space-between">
+                    <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
                       <strong>${escapeHtml(a.title)}</strong>
-                      <span class="badge">${a.reading_status}</span>
+                      <span class="badge">${escapeHtml(a.reading_status)}</span>
                     </div>
-                    <div style="font-size:12px;color:var(--color-text-secondary);margin-top:4px">
-                      ${(a.tags || []).map((t) => `#${escapeHtml(t)}`).join(" ")}
+                    <div style="font-size:12px;color:var(--color-text-secondary);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                      <span>创建 ${escapeHtml(formatTimeShort(a.created_at))}</span>
+                      <span>更新 ${escapeHtml(formatTimeShort(a.updated_at))}</span>
+                      ${a.project_name ? `<span class="badge">${escapeHtml(a.project_name)}</span>` : ""}
+                      ${a.source_url ? `<span>🔗</span>` : ""}
                     </div>
+                    ${
+                      (a.tags || []).length
+                        ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-top:3px">
+                            ${(a.tags || []).map((t) => `#${escapeHtml(t)}`).join(" ")}
+                          </div>`
+                        : ""
+                    }
                   </div>`
                   )
                   .join("")}
@@ -277,34 +486,103 @@ export async function renderKnowledge(container, { param, query }) {
             <div id="ka-detail" class="card">${emptyState("👈", "选择左侧知识文档编辑与查看反向链接")}</div>
           </div>
         `;
-        renderPagination(body.querySelector("#ka-pagination"), {
+        renderPagination(resultsHost.querySelector("#ka-pagination"), {
           page,
           pageSize,
           total: res.total,
-          onPageChange: (p) => { page = p; loadTab(); },
+          onPageChange: (p) => {
+            page = p;
+            loadArticlesList();
+          },
         });
-        body.querySelectorAll("[data-ka-id]").forEach((el) => {
+        resultsHost.querySelectorAll("[data-ka-id]").forEach((el) => {
           el.onclick = () => {
             selectedArticleId = el.dataset.kaId;
-            body.querySelectorAll("[data-ka-id]").forEach((x) => x.classList.toggle("selected", x === el));
-            openArticleDetail(selectedArticleId, body.querySelector("#ka-detail"));
+            resultsHost.querySelectorAll("[data-ka-id]").forEach((x) => x.classList.toggle("selected", x === el));
+            openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
           };
         });
         if (selectedArticleId && res.items.some((x) => x.id === selectedArticleId)) {
-          await openArticleDetail(selectedArticleId, body.querySelector("#ka-detail"));
+          await openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
         }
       }
 
-      body.querySelector("#ka-filter-read")?.addEventListener("change", (e) => {
-        filterReading = e.target.value;
+      function resetAllFilters() {
+        filterReading = "";
+        filterProject = "";
+        filterTag = "";
+        filterQ = "";
+        filterStartDate = "";
+        filterEndDate = "";
+        filterHasSource = "";
+        sortBy = "-updated_at";
+        if (qEl) qEl.value = "";
+        if (readEl) readEl.value = "";
+        if (projEl) projEl.value = "";
+        if (tagEl) tagEl.value = "";
+        if (sourceEl) sourceEl.value = "";
+        if (startEl) startEl.value = "";
+        if (endEl) endEl.value = "";
+        if (sortEl) sortEl.value = "-updated_at";
         page = 1;
-        loadTab();
-      });
-      body.querySelector("#ka-filter-proj")?.addEventListener("change", (e) => {
-        filterProject = e.target.value;
+        loadArticlesList();
+      }
+
+      qEl?.addEventListener("input", () => {
+        filterQ = qEl.value;
         page = 1;
-        loadTab();
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          loadArticlesList();
+        }, 250);
       });
+      qEl?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (searchTimer) clearTimeout(searchTimer);
+          filterQ = qEl.value;
+          page = 1;
+          loadArticlesList();
+        }
+      });
+      readEl?.addEventListener("change", () => {
+        filterReading = readEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      projEl?.addEventListener("change", () => {
+        filterProject = projEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      tagEl?.addEventListener("change", () => {
+        filterTag = tagEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      sourceEl?.addEventListener("change", () => {
+        filterHasSource = sourceEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      startEl?.addEventListener("change", () => {
+        filterStartDate = startEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      endEl?.addEventListener("change", () => {
+        filterEndDate = endEl.value;
+        page = 1;
+        loadArticlesList();
+      });
+      sortEl?.addEventListener("change", () => {
+        sortBy = sortEl.value || "-updated_at";
+        page = 1;
+        loadArticlesList();
+      });
+      resetBtn?.addEventListener("click", resetAllFilters);
+
+      await loadArticlesList();
     } else if (tab === "projects") {
       const res = await api.get("/knowledge/index?group_by=project");
       body.innerHTML = res.items.length

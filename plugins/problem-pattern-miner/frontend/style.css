@@ -97,8 +97,6 @@
   flex-direction: column;
   gap: 6px;
   margin-bottom: 12px;
-  max-height: 190px;
-  overflow-y: auto;
 }
 
 .ppm-problem-pill {
@@ -182,8 +180,6 @@
   background: var(--color-bg-secondary);
   padding: 16px;
   min-height: 320px;
-  max-height: 520px;
-  overflow-y: auto;
 }
 
 .ppm-sop-footer {

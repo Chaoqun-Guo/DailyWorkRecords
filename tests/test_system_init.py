@@ -1,0 +1,225 @@
+"""Tests for selective system initialization preview and resource reset."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+
+def test_system_init_auth_and_validation(client: TestClient, auth_headers: dict[str, str]):
+    assert client.get("/api/v1/system/initialize/preview").status_code == 401
+    assert client.post("/api/v1/system/initialize", json={"resources": ["records"]}).status_code == 401
+
+    empty_resp = client.post(
+        "/api/v1/system/initialize", headers=auth_headers, json={"resources": []}
+    )
+    assert empty_resp.status_code == 422
+
+    bad_resp = client.post(
+        "/api/v1/system/initialize", headers=auth_headers, json={"resources": ["nonexistent"]}
+    )
+    assert bad_resp.status_code == 422
+
+
+def test_selective_init_preserves_unchecked_and_fk_consistency(
+    client: TestClient, auth_headers: dict[str, str], isolated_env: dict[str, Path]
+):
+    proj = client.post(
+        "/api/v1/projects",
+        headers=auth_headers,
+        json={"name": "InitProj", "slug": "init-proj"},
+    ).json()["data"]
+    pid = proj["id"]
+    client.post(
+        f"/api/v1/projects/{pid}/milestones",
+        headers=auth_headers,
+        json={"title": "InitM1", "target_date": "2026-12-20"},
+    )
+    task = client.post(
+        "/api/v1/tasks",
+        headers=auth_headers,
+        json={"title": "InitTask", "project_id": pid},
+    ).json()["data"]
+    rec_keep = client.post(
+        "/api/v1/records",
+        headers=auth_headers,
+        json={
+            "title": "KeepRecord",
+            "content": "保留下来的记录",
+            "project_id": pid,
+            "task_id": task["id"],
+            "tags": ["init-keep"],
+            "record_date": "2026-12-06",
+        },
+    ).json()["data"]
+    rec_trash = client.post(
+        "/api/v1/records",
+        headers=auth_headers,
+        json={"title": "TrashRecord", "content": "回收站测试", "record_date": "2026-12-06"},
+    ).json()["data"]
+    client.delete(f"/api/v1/records/{rec_trash['id']}", headers=auth_headers)
+
+    art = client.post(
+        "/api/v1/knowledge/articles",
+        headers=auth_headers,
+        json={"type": "memory", "title": "KeepMemory", "content": "保留知识", "project_id": pid},
+    ).json()["data"]
+    prob = client.post(
+        "/api/v1/problems",
+        headers=auth_headers,
+        json={"title": "KeepProblem", "phenomenon": "问题现象", "project_id": pid},
+    ).json()["data"]
+    rep = client.post(
+        "/api/v1/reports/daily/generate",
+        headers=auth_headers,
+        json={"date": "2026-12-06"},
+    ).json()["data"]
+
+    prev = client.get("/api/v1/system/initialize/preview", headers=auth_headers)
+    assert prev.status_code == 200
+    prev_map = {r["id"]: r["count"] for r in prev.json()["data"]["resources"]}
+    assert prev_map["projects"] == 1
+    assert prev_map["tasks"] == 1
+    assert prev_map["records"] == 1
+    assert prev_map["trash"] == 1
+    assert prev_map["knowledge"] == 1
+    assert prev_map["problems"] == 1
+    assert prev_map["reports"] == 1
+
+    # Selectively initialize ONLY projects and tasks
+    res = client.post(
+        "/api/v1/system/initialize",
+        headers=auth_headers,
+        json={"resources": ["projects", "tasks"]},
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["initialized"] == ["projects", "tasks"]
+    assert data["removed_counts"]["projects"] == 1
+    assert data["removed_counts"]["tasks"] == 1
+    assert data["integrity"]["is_consistent"] is True
+
+    # Projects and active tasks cleared; unchecked entities intact with FK cleanly nulled
+    assert client.get("/api/v1/projects", headers=auth_headers).json()["data"]["total"] == 0
+    assert client.get("/api/v1/tasks", headers=auth_headers).json()["data"]["total"] == 0
+
+    kept_rec = client.get(f"/api/v1/records/{rec_keep['id']}", headers=auth_headers).json()["data"]
+    assert kept_rec["title"] == "KeepRecord"
+    assert kept_rec["project_id"] is None
+    assert kept_rec["task_id"] is None
+
+    kept_art = client.get(f"/api/v1/knowledge/articles/{art['id']}", headers=auth_headers).json()["data"]
+    assert kept_art["project_id"] is None
+
+    kept_prob = client.get(f"/api/v1/problems/{prob['id']}", headers=auth_headers).json()["data"]
+    assert kept_prob["project_id"] is None
+    assert client.get("/api/v1/reports/daily/2026-12-06", headers=auth_headers).status_code == 200
+    assert client.get("/api/v1/records/trash", headers=auth_headers).json()["data"]["total"] == 1
+
+    # Subsequent 16-step rebuild must succeed without foreign-key constraint errors (1 active + 1 trashed)
+    rb = client.post("/api/v1/backup/rebuild-index", headers=auth_headers)
+    assert rb.status_code == 200
+    assert rb.json()["data"]["records"] == 2
+    assert client.get("/api/v1/system/integrity-check", headers=auth_headers).json()["data"]["is_consistent"] is True
+
+
+def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
+    client: TestClient, auth_headers: dict[str, str], isolated_env: dict[str, Path]
+):
+    # Seed records, knowledge, trash, backup archive, token, dashboard layout & plugin data
+    rec = client.post(
+        "/api/v1/records",
+        headers=auth_headers,
+        json={"title": "ToWipeRec", "content": "待清理记录", "record_date": "2026-12-06"},
+    ).json()["data"]
+    client.post("/api/v1/tokens", headers=auth_headers, json={"name": "init-token"})
+    client.post("/api/v1/shares", headers=auth_headers, json={"entity_type": "record", "entity_id": rec["id"]})
+    client.post("/api/v1/backup/archives", headers=auth_headers)
+    client.put(
+        "/api/v1/dashboard/layout",
+        headers=auth_headers,
+        json={"modules": [{"id": "core-briefing", "visible": False, "order": 0}]},
+    )
+
+    pdata_file = isolated_env["data"] / "plugins" / "web-clipper" / "history.json"
+    pdata_file.parent.mkdir(parents=True, exist_ok=True)
+    pdata_file.write_text('{"items":[1]}', encoding="utf-8")
+
+    uninst = client.delete(
+        "/api/v1/plugins/rss-digest?purge_data=false",
+        headers=auth_headers,
+    )
+    assert uninst.status_code == 200
+
+    res = client.post(
+        "/api/v1/system/initialize",
+        headers=auth_headers,
+        json={
+            "resources": [
+                "records",
+                "trash",
+                "plugins_data",
+                "backups",
+                "integrations",
+                "system_prefs",
+            ]
+        },
+    )
+    assert res.status_code == 200
+    d = res.json()["data"]
+    assert d["integrity"]["is_consistent"] is True
+    assert d["integrity"]["total_md_files"] == 0
+
+    assert client.get("/api/v1/records", headers=auth_headers).json()["data"]["total"] == 0
+    assert client.get("/api/v1/tokens", headers=auth_headers).json()["data"]["total"] == 0
+    assert client.get("/api/v1/shares", headers=auth_headers).json()["data"]["total"] == 0
+    assert client.get("/api/v1/backup/archives", headers=auth_headers).json()["data"]["total"] == 0
+    assert not pdata_file.exists()
+    assert client.get("/api/v1/plugins/uninstalled", headers=auth_headers).json()["data"]["total"] == 0
+
+    # Admin auth session remains valid
+    cfg = client.get("/api/v1/system/config", headers=auth_headers)
+    assert cfg.status_code == 200
+
+
+def test_verify_password_and_system_init_dual_check(
+    client: TestClient, auth_headers: dict[str, str]
+):
+    assert client.post("/api/v1/auth/verify-password", json={"password": "test-pass-123"}).status_code == 401
+
+    bad = client.post(
+        "/api/v1/auth/verify-password",
+        headers=auth_headers,
+        json={"password": "wrong-password"},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "E-1004"
+
+    good = client.post(
+        "/api/v1/auth/verify-password",
+        headers=auth_headers,
+        json={"password": "test-pass-123"},
+    )
+    assert good.status_code == 200
+    assert good.json()["data"]["verified"] is True
+
+    bad_word = client.post(
+        "/api/v1/system/initialize",
+        headers=auth_headers,
+        json={"resources": ["backups"], "confirm_text": "DELETE", "admin_password": "test-pass-123"},
+    )
+    assert bad_word.status_code == 400
+
+    bad_pw = client.post(
+        "/api/v1/system/initialize",
+        headers=auth_headers,
+        json={"resources": ["backups"], "confirm_text": "INIT", "admin_password": "wrong"},
+    )
+    assert bad_pw.status_code == 400
+
+    ok_init = client.post(
+        "/api/v1/system/initialize",
+        headers=auth_headers,
+        json={"resources": ["backups"], "confirm_text": "INIT", "admin_password": "test-pass-123"},
+    )
+    assert ok_init.status_code == 200

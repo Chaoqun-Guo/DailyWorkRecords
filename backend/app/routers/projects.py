@@ -13,6 +13,7 @@ from app.schemas.project import (
     MilestoneCreate,
     MilestoneUpdate,
     ProjectCreate,
+    ProjectKnowledgeLinkCreate,
     ProjectSummaryCreate,
     ProjectUpdate,
 )
@@ -131,6 +132,30 @@ def delete_milestone(
 ) -> dict[str, Any]:
     """Delete a project milestone by id."""
     return ok_response(_svc(request, db).delete_milestone(project_id, milestone_id), message="里程碑已删除")
+
+
+@router.post("/{project_id}/knowledge-links")
+def link_project_knowledge(
+    project_id: str,
+    body: ProjectKnowledgeLinkCreate,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Manually associate an existing knowledge article with a project."""
+    res = _svc(request, db).link_knowledge(project_id, body.article_id)
+    msg = "该知识文档已关联到此项目" if res["already_linked"] else f"已关联知识文档「{res['article']['title']}」"
+    return ok_response(res, message=msg)
+
+
+@router.delete("/{project_id}/knowledge-links/{article_id}")
+def unlink_project_knowledge(
+    project_id: str,
+    article_id: str,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Remove project association from a knowledge article without deleting it."""
+    return ok_response(_svc(request, db).unlink_knowledge(project_id, article_id), message="已取消项目与该知识文档的关联")
 
 
 @router.post("/{project_id}/archive")

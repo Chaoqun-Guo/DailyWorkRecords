@@ -93,6 +93,9 @@ class ProblemRepo:
         severity: str | None = None,
         project_id: str | None = None,
         q: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        sort: str = "-updated_at",
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
@@ -105,12 +108,31 @@ class ProblemRepo:
             where.append("pr.severity = ?")
             params.append(severity)
         if project_id:
-            where.append("pr.project_id = ?")
-            params.append(project_id)
+            if project_id == "__none__":
+                where.append("(pr.project_id IS NULL OR pr.project_id = '')")
+            else:
+                where.append("pr.project_id = ?")
+                params.append(project_id)
         if q and q.strip():
-            where.append("(pr.title LIKE ? OR pr.phenomenon LIKE ? OR pr.solution LIKE ?)")
+            where.append("(pr.title LIKE ? OR pr.phenomenon LIKE ? OR pr.root_cause LIKE ? OR pr.solution LIKE ?)")
             like_q = f"%{q.strip()}%"
-            params.extend([like_q, like_q, like_q])
+            params.extend([like_q, like_q, like_q, like_q])
+        if start_date:
+            where.append("substr(pr.created_at, 1, 10) >= ?")
+            params.append(start_date)
+        if end_date:
+            where.append("substr(pr.created_at, 1, 10) <= ?")
+            params.append(end_date)
+
+        sev_rank = "(CASE pr.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)"
+        order_map = {
+            "-updated_at": "pr.updated_at DESC",
+            "-created_at": "pr.created_at DESC",
+            "created_at": "pr.created_at ASC",
+            "-severity": f"{sev_rank} DESC, pr.updated_at DESC",
+            "severity": f"{sev_rank} ASC, pr.updated_at DESC",
+        }
+        order_sql = order_map.get(sort, "pr.updated_at DESC")
 
         where_sql = " AND ".join(where)
         total = conn.execute(f"SELECT COUNT(*) FROM problems pr WHERE {where_sql}", params).fetchone()[0]
@@ -121,7 +143,7 @@ class ProblemRepo:
             FROM problems pr
             LEFT JOIN projects p ON p.id = pr.project_id AND p.is_deleted = 0
             WHERE {where_sql}
-            ORDER BY pr.updated_at DESC
+            ORDER BY {order_sql}
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],

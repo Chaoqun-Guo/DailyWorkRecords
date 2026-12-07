@@ -47,8 +47,11 @@ def test_zip_hot_install_scheduler_monitor_and_uninstall(
     assert r_builtin.status_code == 403
     assert r_builtin.json()["code"] == "E-4003"
 
-    # Cannot delete builtin plugin
-    assert client.delete("/api/v1/plugins/web-clipper", headers=auth_headers).status_code == 403
+    # Built-in plugins can also be uninstalled and restored cleanly
+    del_builtin = client.delete("/api/v1/plugins/web-clipper", headers=auth_headers)
+    assert del_builtin.status_code == 200
+    assert del_builtin.json()["data"]["uninstalled"] is True
+    assert client.post("/api/v1/plugins/web-clipper/restore", headers=auth_headers).status_code == 200
 
     # 2. Scaffold ZIP from plugin-scaffold with scheduler:register -> hot-install without restart
     spec_payload = {

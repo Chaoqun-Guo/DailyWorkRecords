@@ -5,6 +5,7 @@ export function register(uiCtx) {
     let inputMode = "file"; // file | paste
     let parsedData = null;
     let sectionsState = [];
+    let compactPreview = false;
 
     const defaultTarget = cfg.default_target || "knowledge";
     const defaultAi = Boolean(cfg.ai_summarize);
@@ -12,7 +13,10 @@ export function register(uiCtx) {
     container.innerHTML = `
       <div class="page-header">
         <h1 class="page-title">📄 文档批量拆解</h1>
-        <span class="badge badge-primary">插件扩展</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn btn-sm" id="di-settings-btn" title="配置最大拆解章节数与 AI 参数">⚙️ 参数配置</button>
+          <span class="badge badge-primary">插件扩展</span>
+        </div>
       </div>
 
       <div class="docimp-layout">
@@ -68,7 +72,8 @@ export function register(uiCtx) {
           <div class="card hidden" id="di-sections-card">
             <h3 class="card-title">
               <span id="di-sections-summary">📑 拆解章节清单</span>
-              <div style="display:flex;gap:6px">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm" id="di-toggle-preview">📐 折叠为摘要</button>
                 <button type="button" class="btn btn-sm" id="di-select-all">全选</button>
                 <button type="button" class="btn btn-sm" id="di-select-none">全不选</button>
               </div>
@@ -159,24 +164,47 @@ export function register(uiCtx) {
       rstatWrap.classList.toggle("hidden", targetSel.value !== "knowledge");
     };
 
+    container.querySelector("#di-settings-btn").onclick = () => {
+      window.location.hash = "#/settings?plugin=doc-importer";
+    };
+
     function renderSectionsChecklist() {
       const box = container.querySelector("#di-sections-list");
+      const toggleBtn = container.querySelector("#di-toggle-preview");
+      if (toggleBtn) {
+        toggleBtn.textContent = compactPreview ? "📖 展开全部正文" : "📐 折叠为摘要";
+      }
       if (!sectionsState.length) {
         box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">未能解析出可导入章节。</div>`;
         return;
       }
       box.innerHTML = sectionsState
-        .map(
-          (sec, idx) => `
+        .map((sec, idx) => {
+          const fullText = sec.content || "";
+          const isLong = fullText.length > 180;
+          const isCollapsed = compactPreview && !sec._expanded && !sec._editing;
+          const previewHtml = sec._editing
+            ? `<textarea class="textarea di-sec-content" rows="8" data-idx="${idx}">${uiCtx.escapeHtml(fullText)}</textarea>`
+            : `<div class="docimp-section-preview">${uiCtx.escapeHtml(
+                isCollapsed && isLong ? `${fullText.slice(0, 180)}…` : fullText
+              )}</div>`;
+
+          return `
         <div class="docimp-section-item" data-sec-idx="${idx}">
           <div class="docimp-section-head">
             <input type="checkbox" class="di-sec-check" data-idx="${idx}" ${sec.selected ? "checked" : ""} />
-            <input type="text" class="input di-sec-title" data-idx="${idx}" value="${uiCtx.escapeHtml(sec.title)}" style="flex:1" />
-            <span class="badge">${sec.char_count} 字</span>
+            <input type="text" class="input di-sec-title" data-idx="${idx}" value="${uiCtx.escapeHtml(sec.title)}" style="flex:1;min-width:160px" />
+            <span class="badge" data-sec-chars="${idx}">${sec.char_count} 字</span>
+            ${
+              compactPreview && isLong && !sec._editing
+                ? `<button type="button" class="btn btn-sm btn-ghost" data-expand-sec="${idx}">${sec._expanded ? "收起" : "展开全文"}</button>`
+                : ""
+            }
+            <button type="button" class="btn btn-sm btn-ghost" data-edit-sec="${idx}">${sec._editing ? "完成编辑" : "✏️ 编辑正文"}</button>
           </div>
-          <div class="docimp-section-preview">${uiCtx.escapeHtml((sec.content || "").slice(0, 180))}${sec.content.length > 180 ? "…" : ""}</div>
-        </div>`
-        )
+          ${previewHtml}
+        </div>`;
+        })
         .join("");
 
       box.querySelectorAll(".di-sec-check").forEach((chk) => {
@@ -189,6 +217,35 @@ export function register(uiCtx) {
         inp.oninput = () => {
           const i = Number(inp.dataset.idx);
           if (sectionsState[i]) sectionsState[i].title = inp.value;
+        };
+      });
+      box.querySelectorAll(".di-sec-content").forEach((ta) => {
+        ta.oninput = () => {
+          const i = Number(ta.dataset.idx);
+          if (sectionsState[i]) {
+            sectionsState[i].content = ta.value;
+            sectionsState[i].char_count = ta.value.length;
+            const badge = box.querySelector(`[data-sec-chars="${i}"]`);
+            if (badge) badge.textContent = `${ta.value.length} 字`;
+          }
+        };
+      });
+      box.querySelectorAll("[data-expand-sec]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.expandSec);
+          if (sectionsState[i]) {
+            sectionsState[i]._expanded = !sectionsState[i]._expanded;
+            renderSectionsChecklist();
+          }
+        };
+      });
+      box.querySelectorAll("[data-edit-sec]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.editSec);
+          if (sectionsState[i]) {
+            sectionsState[i]._editing = !sectionsState[i]._editing;
+            renderSectionsChecklist();
+          }
         };
       });
     }
@@ -213,13 +270,11 @@ export function register(uiCtx) {
             </div>
             <div class="docimp-batch-links">
               ${(b.items || [])
-                .slice(0, 5)
                 .map(
                   (it) =>
                     `<a href="${uiCtx.escapeHtml(it.href || "#/knowledge")}" class="docimp-batch-link">${uiCtx.escapeHtml(it.title)}</a>`
                 )
                 .join("")}
-              ${(b.items || []).length > 5 ? `<span style="font-size:11px;color:var(--color-text-muted)">等 ${(b.items || []).length} 篇</span>` : ""}
             </div>
           </div>`
           )
@@ -294,6 +349,13 @@ export function register(uiCtx) {
       }
     };
 
+    container.querySelector("#di-toggle-preview").onclick = () => {
+      compactPreview = !compactPreview;
+      sectionsState.forEach((s) => {
+        s._expanded = !compactPreview;
+      });
+      renderSectionsChecklist();
+    };
     container.querySelector("#di-select-all").onclick = () => {
       sectionsState.forEach((s) => {
         s.selected = true;

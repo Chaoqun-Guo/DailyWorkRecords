@@ -304,6 +304,36 @@ def test_slide_brief_exporter_report_build_and_xss_safe_html(client: TestClient,
     assert "&lt;script&gt;" in html_res.text
     assert client.get("/api/v1/plugins/slide-brief-exporter/history", headers=auth_headers).json()["data"]["total"] == 1
 
+    # Build a second custom deck, verify single-item deletion and clear-all history reset
+    built2 = client.post(
+        "/api/v1/plugins/slide-brief-exporter/build",
+        headers=auth_headers,
+        json={
+            "source_type": "custom",
+            "raw_markdown": "# 二号汇报\n\n- 完成端到端测试",
+            "title": "二号自定义汇报",
+            "use_ai": False,
+        },
+    )
+    assert built2.status_code == 200
+    d2_id = built2.json()["data"]["deck_id"]
+    assert client.get("/api/v1/plugins/slide-brief-exporter/history", headers=auth_headers).json()["data"]["total"] == 2
+
+    del_one = client.delete(
+        f"/api/v1/plugins/slide-brief-exporter/history/{d2_id}", headers=auth_headers
+    )
+    assert del_one.status_code == 200
+    assert del_one.json()["data"]["deleted"] is True
+    assert client.delete(
+        f"/api/v1/plugins/slide-brief-exporter/history/{d2_id}", headers=auth_headers
+    ).status_code == 404
+    assert client.get("/api/v1/plugins/slide-brief-exporter/history", headers=auth_headers).json()["data"]["total"] == 1
+
+    clr = client.delete("/api/v1/plugins/slide-brief-exporter/history", headers=auth_headers)
+    assert clr.status_code == 200
+    assert clr.json()["data"]["removed"] == 1
+    assert client.get("/api/v1/plugins/slide-brief-exporter/history", headers=auth_headers).json()["data"]["total"] == 0
+
 
 # ---------------- Five Aggregation Plugins ----------------
 
@@ -482,3 +512,73 @@ def test_five_aggregation_plugins_end_to_end(client: TestClient, auth_headers: d
     integ = client.get("/api/v1/system/integrity-check", headers=auth_headers)
     assert integ.status_code == 200
     assert integ.json()["data"]["is_consistent"] is True
+
+
+def test_audit_history_pruning_empty_project_fk_and_unlimited_retro(
+    client: TestClient, auth_headers: dict[str, str]
+):
+    """Verify audit fixes across plugins & core: stale history cleanup, empty project_id unlink, unlimited retro."""
+    # 1. Task & Problem unlinking via empty string project_id="" must not fail FK
+    proj = client.post("/api/v1/projects", headers=auth_headers, json={"name": "审计测试项目"}).json()["data"]
+    tsk = client.post(
+        "/api/v1/tasks",
+        headers=auth_headers,
+        json={"title": "审计任务", "project_id": proj["id"]},
+    ).json()["data"]
+    upd_tsk = client.put(f"/api/v1/tasks/{tsk['id']}", headers=auth_headers, json={"project_id": ""})
+    assert upd_tsk.status_code == 200
+    assert upd_tsk.json()["data"]["project_id"] is None
+
+    prb = client.post(
+        "/api/v1/problems",
+        headers=auth_headers,
+        json={"title": "审计故障", "phenomenon": "现象", "project_id": proj["id"]},
+    ).json()["data"]
+    upd_prb = client.put(f"/api/v1/problems/{prb['id']}", headers=auth_headers, json={"project_id": ""})
+    assert upd_prb.status_code == 200
+    assert not upd_prb.json()["data"]["project_id"]
+
+    # 2. ocr-clipper /history filters deleted entity immediately
+    oc = client.post(
+        "/api/v1/plugins/ocr-clipper/save",
+        headers=auth_headers,
+        json={"target": "record", "title": "审计OCR待删记录", "content": "识别正文"},
+    ).json()["data"]
+    assert any(it["entity_id"] == oc["entity_id"] for it in client.get("/api/v1/plugins/ocr-clipper/history", headers=auth_headers).json()["data"]["items"])
+    assert client.delete(f"/api/v1/records/{oc['entity_id']}", headers=auth_headers).status_code == 200
+    assert not any(it["entity_id"] == oc["entity_id"] for it in client.get("/api/v1/plugins/ocr-clipper/history", headers=auth_headers).json()["data"]["items"])
+
+    # 3. doc-importer /batches filters deleted articles and hides empty batch
+    di_imp = client.post(
+        "/api/v1/plugins/doc-importer/import",
+        headers=auth_headers,
+        json={
+            "target": "knowledge",
+            "source_name": "audit.md",
+            "sections": [{"title": "审计导入章节1", "content": "正文1"}],
+        },
+    ).json()["data"]
+    imp_id = di_imp["items"][0]["id"]
+    assert client.get("/api/v1/plugins/doc-importer/batches", headers=auth_headers).json()["data"]["total"] >= 1
+    assert client.delete(f"/api/v1/knowledge/articles/{imp_id}", headers=auth_headers).status_code == 200
+    assert all(b["batch_id"] != di_imp["batch_id"] for b in client.get("/api/v1/plugins/doc-importer/batches", headers=auth_headers).json()["data"]["items"])
+
+    # 4. project-retro-aggregator unlimited (>25 tasks) & deleted retro hidden from history
+    for idx in range(1, 28):
+        assert client.post(
+            "/api/v1/tasks",
+            headers=auth_headers,
+            json={"title": f"复盘全量任务-{idx:02d}", "project_id": proj["id"], "status": "todo"},
+        ).status_code == 201
+    prev_retro = client.get(f"/api/v1/plugins/project-retro-aggregator/preview/{proj['id']}", headers=auth_headers).json()["data"]
+    assert "复盘全量任务-27" in prev_retro["markdown"]
+    assert "复盘全量任务-01" in prev_retro["markdown"]
+
+    saved_retro = client.post(
+        "/api/v1/plugins/project-retro-aggregator/save",
+        headers=auth_headers,
+        json={"project_id": proj["id"], "target": "knowledge", "title": "审计复盘待删白皮书", "content": prev_retro["markdown"]},
+    ).json()["data"]
+    assert any(it["retro_id"] == saved_retro["retro_id"] for it in client.get("/api/v1/plugins/project-retro-aggregator/history", headers=auth_headers).json()["data"]["items"])
+    assert client.delete(f"/api/v1/knowledge/articles/{saved_retro['entity_id']}", headers=auth_headers).status_code == 200
+    assert not any(it["retro_id"] == saved_retro["retro_id"] for it in client.get("/api/v1/plugins/project-retro-aggregator/history", headers=auth_headers).json()["data"]["items"])

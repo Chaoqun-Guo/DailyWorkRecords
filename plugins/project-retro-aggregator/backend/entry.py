@@ -217,11 +217,18 @@ def _fetch_project_bundle(ctx: PluginContext, project_id: str) -> dict[str, Any]
             ).fetchall()
         ]
 
+    try:
+        max_sec_items = max(0, int(0 if ctx.config.get("max_items_per_section", 0) in (None, "") else ctx.config.get("max_items_per_section", 0)))
+    except (TypeError, ValueError):
+        max_sec_items = 0
+
     md_repo = MarkdownRepo(ctx.settings.root_path)
-    for rec in records[:20]:
-        rec["excerpt"] = _safe_read_excerpt(md_repo, rec.get("file_path", ""), limit=140)
-    for rec in records[20:]:
-        rec["excerpt"] = ""
+    rec_for_excerpt = records[:max_sec_items] if max_sec_items > 0 else records
+    for rec in rec_for_excerpt:
+        rec["excerpt"] = _safe_read_excerpt(md_repo, rec.get("file_path", ""), limit=300)
+    if max_sec_items > 0:
+        for rec in records[max_sec_items:]:
+            rec["excerpt"] = ""
 
     ms_total = len(milestones)
     ms_completed = sum(1 for m in milestones if m["status"] == "completed")
@@ -269,6 +276,7 @@ def _fetch_project_bundle(ctx: PluginContext, project_id: str) -> dict[str, Any]
         problems=problems,
         knowledge=knowledge,
         include_open_tasks=include_open_tasks,
+        max_items_per_section=max_sec_items,
         generated_at=now_iso(ctx.settings.tz),
     )
 
@@ -284,6 +292,7 @@ def _fetch_project_bundle(ctx: PluginContext, project_id: str) -> dict[str, Any]
         "markdown": markdown,
         "default_save_target": default_save_target,
         "include_open_tasks": include_open_tasks,
+        "max_items_per_section": max_sec_items,
     }
 
 
@@ -301,6 +310,7 @@ def _build_deterministic_whitepaper(
     problems: list[dict[str, Any]],
     knowledge: list[dict[str, Any]],
     include_open_tasks: bool,
+    max_items_per_section: int = 0,
     generated_at: str,
     ai_executive_section: str | None = None,
 ) -> str:
@@ -361,11 +371,12 @@ def _build_deterministic_whitepaper(
     if not done_tasks:
         lines.append("- 暂无已完成任务。")
     else:
-        for t in done_tasks[:25]:
+        shown_done = done_tasks[:max_items_per_section] if max_items_per_section > 0 else done_tasks
+        for t in shown_done:
             comp = f"（完成于 {t['completed_at'][:10]}）" if t.get("completed_at") else ""
             lines.append(f"- [x] `[{t['priority']}]` {t['title']}{comp}")
-        if len(done_tasks) > 25:
-            lines.append(f"- *（其余 {len(done_tasks) - 25} 项已完成任务略）*")
+        if max_items_per_section > 0 and len(done_tasks) > max_items_per_section:
+            lines.append(f"- *（其余 {len(done_tasks) - max_items_per_section} 项已完成任务略）*")
     lines.append("")
 
     if include_open_tasks:
@@ -374,15 +385,15 @@ def _build_deterministic_whitepaper(
         if not open_tasks:
             lines.append("- 当前无未完成遗留任务。")
         else:
-            for t in open_tasks[:25]:
+            shown_open = open_tasks[:max_items_per_section] if max_items_per_section > 0 else open_tasks
+            for t in shown_open:
                 due = f" · 截止 {t['due_date']}" if t.get("due_date") else ""
                 lines.append(f"- [ ] `[{t['priority']}/{t['status']}]` {t['title']}{due}")
-            if len(open_tasks) > 25:
-                lines.append(f"- *（其余 {len(open_tasks) - 25} 项遗留任务略）*")
+            if max_items_per_section > 0 and len(open_tasks) > max_items_per_section:
+                lines.append(f"- *（其余 {len(open_tasks) - max_items_per_section} 项遗留任务略）*")
         lines.append("")
 
-    lines.append("### 3.3 工作记录轨迹摘要")
-    lines.append("")
+    lines.extend(["### 3.3 工作记录轨迹摘要", ""])
     if not records:
         lines.append("- 暂无关联工作记录。")
     else:
@@ -391,12 +402,13 @@ def _build_deterministic_whitepaper(
             type_counts[r["type"]] = type_counts.get(r["type"], 0) + 1
         dist_str = "、".join(f"{k}: {v}" for k, v in sorted(type_counts.items()))
         lines.append(f"- 记录分布：{dist_str}")
-        for r in records[:12]:
+        shown_recs = records[:max_items_per_section] if max_items_per_section > 0 else records
+        for r in shown_recs:
             title_txt = r["title"].strip() or f"{r['type']} 记录"
             excerpt_txt = f" —— {r['excerpt']}" if r.get("excerpt") else ""
             lines.append(f"- `{r['record_date']}` [{r['type']}] **{title_txt}**{excerpt_txt}")
-        if len(records) > 12:
-            lines.append(f"- *（共 {len(records)} 条记录，以上展示最近 12 条）*")
+        if max_items_per_section > 0 and len(records) > max_items_per_section:
+            lines.append(f"- *（共 {len(records)} 条记录，以上展示最近 {max_items_per_section} 条）*")
     lines.append("")
 
     # 4. 关键故障与解决方案
@@ -409,7 +421,8 @@ def _build_deterministic_whitepaper(
         if resolved_probs:
             lines.append("### 4.1 已解决问题与根因沉淀")
             lines.append("")
-            for p in resolved_probs[:15]:
+            shown_rprobs = resolved_probs[:max_items_per_section] if max_items_per_section > 0 else resolved_probs
+            for p in shown_rprobs:
                 lines.append(f"- **[{p['severity'].upper()}] [[{p['title']}]]**（已解决）")
                 if p.get("phenomenon"):
                     lines.append(f"  - 现象：{p['phenomenon'].strip()}")
@@ -421,7 +434,8 @@ def _build_deterministic_whitepaper(
         if open_probs:
             lines.append("### 4.2 遗留待跟进故障")
             lines.append("")
-            for p in open_probs[:15]:
+            shown_oprobs = open_probs[:max_items_per_section] if max_items_per_section > 0 else open_probs
+            for p in shown_oprobs:
                 lines.append(f"- **[{p['severity'].upper()}/{p['status']}] [[{p['title']}]]**")
                 if p.get("phenomenon"):
                     lines.append(f"  - 现象：{p['phenomenon'].strip()}")
@@ -434,7 +448,8 @@ def _build_deterministic_whitepaper(
     if not knowledge:
         lines.append("- 暂未关联知识库文档，建议将本次复盘白皮书沉淀为项目长期记忆。")
     else:
-        for k in knowledge[:20]:
+        shown_k = knowledge[:max_items_per_section] if max_items_per_section > 0 else knowledge
+        for k in shown_k:
             k_type = "长期记忆" if k["type"] == "memory" else "技术文章"
             lines.append(f"- [{k_type}] [[{k['title']}]]（阅读状态：`{k['reading_status']}`）")
     lines.append("")
@@ -554,6 +569,10 @@ def register(ctx: PluginContext) -> None:
             llm = ctx.llm
             if llm.is_configured():
                 grounding = _build_llm_grounding_prompt(bundle)
+                try:
+                    pr_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+                except (TypeError, ValueError):
+                    pr_max_tok = 0
                 res = llm.chat(
                     [
                         {
@@ -568,7 +587,7 @@ def register(ctx: PluginContext) -> None:
                         {"role": "user", "content": grounding},
                     ],
                     temperature=0.25,
-                    max_tokens=900,
+                    max_tokens=(pr_max_tok if pr_max_tok > 0 else None),
                     timeout=30.0,
                 )
                 if res["available"] and res["content"]:
@@ -583,6 +602,7 @@ def register(ctx: PluginContext) -> None:
                         problems=bundle["problems"],
                         knowledge=bundle["knowledge"],
                         include_open_tasks=bundle["include_open_tasks"],
+                        max_items_per_section=bundle.get("max_items_per_section", 0),
                         generated_at=now_iso(ctx.settings.tz),
                         ai_executive_section=res["content"],
                     )
@@ -667,7 +687,10 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/history")
     def list_retro_history() -> dict[str, Any]:
-        items = _load_retros(ctx)
-        return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+        raw_items = _load_retros(ctx)
+        active_items, persist_kept = ctx.filter_active_history(raw_items)
+        if len(persist_kept) != len(raw_items):
+            _save_retros(ctx, persist_kept)
+        return {"code": 0, "message": "ok", "data": {"items": active_items, "total": len(active_items)}}
 
     ctx.include_router(router)

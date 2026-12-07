@@ -835,3 +835,117 @@ def test_system_job_tracker_and_plugin_order_live(
     assert c.post("/api/v1/sync/trigger", headers=hdr).status_code == 200
     integ = c.get("/api/v1/system/integrity-check", headers=hdr).json()["data"]
     assert integ["is_consistent"] is True
+
+
+@pytest.mark.system
+def test_system_live_milestones_links_shares_init_preview_and_slides(
+    live_ctx: tuple[httpx.Client, dict[str, str], dict[str, str]],
+) -> None:
+    """Live Docker integration coverage for milestones, manual links, shares batch/filter, init preview, & slide history."""
+    c, hdr, env = live_ctx
+    tag = uuid.uuid4().hex[:6]
+    pw = env["WORKLOG_ADMIN_PASSWORD"]
+
+    # 1. Verify password endpoint & system initialize preview
+    assert c.post("/api/v1/auth/verify-password", headers=hdr, json={"password": "wrong-pw"}).status_code == 400
+    assert c.post("/api/v1/auth/verify-password", headers=hdr, json={"password": pw}).status_code == 200
+    prev = c.get("/api/v1/system/initialize/preview", headers=hdr)
+    assert prev.status_code == 200 and len(prev.json()["data"]["resources"]) == 12
+
+    pid = ""
+    tid = ""
+    rid = ""
+    aid = ""
+    share_id = ""
+    deck_id = ""
+    try:
+        # 2. Milestone from task + project manual knowledge link + record manual link + share filter/batch
+        pid = c.post("/api/v1/projects", headers=hdr, json={"name": f"LiveProj_{tag}"}).json()["data"]["id"]
+        tid = c.post(
+            "/api/v1/tasks",
+            headers=hdr,
+            json={"title": f"LiveTask_{tag}", "project_id": pid, "due_date": "2026-12-28"},
+        ).json()["data"]["id"]
+        aid = c.post(
+            "/api/v1/knowledge/articles",
+            headers=hdr,
+            json={"type": "memory", "title": f"LiveKnow_{tag}", "content": "Live 知识测试"},
+        ).json()["data"]["id"]
+        rid = c.post(
+            "/api/v1/records",
+            headers=hdr,
+            json={"title": f"LiveRec_{tag}", "content": "Live 记录测试", "project_id": pid},
+        ).json()["data"]["id"]
+
+        ms = c.post(
+            f"/api/v1/projects/{pid}/milestones",
+            headers=hdr,
+            json={"source_type": "task", "source_id": tid},
+        )
+        assert ms.status_code == 201 and ms.json()["data"]["source_type"] == "task"
+        assert (
+            c.post(f"/api/v1/projects/{pid}/knowledge-links", headers=hdr, json={"article_id": aid}).status_code == 200
+        )
+        assert (
+            c.delete(f"/api/v1/projects/{pid}/knowledge-links/{aid}", headers=hdr).status_code == 200
+        )
+
+        rlk = c.post(
+            f"/api/v1/records/{rid}/links",
+            headers=hdr,
+            json={"target_type": "knowledge", "target_id": aid, "target_title": f"LiveKnow_{tag}"},
+        )
+        assert rlk.status_code == 200 and len(rlk.json()["data"]["record"]["outgoing_links"]) == 1
+        assert (
+            c.delete(
+                f"/api/v1/records/{rid}/links",
+                params={"target_id": aid, "target_title": f"LiveKnow_{tag}"},
+                headers=hdr,
+            ).status_code
+            == 200
+        )
+
+        share_id = c.post(
+            "/api/v1/shares",
+            headers=hdr,
+            json={"entity_type": "record", "entity_id": rid},
+        ).json()["data"]["id"]
+        assert c.get(f"/api/v1/shares?status=active&q=LiveRec_{tag}", headers=hdr).json()["data"]["total"] == 1
+        assert c.post("/api/v1/shares/batch", headers=hdr, json={"ids": [share_id], "action": "revoke"}).status_code == 200
+        assert c.post("/api/v1/shares/batch", headers=hdr, json={"ids": [share_id], "action": "delete"}).status_code == 200
+        share_id = ""
+
+        # 3. slide-brief-exporter build + single history entry delete
+        built = c.post(
+            "/api/v1/plugins/slide-brief-exporter/build",
+            headers=hdr,
+            json={
+                "source_type": "custom",
+                "raw_markdown": f"# LiveSlide_{tag}\n\n- 里程碑测试",
+                "title": f"LiveSlide_{tag}",
+                "use_ai": False,
+            },
+        )
+        assert built.status_code == 200
+        deck_id = built.json()["data"]["deck_id"]
+        assert c.delete(f"/api/v1/plugins/slide-brief-exporter/history/{deck_id}", headers=hdr).status_code == 200
+        deck_id = ""
+    finally:
+        if deck_id:
+            c.delete(f"/api/v1/plugins/slide-brief-exporter/history/{deck_id}", headers=hdr)
+        if share_id:
+            c.delete(f"/api/v1/shares/{share_id}?permanent=true", headers=hdr)
+        if rid:
+            c.delete(f"/api/v1/records/{rid}", headers=hdr)
+            c.delete(f"/api/v1/trash/record/{rid}/permanent", headers=hdr)
+        if tid:
+            c.delete(f"/api/v1/tasks/{tid}", headers=hdr)
+            c.delete(f"/api/v1/trash/task/{tid}/permanent", headers=hdr)
+        if aid:
+            c.delete(f"/api/v1/knowledge/articles/{aid}", headers=hdr)
+            c.delete(f"/api/v1/trash/knowledge/{aid}/permanent", headers=hdr)
+        if pid:
+            c.delete(f"/api/v1/projects/{pid}", headers=hdr)
+            c.delete(f"/api/v1/trash/project/{pid}/permanent", headers=hdr)
+
+    assert c.get("/api/v1/system/integrity-check", headers=hdr).json()["data"]["is_consistent"] is True

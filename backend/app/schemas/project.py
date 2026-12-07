@@ -22,11 +22,21 @@ class ProjectUpdate(BaseModel):
     status: ProjectStatus | None = None
 
 
+MilestoneStatus = Literal["pending", "completed", "missed"]
+MilestoneSourceType = Literal["custom", "task", "record", "problem", "timeline"]
+
+
 class MilestoneCreate(BaseModel):
-    title: str = Field(..., min_length=1)
+    title: str = ""
     description: str = ""
     target_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     status: MilestoneStatus = "pending"
+    source_type: MilestoneSourceType = "custom"
+    source_id: str | None = None
+
+
+class ProjectKnowledgeLinkCreate(BaseModel):
+    article_id: str = Field(..., min_length=1)
 
 
 class MilestoneUpdate(BaseModel):

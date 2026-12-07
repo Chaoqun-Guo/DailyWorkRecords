@@ -269,26 +269,28 @@ export function register(uiCtx) {
         .join("");
 
       panelBodyEl.querySelectorAll("[data-merge-src]").forEach((btn) => {
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", async () => {
           const srcId = Number(btn.dataset.mergeSrc);
           const tgtId = Number(btn.dataset.mergeTgt);
           const label = btn.dataset.mergeLabel;
-          uiCtx.confirmDialog(
-            `确认合并标签「${label}」？源标签关联的工作记录与知识文档将全部迁移至目标标签，源标签将被移除。`,
-            async () => {
-              try {
-                const res = await uiCtx.api.post("fix/merge-tags", {
-                  source_tag_id: srcId,
-                  target_tag_id: tgtId,
-                });
-                uiCtx.showToast(`已将「${res.source_name}」合并至「${res.target_name}」`, "success");
-                await uiCtx.refreshLookups();
-                await runScan();
-              } catch (err) {
-                uiCtx.showToast(`合并失败: ${err.message}`, "error");
-              }
-            }
-          );
+          const ok = await uiCtx.confirmDialog({
+            title: "合并相似标签",
+            message: `确认合并标签「${label}」？源标签关联的工作记录与知识文档将全部迁移至目标标签，源标签将被移除。`,
+            confirmText: "确认合并",
+            dangerLevel: "high",
+          });
+          if (!ok) return;
+          try {
+            const res = await uiCtx.api.post("fix/merge-tags", {
+              source_tag_id: srcId,
+              target_tag_id: tgtId,
+            });
+            uiCtx.showToast(`已将「${res.source_name}」合并至「${res.target_name}」`, "success");
+            await uiCtx.refreshLookups();
+            await runScan();
+          } catch (err) {
+            uiCtx.showToast(`合并失败: ${err.message}`, "error");
+          }
         });
       });
     }

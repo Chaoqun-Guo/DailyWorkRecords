@@ -168,7 +168,11 @@ def register(ctx: PluginContext) -> None:
     @router.get("/due")
     def get_due_cards():
         today = today_str(ctx.settings.tz)
-        daily_limit = max(1, min(50, int(ctx.config.get("daily_limit", 10))))
+        raw_dl = ctx.config.get("daily_limit", 10)
+        try:
+            daily_limit = max(0, int(10 if raw_dl in (None, "") else raw_dl))
+        except (TypeError, ValueError):
+            daily_limit = 10
         progress = _load_progress(progress_path)
 
         with ctx.db.read_conn() as conn:
@@ -241,7 +245,7 @@ def register(ctx: PluginContext) -> None:
 
         # Prioritize overdue/previously reviewed due cards, then new unreviewed cards
         due_candidates.sort(key=lambda c: (1 if c["is_new"] else 0, c["due_date"], c["updated_at"]))
-        cards = due_candidates[:daily_limit]
+        cards = due_candidates[:daily_limit] if daily_limit > 0 else due_candidates
 
         return {
             "code": 0,
@@ -294,7 +298,17 @@ def register(ctx: PluginContext) -> None:
                     ),
                 },
             ]
-            res = ctx.llm.chat(messages, temperature=0.3, timeout=25.0, max_tokens=500)
+            raw_quiz_tok = ctx.config.get("ai_max_tokens", 0)
+            try:
+                quiz_max_tokens = max(0, int(0 if raw_quiz_tok in (None, "") else raw_quiz_tok))
+            except (TypeError, ValueError):
+                quiz_max_tokens = 0
+            res = ctx.llm.chat(
+                messages,
+                temperature=0.3,
+                timeout=25.0,
+                max_tokens=(quiz_max_tokens if quiz_max_tokens > 0 else None),
+            )
             if res.get("available") and res.get("content"):
                 parsed = parse_json_object(str(res["content"]))
                 if parsed and isinstance(parsed.get("question"), str) and parsed["question"].strip():
@@ -311,7 +325,15 @@ def register(ctx: PluginContext) -> None:
                 note_msg = str(res.get("message") or "AI 不可用，已自动降级为本地出题")
 
         raw_content = str(article.get("content") or "").strip()
-        answer_preview = raw_content[:2800] + ("\n\n…（正文过长，点击标题可查看完整文档）" if len(raw_content) > 2800 else "")
+        raw_prev = ctx.config.get("max_preview_chars", 0)
+        try:
+            max_prev = max(0, int(0 if raw_prev in (None, "") else raw_prev))
+        except (TypeError, ValueError):
+            max_prev = 0
+        if max_prev > 0 and len(raw_content) > max_prev:
+            answer_preview = raw_content[:max_prev] + "\n\n…（正文过长，点击标题可查看完整文档）"
+        else:
+            answer_preview = raw_content
 
         return {
             "code": 0,

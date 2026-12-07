@@ -8,7 +8,9 @@
   "default_enabled": true,
   "permissions": [
     "attachments:write",
+    "records:read",
     "records:write",
+    "knowledge:read",
     "knowledge:write",
     "llm:invoke",
     "network:outbound"
@@ -47,8 +49,15 @@
       "default": "record"
     },
     {
+      "key": "ai_max_tokens",
+      "label": "识别与润色最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
       "key": "ai_refine",
-      "label": "启用 DeepSeek AI 结构化润色",
+      "label": "启用 AI 结构化润色",
       "type": "boolean",
       "default": true
     }

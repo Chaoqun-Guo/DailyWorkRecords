@@ -232,8 +232,20 @@
   transition: border-color 0.15s ease;
 }
 
-.sbe-history-item:hover {
+.sbe-history-item:hover,
+.sbe-history-item.active {
   border-color: var(--color-primary);
+}
+
+.sbe-history-item.active {
+  background: var(--color-primary-soft, rgba(79, 70, 229, 0.08));
+}
+
+.sbe-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .sbe-history-title {

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -30,10 +30,11 @@ def list_tasks(
     status: str | None = None,
     priority: str | None = None,
     project_id: str | None = None,
-    due_before: str | None = None,
-    due_after: str | None = None,
+    due_before: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    due_after: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     q: str | None = None,
     sort: str = "priority",
+    scope: Literal["all", "active", "history"] = "all",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
     db: Database = Depends(get_db),
@@ -48,19 +49,82 @@ def list_tasks(
         sort=sort,
         page=page,
         page_size=page_size,
+        scope=scope,
+    )
+    return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.get("/history")
+def get_history_tasks(
+    request: Request,
+    priority: str | None = None,
+    project_id: str | None = None,
+    due_before: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    due_after: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    q: str | None = None,
+    sort: str = "-completed_at",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items, total = _svc(request, db).list_history(
+        priority=priority,
+        project_id=project_id,
+        due_before=due_before,
+        due_after=due_after,
+        q=q,
+        sort=sort,
+        page=page,
+        page_size=page_size,
     )
     return ok_response(paginated_data(items, total, page, page_size))
 
 
 @router.get("/today")
-def get_today_tasks(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    items = _svc(request, db).list_today()
+def get_today_tasks(
+    request: Request,
+    status: str | None = None,
+    priority: str | None = None,
+    project_id: str | None = None,
+    due_before: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    due_after: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    q: str | None = None,
+    sort: str = "",
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items = _svc(request, db).list_today(
+        status=status,
+        priority=priority,
+        project_id=project_id,
+        due_before=due_before,
+        due_after=due_after,
+        q=q,
+        sort=sort,
+    )
     return ok_response({"items": items, "total": len(items)})
 
 
 @router.get("/overdue")
-def get_overdue_tasks(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    items = _svc(request, db).list_overdue()
+def get_overdue_tasks(
+    request: Request,
+    status: str | None = None,
+    priority: str | None = None,
+    project_id: str | None = None,
+    due_before: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    due_after: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    q: str | None = None,
+    sort: str = "",
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    items = _svc(request, db).list_overdue(
+        status=status,
+        priority=priority,
+        project_id=project_id,
+        due_before=due_before,
+        due_after=due_after,
+        q=q,
+        sort=sort,
+    )
     return ok_response({"items": items, "total": len(items)})
 
 

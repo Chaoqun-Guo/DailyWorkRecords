@@ -1,0 +1,99 @@
+{
+  "id": "daily-hotspots",
+  "name": "今日热点聚合",
+  "version": "1.0.0",
+  "min_app_version": "2.0.0",
+  "description": "按个人关注领域（科技、股票、军事、国际等）筛选与排序今日热点资讯，支持一键勾选内置新闻源及自定义 RSS、JSON API、网页榜单与手工快讯来源，支持 AI 热点早报提炼与一键存档。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:write",
+    "records:write",
+    "llm:invoke",
+    "network:outbound",
+    "scheduler:register"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "refresh_interval_minutes",
+      "label": "自动拉取间隔（分钟）",
+      "type": "number",
+      "min": 5,
+      "default": 120
+    },
+    {
+      "key": "max_items_per_source",
+      "label": "单新闻源最多保留条数（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 20
+    },
+    {
+      "key": "max_cached_items",
+      "label": "缓存热点总条数上限（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 500
+    },
+    {
+      "key": "max_summary_chars",
+      "label": "单条热点摘要最大字符数（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "briefing_max_items",
+      "label": "生成热点早报包含条数上限（0 表示全部纳入）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "briefing_max_tokens",
+      "label": "AI 生成热点早报最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "llm_timeout_seconds",
+      "label": "AI 生成热点早报超时时间（秒）",
+      "type": "number",
+      "min": 15,
+      "default": 90
+    },
+    {
+      "key": "fetch_timeout_seconds",
+      "label": "单新闻源抓取超时（秒）",
+      "type": "number",
+      "min": 5,
+      "default": 20
+    },
+    {
+      "key": "custom_user_agent",
+      "label": "自定义请求 User-Agent",
+      "type": "string",
+      "default": "WorklogDailyHotspots/1.0"
+    },
+    {
+      "key": "ai_briefing",
+      "label": "生成热点简报时启用 AI 智能提炼",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "strict_focus_filter",
+      "label": "默认仅展示命中关注领域/关键词的热点",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}

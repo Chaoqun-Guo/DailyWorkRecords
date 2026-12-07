@@ -627,7 +627,16 @@ def register(ctx: PluginContext) -> None:
                 ),
             },
         ]
-        res = ctx.llm.chat(messages, temperature=0.35, timeout=25.0, max_tokens=600)
+        try:
+            jt_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+        except (TypeError, ValueError):
+            jt_max_tok = 0
+        res = ctx.llm.chat(
+            messages,
+            temperature=0.35,
+            timeout=25.0,
+            max_tokens=(jt_max_tok if jt_max_tok > 0 else None),
+        )
         if res.get("available") and res.get("content"):
             parsed = parse_json_object(str(res["content"]))
             if parsed:

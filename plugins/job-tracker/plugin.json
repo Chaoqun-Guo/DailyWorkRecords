@@ -37,6 +37,13 @@
       "label": "默认视图模式（board 看板 / list 列表）"
     },
     {
+      "key": "ai_max_tokens",
+      "label": "AI 面试建议最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
       "key": "auto_create_task",
       "type": "boolean",
       "default": true,

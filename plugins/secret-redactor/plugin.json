@@ -1,0 +1,43 @@
+{
+  "id": "secret-redactor",
+  "name": "代码文档敏感信息体检与脱敏",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "自动扫描工作记录、知识文档与问题单中的密钥、Token、数据库连接串、内网 IP 与个人隐私信息，提供安全掩码预览与一键脱敏修复能力。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "problems:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "scan_pii",
+      "label": "检测个人隐私信息（手机号 / 邮箱 / 身份证号）",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "scan_internal_net",
+      "label": "检测内网私有 IPv4 地址",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "custom_prefixes",
+      "label": "自定义密钥前缀（逗号或换行分隔，如 corp_、secret_）",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}

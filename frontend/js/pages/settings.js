@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { clearToken } from "../auth.js";
-import { confirmDialog, openModal } from "../components/modal.js";
+import { bindDualVerify, confirmDialog, dualVerifyHtml, openModal } from "../components/modal.js";
 import { skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { enablePointerDragSort, loadActivePlugins, unloadAllPlugins } from "../plugin-loader.js";
@@ -45,6 +45,57 @@ const SHARE_ENTITY_LABELS = {
   report: "工作报告",
 };
 
+const SETTINGS_OPEN_MODULES_KEY = "worklog_settings_open_modules";
+const shareFilterState = { q: "", entity_type: "", status: "", has_password: "" };
+
+function loadOpenSettingsModules() {
+  try {
+    const raw = sessionStorage.getItem(SETTINGS_OPEN_MODULES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function saveOpenSettingsModules(openSet) {
+  try {
+    sessionStorage.setItem(SETTINGS_OPEN_MODULES_KEY, JSON.stringify(Array.from(openSet)));
+  } catch (_) {
+    // ignore storage quota errors
+  }
+}
+
+function renderModuleCard(id, title, badgeText, bodyHtml, { cardId = "", openSet } = {}) {
+  const isOpen = openSet && openSet.has(id);
+  return `
+    <details class="card settings-module-card" ${cardId ? `id="${cardId}"` : ""} data-settings-module="${escapeHtml(id)}" ${isOpen ? "open" : ""}>
+      <summary class="settings-module-summary" data-toggle-module="${escapeHtml(id)}">
+        <span class="settings-module-title">
+          <span class="settings-module-chevron">▸</span>
+          <span>${title}</span>
+        </span>
+        <span class="settings-module-meta">
+          ${badgeText ? `<span class="badge">${escapeHtml(badgeText)}</span>` : ""}
+        </span>
+      </summary>
+      <div class="settings-module-body">
+        ${bodyHtml}
+      </div>
+    </details>
+  `;
+}
+
+function buildShareFilterQuery(filters) {
+  const qs = new URLSearchParams();
+  if (filters.q && filters.q.trim()) qs.set("q", filters.q.trim());
+  if (filters.entity_type) qs.set("entity_type", filters.entity_type);
+  if (filters.status) qs.set("status", filters.status);
+  if (filters.has_password !== "") qs.set("has_password", filters.has_password);
+  const str = qs.toString();
+  return str ? `/shares?${str}` : "/shares";
+}
+
 function renderShareStatusBadge(share) {
   if (share.revoked_at) {
     return `<span class="badge badge-danger">已吊销</span>`;
@@ -68,6 +119,9 @@ function renderSharesSection(sharesRes) {
       const typeLabel = SHARE_ENTITY_LABELS[s.entity_type] || s.entity_type;
       return `
       <div class="settings-row">
+        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
+          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
+        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <span>${escapeHtml(s.title_snapshot || s.entity_id)}</span>
@@ -108,6 +162,9 @@ function renderArchivesSection(archivesRes) {
     .map(
       (a) => `
       <div class="settings-row">
+        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
+          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
+        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <code>${escapeHtml(a.filename)}</code>
@@ -241,6 +298,9 @@ function renderTokensSection(tokensRes) {
     .map(
       (t) => `
       <div class="settings-row">
+        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
+          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
+        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <span>${escapeHtml(t.name)}</span>
@@ -289,6 +349,9 @@ function renderChannelsSection(channelsRes) {
       const typeInfo = CHANNEL_TYPE_META[ch.channel_type] || { badge: ch.channel_type };
       return `
       <div class="settings-row">
+        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
+          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
+        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <span>${escapeHtml(ch.name)}</span>
@@ -677,6 +740,56 @@ function openPushLogsModal(items) {
   });
 }
 
+function matchesPluginFilter(plugin, { q, status, source, cat }) {
+  if (!plugin) return false;
+  if (q) {
+    const haystack = [
+      plugin.name,
+      plugin.id,
+      plugin.description,
+      plugin.source,
+      plugin.load_error,
+      ...(plugin.permissions || []),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (!haystack.includes(q)) return false;
+  }
+  if (status === "enabled" && (!plugin.enabled || plugin.load_error)) return false;
+  if (status === "disabled" && (plugin.enabled || plugin.load_error)) return false;
+  if (status === "error" && !plugin.load_error) return false;
+
+  const src = plugin.source || "builtin";
+  if (source === "builtin" && src !== "builtin") return false;
+  if (source === "custom" && src === "builtin") return false;
+
+  const perms = plugin.permissions || [];
+  if (cat === "ai" && !perms.includes("llm:invoke")) return false;
+  if (cat === "network" && !perms.includes("network:outbound")) return false;
+  if (cat === "scheduler" && !perms.includes("scheduler:register")) return false;
+  if (
+    cat === "capture" &&
+    !perms.includes("records:write") &&
+    !perms.includes("attachments:write") &&
+    !perms.includes("tasks:write")
+  ) {
+    return false;
+  }
+  if (
+    cat === "analysis" &&
+    !perms.includes("knowledge:read") &&
+    !perms.includes("knowledge:write") &&
+    !perms.includes("problems:read") &&
+    !perms.includes("reports:read")
+  ) {
+    return false;
+  }
+  if (cat === "configurable" && !(plugin.settings_schema || []).length) return false;
+
+  return true;
+}
+
 function renderPluginsSection(pluginsRes) {
   if (pluginsRes._error) {
     return `<div class="settings-row-meta">插件列表加载失败: ${escapeHtml(pluginsRes._error)}</div>`;
@@ -697,7 +810,7 @@ function renderPluginsSection(pluginsRes) {
             <div class="settings-row-title">
               <span>${escapeHtml(p.name)}</span>
               <code>${escapeHtml(p.id)}@${escapeHtml(p.version)}</code>
-              ${p.source === "custom" ? `<span class="badge badge-primary">自定义</span>` : ""}
+              ${p.source === "custom" ? `<span class="badge badge-primary">自定义</span>` : `<span class="badge">内置</span>`}
               ${
                 p.load_error
                   ? `<span class="badge badge-danger">加载异常</span>`
@@ -735,7 +848,44 @@ function renderPluginsSection(pluginsRes) {
       </div>`;
     })
     .join("");
-  return `<div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px">提示：按住左侧 <code>⋮⋮</code> 鼠标上下拖拽，或点击 <code>↑ / ↓</code> 即可自定义插件显示顺序，侧边栏、工作台挂件与详情操作同步更新。</div><div id="plugin-order-list">${rowsHtml}</div>`;
+  return `
+    <div class="plugin-filter-bar" role="search" aria-label="插件筛选">
+      <input
+        type="search"
+        id="plugin-filter-q"
+        class="input plugin-filter-search"
+        placeholder="搜索插件名称、ID、描述或权限..."
+        aria-label="搜索插件"
+      />
+      <select id="plugin-filter-status" class="select select-sm plugin-filter-select" aria-label="按状态筛选">
+        <option value="all">全部状态</option>
+        <option value="enabled">已启用</option>
+        <option value="disabled">已禁用</option>
+        <option value="error">加载异常</option>
+      </select>
+      <select id="plugin-filter-source" class="select select-sm plugin-filter-select" aria-label="按来源筛选">
+        <option value="all">全部来源</option>
+        <option value="builtin">内置插件</option>
+        <option value="custom">自定义上传</option>
+      </select>
+      <select id="plugin-filter-cat" class="select select-sm plugin-filter-select" aria-label="按能力筛选">
+        <option value="all">全部能力</option>
+        <option value="ai">AI 增强</option>
+        <option value="network">联网抓取</option>
+        <option value="scheduler">定时任务</option>
+        <option value="capture">采集录入</option>
+        <option value="analysis">知识与复盘</option>
+        <option value="configurable">可配置参数</option>
+      </select>
+      <span id="plugin-filter-count" class="plugin-filter-count">显示 ${items.length} / ${items.length}</span>
+      <button type="button" id="plugin-filter-reset" class="btn btn-sm" disabled>↺ 清空筛选</button>
+    </div>
+    <div id="plugin-order-hint" style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px">提示：按住左侧 <code>⋮⋮</code> 鼠标上下拖拽，或点击 <code>↑ / ↓</code> 即可自定义插件显示顺序，侧边栏、工作台挂件与详情操作同步更新。</div>
+    <div id="plugin-order-list" class="plugin-order-list">${rowsHtml}</div>
+    <div id="plugin-filter-empty" class="plugin-filter-empty hidden">
+      <span>没有符合当前筛选条件的插件</span>
+      <button type="button" class="btn btn-sm" data-clear-plugin-filter>清空筛选条件</button>
+    </div>`;
 }
 
 function openPluginSettingsModal(plugin, onSaved) {
@@ -823,11 +973,21 @@ function openPluginSettingsModal(plugin, onSaved) {
   });
 }
 
-export async function renderSettings(container) {
+export async function renderSettings(container, { query } = {}) {
   container.innerHTML = skeletonLines(6);
   try {
-    const [cfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes] = await Promise.all([
+    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes, uninstalledRes, initPreviewRes] = await Promise.all([
       api.get("/system/config"),
+      safeGet("/system/llm-config", {
+        api_url: "https://api.deepseek.com",
+        raw_api_url: "",
+        model: "deepseek-chat",
+        raw_model: "",
+        configured: false,
+        api_key_masked: "",
+        key_source: "none",
+        has_db_key: false,
+      }),
       api.get("/sync/status"),
       api.get("/sync/conflicts"),
       safeGet("/tokens", { items: [], total: 0 }),
@@ -847,227 +1007,372 @@ export async function renderSettings(container) {
         last_auto_backup_date: "",
       }),
       safeGet("/backup/archives", { items: [], total: 0 }),
-      safeGet("/shares", { items: [], total: 0 }),
+      safeGet(buildShareFilterQuery(shareFilterState), { items: [], total: 0 }),
       safeGet("/plugins", { items: [], total: 0 }),
+      safeGet("/plugins/uninstalled", { items: [], total: 0 }),
+      safeGet("/system/initialize/preview", { resources: [] }),
     ]);
 
     const channelsMap = new Map((channelsRes.items || []).map((c) => [c.id, c]));
     const pluginsMap = new Map((pluginsRes.items || []).map((p) => [p.id, p]));
+    const initResourceMap = new Map((initPreviewRes.resources || []).map((r) => [r.id, r]));
+    const openModules = loadOpenSettingsModules();
+    const requestedPluginId = query?.get?.("plugin") || "";
+    if (requestedPluginId) {
+      openModules.add("plugins");
+    }
     const inactiveTokensCount = (tokensRes.items || []).filter((t) => !t.is_active).length;
     const inactiveSharesCount = (sharesRes.items || []).filter((s) => !s.is_active).length;
+
+    const syncBodyHtml = `
+      <p style="font-size:13px;color:var(--color-text-secondary)">
+        同步开关: <strong>${cfg.sync_enabled ? "已启用" : "未启用"}</strong> ·
+        间隔: ${cfg.sync_interval}s ·
+        状态: <span class="badge">${escapeHtml(syncSt.status)}</span>
+      </p>
+      <p style="font-size:12px;color:var(--color-text-muted)">
+        WebDAV: ${escapeHtml(cfg.webdav_url || "未配置")} · 用户: ${escapeHtml(cfg.webdav_user || "-")} · 密码: ${escapeHtml(cfg.webdav_pass_masked || "-")}
+      </p>
+      <p style="font-size:12px;color:var(--color-text-muted)">
+        最近同步: ${escapeHtml(syncSt.last_sync_at || "尚未同步")} · 已同步 ${syncSt.files_synced || 0} 文件 · 失败 ${syncSt.files_failed || 0}
+        ${syncSt.error_message ? `<br/>提示: ${escapeHtml(syncSt.error_message)}` : ""}
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary btn-sm" id="set-sync-trigger">手动同步</button>
+        <button class="btn btn-sm" id="set-sync-test">测试连接</button>
+        <button class="btn btn-sm" id="set-sync-preview">🔍 检查远端差异</button>
+        <button class="btn btn-sm" id="set-sync-pull">⬇️ 双向拉取合并</button>
+        <button class="btn btn-sm" id="set-sync-logs">查看同步日志</button>
+      </div>
+    `;
+
+    const backupBodyHtml = `
+      <p style="font-size:13px;color:var(--color-text-secondary)">
+        SQLite 大小: ${(cfg.db_size_bytes / 1024).toFixed(1)} KB · 业务文件数: ${cfg.total_files}
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button class="btn btn-primary btn-sm" id="set-zip-export">📦 导出 ZIP 备份</button>
+        <label class="btn btn-sm">
+          📥 导入 ZIP 恢复
+          <input type="file" id="set-zip-import" accept=".zip" class="hidden" />
+        </label>
+        <button class="btn btn-sm" id="bk-archive-now">📦 生成本地快照</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <button class="btn btn-sm" id="set-rebuild">🔧 重建 SQLite 索引</button>
+        <button class="btn btn-sm" id="set-integrity">🔍 数据完整性检查</button>
+        <button class="btn btn-sm" id="set-trash-clean">🗑 清理 30 天前回收站</button>
+        <a href="#/notes?view=trash" class="btn btn-sm">🗂 查看回收站</a>
+      </div>
+      ${
+        bkSchedule._error
+          ? `<div class="settings-row-meta" style="margin-bottom:8px">自动备份配置加载失败: ${escapeHtml(bkSchedule._error)}</div>`
+          : ""
+      }
+      <div class="settings-sched-row" style="margin-bottom:12px">
+        <div class="settings-sched-head">
+          <label class="settings-check-label">
+            <input type="checkbox" id="bk-sched-en" ${bkSchedule.auto_backup_enabled ? "checked" : ""} />
+            每日自动本地备份
+          </label>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <input id="bk-sched-time" type="time" class="input settings-time-input" value="${escapeHtml(bkSchedule.auto_backup_time || "03:00")}" title="备份时间" />
+            <label style="font-size:12px;color:var(--color-text-secondary);display:inline-flex;align-items:center;gap:4px">
+              保留
+              <input id="bk-sched-keep" type="number" min="1" max="90" class="input" style="width:68px;height:32px;padding:4px 8px" value="${Number(bkSchedule.auto_backup_keep || 7)}" />
+              份
+            </label>
+            <button class="btn btn-primary btn-sm" id="bk-sched-save">保存备份计划</button>
+          </div>
+        </div>
+        <div class="settings-row-meta">
+          ${
+            bkSchedule.last_auto_backup_date
+              ? `上次自动备份: ${escapeHtml(bkSchedule.last_auto_backup_date)}`
+              : `按时区 (${escapeHtml(cfg.tz)}) 每日定时创建本地 ZIP 快照并自动清理旧档`
+          }
+        </div>
+      </div>
+      <div style="font-size:12px;font-weight:600;color:var(--color-text-secondary);margin-bottom:6px">
+        本地快照归档 (${(archivesRes.items || []).length})
+      </div>
+      <div id="bk-archives-area">${renderArchivesSection(archivesRes)}</div>
+    `;
+
+    const tokensBodyHtml = `
+      <div class="settings-module-toolbar">
+        ${inactiveTokensCount > 0 ? `<button class="btn btn-sm" id="set-tokens-clean">清理已失效 (${inactiveTokensCount})</button>` : ""}
+        <button class="btn btn-primary btn-sm" id="set-token-new">+ 新建采集 Token</button>
+      </div>
+      <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 10px 0">
+        外部快捷指令、脚本或自动化工具可通过 <code>POST ${escapeHtml(window.location.origin)}/api/v1/ingest/inbox</code> 携带请求头 <code>X-Worklog-Token</code> 直接写入收件箱。
+      </p>
+      <div id="tokens-area">${renderTokensSection(tokensRes)}</div>
+    `;
+
+    const notificationsBodyHtml = `
+      <div class="settings-module-toolbar">
+        <button class="btn btn-primary btn-sm" id="set-channel-add">+ 添加推送渠道</button>
+      </div>
+      ${
+        schedule._error
+          ? `<div class="settings-row-meta" style="margin-bottom:10px">定时配置加载失败: ${escapeHtml(schedule._error)}</div>`
+          : ""
+      }
+      <div class="settings-sched-grid">
+        <div class="settings-sched-row">
+          <div class="settings-sched-head">
+            <label class="settings-check-label">
+              <input type="checkbox" id="push-daily-en" ${schedule.daily_summary_enabled ? "checked" : ""} />
+              每日工作汇总
+            </label>
+            <input id="push-daily-time" type="time" class="input settings-time-input" value="${escapeHtml(schedule.daily_summary_time || "21:00")}" />
+          </div>
+          ${
+            schedule.last_daily_push_date
+              ? `<div class="settings-row-meta">上次自动推送: ${escapeHtml(schedule.last_daily_push_date)}</div>`
+              : `<div class="settings-row-meta">按时区 (${escapeHtml(cfg.tz)}) 每日定时触发</div>`
+          }
+        </div>
+        <div class="settings-sched-row">
+          <div class="settings-sched-head">
+            <label class="settings-check-label">
+              <input type="checkbox" id="push-overdue-en" ${schedule.overdue_reminder_enabled ? "checked" : ""} />
+              今日与逾期任务提醒
+            </label>
+            <input id="push-overdue-time" type="time" class="input settings-time-input" value="${escapeHtml(schedule.overdue_reminder_time || "09:30")}" />
+          </div>
+          ${
+            schedule.last_overdue_push_date
+              ? `<div class="settings-row-meta">上次自动推送: ${escapeHtml(schedule.last_overdue_push_date)}</div>`
+              : `<div class="settings-row-meta">仅在存在到期或逾期任务时推送</div>`
+          }
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <button class="btn btn-primary btn-sm" id="set-push-save-sched">保存定时设置</button>
+        <button class="btn btn-sm" id="set-push-now-daily">立即推送日报摘要</button>
+        <button class="btn btn-sm" id="set-push-now-overdue">立即推送逾期提醒</button>
+        <button class="btn btn-sm" id="set-push-logs">查看推送日志</button>
+      </div>
+      <div id="channels-area">${renderChannelsSection(channelsRes)}</div>
+    `;
+
+    const conflictsBodyHtml = `
+      <div id="conflicts-area">
+        ${
+          conflicts.items.length
+            ? conflicts.items
+                .map(
+                  (c) => `
+                <div style="padding:10px 0;border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <div>
+                    <strong>${escapeHtml(c.conflict_path)}</strong>
+                    <div style="font-size:12px;color:var(--color-text-muted)">原文件: ${escapeHtml(c.original_path)}</div>
+                  </div>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn btn-sm" data-diff-conf="${escapeHtml(c.conflict_path)}">对比 Diff</button>
+                    <button class="btn btn-sm" data-res-orig="${escapeHtml(c.conflict_path)}">保留本地原版</button>
+                    <button class="btn btn-sm btn-primary" data-res-conf="${escapeHtml(c.conflict_path)}">采用冲突副本</button>
+                  </div>
+                </div>`
+                )
+                .join("")
+            : `<div style="color:var(--color-text-muted);font-size:13px">暂无冲突文件</div>`
+        }
+      </div>
+    `;
+
+    const sharesBodyHtml = `
+      <div class="share-filter-bar">
+        <input id="share-filter-q" class="input" style="flex:1;min-width:180px" placeholder="搜索分享标题或分享码…" value="${escapeHtml(shareFilterState.q)}" />
+        <select id="share-filter-type" class="select" style="width:120px">
+          <option value="">全部类型</option>
+          <option value="record" ${shareFilterState.entity_type === "record" ? "selected" : ""}>工作记录</option>
+          <option value="knowledge" ${shareFilterState.entity_type === "knowledge" ? "selected" : ""}>知识文档</option>
+          <option value="report" ${shareFilterState.entity_type === "report" ? "selected" : ""}>工作报告</option>
+        </select>
+        <select id="share-filter-status" class="select" style="width:115px">
+          <option value="">全部状态</option>
+          <option value="active" ${shareFilterState.status === "active" ? "selected" : ""}>生效中</option>
+          <option value="revoked" ${shareFilterState.status === "revoked" ? "selected" : ""}>已吊销</option>
+          <option value="expired" ${shareFilterState.status === "expired" ? "selected" : ""}>已过期</option>
+          <option value="inactive" ${shareFilterState.status === "inactive" ? "selected" : ""}>已失效</option>
+        </select>
+        <select id="share-filter-pw" class="select" style="width:115px">
+          <option value="">全部权限</option>
+          <option value="true" ${shareFilterState.has_password === "true" ? "selected" : ""}>🔐 加密</option>
+          <option value="false" ${shareFilterState.has_password === "false" ? "selected" : ""}>公开</option>
+        </select>
+        <button type="button" class="btn btn-sm" id="share-filter-reset">重置</button>
+      </div>
+      <div class="share-batch-bar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <label class="settings-check-label">
+            <input type="checkbox" id="share-select-all" />
+            全选当前 (<span id="share-total-count">${(sharesRes.items || []).length}</span>)
+          </label>
+          <span id="share-selected-count" style="font-size:12px;color:var(--color-text-muted)">已选 0 项</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm btn-danger" id="share-batch-revoke" disabled>批量吊销</button>
+          <button type="button" class="btn btn-sm btn-danger" id="share-batch-delete" disabled>批量永久删除</button>
+          ${inactiveSharesCount > 0 ? `<button type="button" class="btn btn-sm" id="set-shares-clean">清理已失效 (${inactiveSharesCount})</button>` : ""}
+        </div>
+      </div>
+      <div id="shares-area">${renderSharesSection(sharesRes)}</div>
+    `;
+
+    const llmBodyHtml = `
+      <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 10px">
+        支持任何兼容 OpenAI Chat Completions 协议的模型服务（DeepSeek、OpenAI、SiliconFlow、Ollama 等）。保存后全局（智能总结、早报、标签建议、RAG 问答、各扩展插件）即时生效，密钥经主密钥加密保存在本地数据库。
+      </p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        <span style="font-size:12px;color:var(--color-text-secondary);align-self:center">快速预设：</span>
+        <button type="button" class="btn btn-sm btn-ghost" data-llm-preset="deepseek">DeepSeek</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-llm-preset="openai">OpenAI</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-llm-preset="siliconflow">SiliconFlow</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-llm-preset="ollama">Ollama 本地</button>
+      </div>
+      <div class="grid-3" style="gap:10px;margin-bottom:10px">
+        <div class="form-group" style="margin:0">
+          <label class="form-label" for="llm-api-url">API Base URL</label>
+          <input type="text" class="input" id="llm-api-url" value="${escapeHtml(llmCfg.raw_api_url || llmCfg.api_url || "https://api.deepseek.com")}" placeholder="https://api.deepseek.com" />
+        </div>
+        <div class="form-group" style="margin:0">
+          <label class="form-label" for="llm-model">模型名称 (Model)</label>
+          <input type="text" class="input" id="llm-model" value="${escapeHtml(llmCfg.raw_model || llmCfg.model || "deepseek-chat")}" placeholder="deepseek-chat" />
+        </div>
+        <div class="form-group" style="margin:0">
+          <label class="form-label" for="llm-api-key">API Key（本地 Ollama 可填 ollama）</label>
+          <input type="password" class="input" id="llm-api-key" autocomplete="new-password" placeholder="${escapeHtml(llmCfg.configured ? `已配置 (${llmCfg.api_key_masked || "●●●●●"})，留空保持不变` : "sk-...")}" />
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-sm btn-primary" id="llm-save-btn">💾 保存 AI 配置</button>
+        <button type="button" class="btn btn-sm" id="llm-test-btn">🔌 测试连通性</button>
+        ${llmCfg.has_db_key ? `<button type="button" class="btn btn-sm btn-danger" id="llm-clear-key-btn">🗑️ 清除已存密钥</button>` : ""}
+        <span id="llm-test-result" style="font-size:12px;color:var(--color-text-secondary)"></span>
+      </div>
+    `;
+
+    const pluginsBodyHtml = `
+      <div class="settings-module-toolbar">
+        <label class="btn btn-sm" style="cursor:pointer">
+          📦 上传安装插件 (.zip)
+          <input type="file" id="plugin-zip-input" accept=".zip" class="hidden" />
+        </label>
+        ${
+          (uninstalledRes.items || []).length > 0
+            ? `<button class="btn btn-sm" id="plugin-restore-btn">↺ 已卸载内置插件 (${(uninstalledRes.items || []).length})</button>`
+            : ""
+        }
+        <button class="btn btn-sm" id="plugin-order-reset-btn" title="恢复插件默认字母排序">↺ 默认顺序</button>
+        <button class="btn btn-sm" id="plugin-sched-btn">⏱️ 定时任务监控</button>
+      </div>
+      <div id="plugins-area">${renderPluginsSection(pluginsRes)}</div>
+    `;
+
+    const sysInitBodyHtml = `
+      <div class="settings-module-toolbar">
+        <button type="button" class="btn btn-sm" id="sys-init-sel-business">仅业务数据</button>
+        <button type="button" class="btn btn-sm" id="sys-init-sel-all">全选</button>
+        <button type="button" class="btn btn-sm" id="sys-init-sel-none">清空选择</button>
+        <button type="button" class="btn btn-sm btn-danger" id="sys-init-run" disabled>🧹 初始化所选资源 (0)</button>
+      </div>
+      <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 8px 0">
+        勾选需要清理重置的资源分类并确认执行；需输入确认词 <code>INIT</code> 与管理员密码双重校验。未勾选的资源与管理员登录密码、当前会话将完整保留。
+      </p>
+      ${
+        initPreviewRes._error
+          ? `<div class="settings-row-meta">资源状态加载失败: ${escapeHtml(initPreviewRes._error)}</div>`
+          : [
+              ["business", "核心业务数据"],
+              ["plugins", "插件与扩展"],
+              ["system", "备份、集成与偏好设置"],
+            ]
+              .map(([catKey, catTitle]) => {
+                const groupItems = (initPreviewRes.resources || []).filter((r) => r.category === catKey);
+                if (!groupItems.length) return "";
+                return `
+                  <div class="sys-init-group-title">${escapeHtml(catTitle)}</div>
+                  <div class="sys-init-grid">
+                    ${groupItems
+                      .map(
+                        (item) => `
+                      <label class="sys-init-item">
+                        <input type="checkbox" class="sys-init-cb" data-init-res="${escapeHtml(item.id)}" data-init-cat="${escapeHtml(item.category)}" />
+                        <div class="sys-init-item-main">
+                          <div class="sys-init-item-head">
+                            <span>${escapeHtml(item.label)}</span>
+                            <span class="badge">${Number(item.count || 0)} ${escapeHtml(item.unit || "")}</span>
+                          </div>
+                          <div class="sys-init-item-desc">${escapeHtml(item.description)}</div>
+                        </div>
+                      </label>`
+                      )
+                      .join("")}
+                  </div>`;
+              })
+              .join("")
+      }
+    `;
+
+    const securityBodyHtml = `
+      <p style="font-size:13px;color:var(--color-text-secondary)">
+        版本: v${escapeHtml(cfg.version)} · 时区: ${escapeHtml(cfg.tz)} · LLM 扩展: ${llmCfg.configured ? `已配置 (${escapeHtml(llmCfg.model)})` : "未配置（已降级）"}
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="set-change-pw">修改管理员密码</button>
+        <button class="btn btn-sm btn-danger" id="set-logout">退出登录</button>
+      </div>
+    `;
 
     container.innerHTML = `
       <div class="page-header">
         <h1 class="page-title">系统配置与数据安全</h1>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:16px">
-        <div class="card">
-          <h3 class="card-title">🔄 WebDAV 自动同步 (rclone)</h3>
-          <p style="font-size:13px;color:var(--color-text-secondary)">
-            同步开关: <strong>${cfg.sync_enabled ? "已启用" : "未启用"}</strong> ·
-            间隔: ${cfg.sync_interval}s ·
-            状态: <span class="badge">${escapeHtml(syncSt.status)}</span>
-          </p>
-          <p style="font-size:12px;color:var(--color-text-muted)">
-            WebDAV: ${escapeHtml(cfg.webdav_url || "未配置")} · 用户: ${escapeHtml(cfg.webdav_user || "-")} · 密码: ${escapeHtml(cfg.webdav_pass_masked || "-")}
-          </p>
-          <p style="font-size:12px;color:var(--color-text-muted)">
-            最近同步: ${escapeHtml(syncSt.last_sync_at || "尚未同步")} · 已同步 ${syncSt.files_synced || 0} 文件 · 失败 ${syncSt.files_failed || 0}
-            ${syncSt.error_message ? `<br/>提示: ${escapeHtml(syncSt.error_message)}` : ""}
-          </p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary btn-sm" id="set-sync-trigger">手动同步</button>
-            <button class="btn btn-sm" id="set-sync-test">测试连接</button>
-            <button class="btn btn-sm" id="set-sync-preview">🔍 检查远端差异</button>
-            <button class="btn btn-sm" id="set-sync-pull">⬇️ 双向拉取合并</button>
-            <button class="btn btn-sm" id="set-sync-logs">查看同步日志</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">💾 数据备份与恢复</h3>
-          <p style="font-size:13px;color:var(--color-text-secondary)">
-            SQLite 大小: ${(cfg.db_size_bytes / 1024).toFixed(1)} KB · 业务文件数: ${cfg.total_files}
-          </p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <button class="btn btn-primary btn-sm" id="set-zip-export">📦 导出 ZIP 备份</button>
-            <label class="btn btn-sm">
-              📥 导入 ZIP 恢复
-              <input type="file" id="set-zip-import" accept=".zip" class="hidden" />
-            </label>
-            <button class="btn btn-sm" id="bk-archive-now">📦 生成本地快照</button>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-            <button class="btn btn-sm" id="set-rebuild">🔧 重建 SQLite 索引</button>
-            <button class="btn btn-sm" id="set-integrity">🔍 数据完整性检查</button>
-            <button class="btn btn-sm" id="set-trash-clean">🗑 清理 30 天前回收站</button>
-            <a href="#/notes?view=trash" class="btn btn-sm">🗂 查看回收站</a>
-          </div>
-
-          ${
-            bkSchedule._error
-              ? `<div class="settings-row-meta" style="margin-bottom:8px">自动备份配置加载失败: ${escapeHtml(bkSchedule._error)}</div>`
-              : ""
-          }
-          <div class="settings-sched-row" style="margin-bottom:12px">
-            <div class="settings-sched-head">
-              <label class="settings-check-label">
-                <input type="checkbox" id="bk-sched-en" ${bkSchedule.auto_backup_enabled ? "checked" : ""} />
-                每日自动本地备份
-              </label>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <input id="bk-sched-time" type="time" class="input settings-time-input" value="${escapeHtml(bkSchedule.auto_backup_time || "03:00")}" title="备份时间" />
-                <label style="font-size:12px;color:var(--color-text-secondary);display:inline-flex;align-items:center;gap:4px">
-                  保留
-                  <input id="bk-sched-keep" type="number" min="1" max="90" class="input" style="width:68px;height:32px;padding:4px 8px" value="${Number(bkSchedule.auto_backup_keep || 7)}" />
-                  份
-                </label>
-                <button class="btn btn-primary btn-sm" id="bk-sched-save">保存备份计划</button>
-              </div>
-            </div>
-            <div class="settings-row-meta">
-              ${
-                bkSchedule.last_auto_backup_date
-                  ? `上次自动备份: ${escapeHtml(bkSchedule.last_auto_backup_date)}`
-                  : `按时区 (${escapeHtml(cfg.tz)}) 每日定时创建本地 ZIP 快照并自动清理旧档`
-              }
-            </div>
-          </div>
-
-          <div style="font-size:12px;font-weight:600;color:var(--color-text-secondary);margin-bottom:6px">
-            本地快照归档 (${(archivesRes.items || []).length})
-          </div>
-          <div id="bk-archives-area">${renderArchivesSection(archivesRes)}</div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h3 class="card-title">
-          <span>📥 外部采集 (API Token & Webhook)</span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            ${inactiveTokensCount > 0 ? `<button class="btn btn-sm" id="set-tokens-clean">清理已失效 (${inactiveTokensCount})</button>` : ""}
-            <button class="btn btn-primary btn-sm" id="set-token-new">+ 新建采集 Token</button>
-          </div>
-        </h3>
-        <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 10px 0">
-          外部快捷指令、脚本或自动化工具可通过 <code>POST ${escapeHtml(window.location.origin)}/api/v1/ingest/inbox</code> 携带请求头 <code>X-Worklog-Token</code> 直接写入收件箱。
-        </p>
-        <div id="tokens-area">${renderTokensSection(tokensRes)}</div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h3 class="card-title">
-          <span>📣 消息推送与定时提醒</span>
-          <button class="btn btn-primary btn-sm" id="set-channel-add">+ 添加推送渠道</button>
-        </h3>
-        ${
-          schedule._error
-            ? `<div class="settings-row-meta" style="margin-bottom:10px">定时配置加载失败: ${escapeHtml(schedule._error)}</div>`
-            : ""
-        }
-        <div class="settings-sched-grid">
-          <div class="settings-sched-row">
-            <div class="settings-sched-head">
-              <label class="settings-check-label">
-                <input type="checkbox" id="push-daily-en" ${schedule.daily_summary_enabled ? "checked" : ""} />
-                每日工作汇总
-              </label>
-              <input id="push-daily-time" type="time" class="input settings-time-input" value="${escapeHtml(schedule.daily_summary_time || "21:00")}" />
-            </div>
-            ${
-              schedule.last_daily_push_date
-                ? `<div class="settings-row-meta">上次自动推送: ${escapeHtml(schedule.last_daily_push_date)}</div>`
-                : `<div class="settings-row-meta">按时区 (${escapeHtml(cfg.tz)}) 每日定时触发</div>`
-            }
-          </div>
-
-          <div class="settings-sched-row">
-            <div class="settings-sched-head">
-              <label class="settings-check-label">
-                <input type="checkbox" id="push-overdue-en" ${schedule.overdue_reminder_enabled ? "checked" : ""} />
-                今日与逾期任务提醒
-              </label>
-              <input id="push-overdue-time" type="time" class="input settings-time-input" value="${escapeHtml(schedule.overdue_reminder_time || "09:30")}" />
-            </div>
-            ${
-              schedule.last_overdue_push_date
-                ? `<div class="settings-row-meta">上次自动推送: ${escapeHtml(schedule.last_overdue_push_date)}</div>`
-                : `<div class="settings-row-meta">仅在存在到期或逾期任务时推送</div>`
-            }
-          </div>
-        </div>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-          <button class="btn btn-primary btn-sm" id="set-push-save-sched">保存定时设置</button>
-          <button class="btn btn-sm" id="set-push-now-daily">立即推送日报摘要</button>
-          <button class="btn btn-sm" id="set-push-now-overdue">立即推送逾期提醒</button>
-          <button class="btn btn-sm" id="set-push-logs">查看推送日志</button>
-        </div>
-
-        <div id="channels-area">${renderChannelsSection(channelsRes)}</div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h3 class="card-title">⚠️ 同步冲突文件 (${conflicts.total})</h3>
-        <div id="conflicts-area">
-          ${
-            conflicts.items.length
-              ? conflicts.items
-                  .map(
-                    (c) => `
-                  <div style="padding:10px 0;border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                    <div>
-                      <strong>${escapeHtml(c.conflict_path)}</strong>
-                      <div style="font-size:12px;color:var(--color-text-muted)">原文件: ${escapeHtml(c.original_path)}</div>
-                    </div>
-                    <div style="display:flex;gap:6px">
-                      <button class="btn btn-sm" data-diff-conf="${escapeHtml(c.conflict_path)}">对比 Diff</button>
-                      <button class="btn btn-sm" data-res-orig="${escapeHtml(c.conflict_path)}">保留本地原版</button>
-                      <button class="btn btn-sm btn-primary" data-res-conf="${escapeHtml(c.conflict_path)}">采用冲突副本</button>
-                    </div>
-                  </div>`
-                  )
-                  .join("")
-              : `<div style="color:var(--color-text-muted);font-size:13px">暂无冲突文件</div>`
-          }
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h3 class="card-title">
-          <span>🔗 只读分享链接管理 (${(sharesRes.items || []).length})</span>
-          ${inactiveSharesCount > 0 ? `<button class="btn btn-sm" id="set-shares-clean">清理已失效 (${inactiveSharesCount})</button>` : ""}
-        </h3>
-        <div id="shares-area">${renderSharesSection(sharesRes)}</div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h3 class="card-title">
-          <span>🧩 插件扩展管理 (${(pluginsRes.items || []).length})</span>
-          <span style="display:flex;gap:8px;flex-wrap:wrap">
-            <label class="btn btn-sm" style="cursor:pointer">
-              📦 上传安装插件 (.zip)
-              <input type="file" id="plugin-zip-input" accept=".zip" class="hidden" />
-            </label>
-            <button class="btn btn-sm" id="plugin-order-reset-btn" title="恢复插件默认字母排序">↺ 默认顺序</button>
-            <button class="btn btn-sm" id="plugin-sched-btn">⏱️ 定时任务监控</button>
-          </span>
-        </h3>
-        <div id="plugins-area">${renderPluginsSection(pluginsRes)}</div>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">🔐 账户安全与系统信息</h3>
-        <p style="font-size:13px;color:var(--color-text-secondary)">
-          版本: v${escapeHtml(cfg.version)} · 时区: ${escapeHtml(cfg.tz)} · LLM 扩展: ${cfg.llm_configured ? "已配置" : "未配置（已降级）"}
-        </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm" id="set-change-pw">修改管理员密码</button>
-          <button class="btn btn-sm btn-danger" id="set-logout">退出登录</button>
+          <button type="button" class="btn btn-sm" id="settings-expand-all">展开全部模块</button>
+          <button type="button" class="btn btn-sm" id="settings-collapse-all">全部折叠</button>
         </div>
       </div>
+
+      ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · ${syncSt.status}`, syncBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("backup", "💾 数据备份与恢复", `${cfg.total_files} 文件 · ${(archivesRes.items || []).length} 快照`, backupBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("tokens", "📥 外部采集 (API Token & Webhook)", `${(tokensRes.items || []).length} 个 Token`, tokensBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("notifications", "📣 消息推送与定时提醒", `${(channelsRes.items || []).length} 个渠道`, notificationsBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("conflicts", `⚠️ 同步冲突文件 (${conflicts.total})`, conflicts.total > 0 ? `${conflicts.total} 待处理` : "无冲突", conflictsBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("shares", "🔗 只读分享链接管理", `${(sharesRes.items || []).length} 条分享`, sharesBodyHtml, { cardId: "shares-module-card", openSet: openModules })}
+      ${renderModuleCard("llm", "🤖 AI 大模型与推理服务配置", llmCfg.configured ? "已启用" : "未配置", llmBodyHtml, { cardId: "llm-config-card", openSet: openModules })}
+      ${renderModuleCard("plugins", `🧩 插件扩展管理 (${(pluginsRes.items || []).length})`, `${(pluginsRes.items || []).length} 个插件`, pluginsBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("sys-init", "🧹 系统初始化（按勾选资源重置）", "12 类可勾选资源", sysInitBodyHtml, { cardId: "sys-init-card", openSet: openModules })}
+      ${renderModuleCard("security", "🔐 账户安全与系统信息", `v${cfg.version} · ${cfg.tz}`, securityBodyHtml, { openSet: openModules })}
     `;
+
+    const allModuleEls = Array.from(container.querySelectorAll("details[data-settings-module]"));
+    allModuleEls.forEach((det) => {
+      det.addEventListener("toggle", () => {
+        const mid = det.dataset.settingsModule;
+        if (!mid) return;
+        if (det.open) openModules.add(mid);
+        else openModules.delete(mid);
+        saveOpenSettingsModules(openModules);
+      });
+    });
+    container.querySelector("#settings-expand-all")?.addEventListener("click", () => {
+      allModuleEls.forEach((det) => {
+        det.open = true;
+        openModules.add(det.dataset.settingsModule);
+      });
+      saveOpenSettingsModules(openModules);
+    });
+    container.querySelector("#settings-collapse-all")?.addEventListener("click", () => {
+      allModuleEls.forEach((det) => {
+        det.open = false;
+      });
+      openModules.clear();
+      saveOpenSettingsModules(openModules);
+    });
 
     // WebDAV & Backup handlers
     container.querySelector("#set-sync-trigger").onclick = async () => {
@@ -1140,8 +1445,12 @@ export async function renderSettings(container) {
         message: "导入 ZIP 将覆盖同名业务文件并自动重建 SQLite 索引，建议先导出当前备份。",
         confirmText: "确认导入",
         dangerLevel: "high",
+        requireWord: "RESTORE",
       });
-      if (!ok) return;
+      if (!ok) {
+        e.target.value = "";
+        return;
+      }
       const fd = new FormData();
       fd.append("file", file);
       const res = await api.upload("/backup/import", fd);
@@ -1255,6 +1564,7 @@ export async function renderSettings(container) {
           message: `确定从本地快照「${filename}」恢复吗？恢复将覆盖同名业务文件并重建 SQLite 索引。`,
           confirmText: "确认恢复",
           dangerLevel: "high",
+          requireWord: "RESTORE",
         });
         if (!ok || !btn.isConnected) return;
         await runWithGuard(btn, "恢复中…", async () => {
@@ -1536,17 +1846,201 @@ export async function renderSettings(container) {
         });
     });
 
-    container.querySelectorAll("[data-copy-share]").forEach((btn) => {
-      btn.onclick = async () => {
-        const shareUrl = `${window.location.origin}/#/share/${btn.dataset.copyShare}`;
-        try {
-          await copyToClipboard(shareUrl);
-          showToast("分享链接已复制到剪贴板", "success");
-        } catch (_) {
-          showToast("复制失败，请手动复制", "warning");
+    let shareSearchTimer = null;
+    let shareReloadSeq = 0;
+
+    const bindShareSectionEvents = () => {
+      const sharesArea = container.querySelector("#shares-area");
+      const selectAllEl = container.querySelector("#share-select-all");
+      const selCountEl = container.querySelector("#share-selected-count");
+      const totalCountEl = container.querySelector("#share-total-count");
+      const batchRevokeBtn = container.querySelector("#share-batch-revoke");
+      const batchDeleteBtn = container.querySelector("#share-batch-delete");
+      const rowCbs = Array.from(sharesArea?.querySelectorAll(".share-row-cb") || []);
+
+      const syncShareBatchUi = () => {
+        const selected = rowCbs.filter((cb) => cb.checked).map((cb) => cb.dataset.shareCb);
+        if (selCountEl) selCountEl.textContent = `已选 ${selected.length} 项`;
+        if (totalCountEl) totalCountEl.textContent = String(rowCbs.length);
+        if (selectAllEl) {
+          selectAllEl.checked = rowCbs.length > 0 && selected.length === rowCbs.length;
+          selectAllEl.indeterminate = selected.length > 0 && selected.length < rowCbs.length;
         }
+        if (batchRevokeBtn) batchRevokeBtn.disabled = selected.length === 0;
+        if (batchDeleteBtn) batchDeleteBtn.disabled = selected.length === 0;
+        return selected;
       };
+
+      rowCbs.forEach((cb) => cb.addEventListener("change", syncShareBatchUi));
+      if (selectAllEl) {
+        selectAllEl.onchange = () => {
+          const checked = selectAllEl.checked;
+          rowCbs.forEach((cb) => {
+            cb.checked = checked;
+          });
+          syncShareBatchUi();
+        };
+      }
+      syncShareBatchUi();
+
+      if (batchRevokeBtn) {
+        batchRevokeBtn.onclick = async () => {
+          const ids = syncShareBatchUi();
+          if (!ids.length) return;
+          const ok = await confirmDialog({
+            title: "批量吊销分享链接",
+            message: `确定批量吊销选中的 ${ids.length} 条只读分享链接吗？吊销后外部访问将立即失效。`,
+            confirmText: "确认批量吊销",
+            dangerLevel: "high",
+            requireWord: "DELETE",
+          });
+          if (!ok || !batchRevokeBtn.isConnected) return;
+          await runWithGuard(batchRevokeBtn, "吊销中…", async () => {
+            const res = await api.post("/shares/batch", { ids, action: "revoke" });
+            showToast(`已批量吊销 ${res.affected} 条分享链接`, "success");
+            await reloadSharesList();
+          });
+          if (batchRevokeBtn.isConnected) {
+            batchRevokeBtn.disabled = container.querySelectorAll("#shares-area .share-row-cb:checked").length === 0;
+          }
+        };
+      }
+
+      if (batchDeleteBtn) {
+        batchDeleteBtn.onclick = async () => {
+          const ids = syncShareBatchUi();
+          if (!ids.length) return;
+          const ok = await confirmDialog({
+            title: "批量永久删除分享链接",
+            message: `确定永久删除选中的 ${ids.length} 条只读分享链接吗？删除后不可恢复。`,
+            confirmText: "确认批量删除",
+            dangerLevel: "high",
+            requireWord: "DELETE",
+          });
+          if (!ok || !batchDeleteBtn.isConnected) return;
+          if (batchDeleteBtn.disabled) batchDeleteBtn.disabled = false;
+          await runWithGuard(batchDeleteBtn, "删除中…", async () => {
+            const res = await api.post("/shares/batch", { ids, action: "delete" });
+            showToast(`已批量删除 ${res.affected} 条分享链接`, "success");
+            await reloadSharesList();
+          });
+          if (batchDeleteBtn.isConnected) {
+            batchDeleteBtn.disabled = container.querySelectorAll("#shares-area .share-row-cb:checked").length === 0;
+          }
+        };
+      }
+
+      container.querySelectorAll("[data-copy-share]").forEach((btn) => {
+        btn.onclick = async () => {
+          const shareUrl = `${window.location.origin}/#/share/${btn.dataset.copyShare}`;
+          try {
+            await copyToClipboard(shareUrl);
+            showToast("分享链接已复制到剪贴板", "success");
+          } catch (_) {
+            showToast("复制失败，请手动复制", "warning");
+          }
+        };
+      });
+
+      container.querySelectorAll("[data-revoke-share]").forEach((btn) => {
+        btn.onclick = async () => {
+          const shareId = btn.dataset.revokeShare;
+          const shareTitle = btn.dataset.shareTitle || shareId;
+          const ok = await confirmDialog({
+            title: "吊销分享链接",
+            message: `确定吊销「${shareTitle}」的分享链接吗？吊销后外部访问将立即失效。`,
+            confirmText: "确认吊销",
+            dangerLevel: "high",
+          });
+          if (!ok || !btn.isConnected) return;
+          await runWithGuard(btn, "吊销中…", async () => {
+            try {
+              await api.del(`/shares/${encodeURIComponent(shareId)}`);
+              if (!btn.isConnected) return;
+              showToast("分享链接已吊销", "success");
+              await reloadSharesList();
+            } catch (err) {
+              if (btn.isConnected) {
+                showToast(err.message || "吊销分享链接失败", "error");
+              }
+            }
+          });
+        };
+      });
+
+      container.querySelectorAll("[data-delete-share]").forEach((btn) => {
+        btn.onclick = async () => {
+          const shareId = btn.dataset.deleteShare;
+          const shareTitle = btn.dataset.shareTitle || shareId;
+          const ok = await confirmDialog({
+            title: "删除分享链接",
+            message: `确定永久删除「${shareTitle}」的分享链接记录吗？删除后对应外链立即失效且不可恢复。`,
+            confirmText: "确认删除",
+            dangerLevel: "high",
+          });
+          if (!ok || !btn.isConnected) return;
+          await runWithGuard(btn, "删除中…", async () => {
+            try {
+              await api.del(`/shares/${encodeURIComponent(shareId)}?permanent=true`);
+              if (!btn.isConnected) return;
+              showToast("分享链接已删除", "success");
+              await reloadSharesList();
+            } catch (err) {
+              if (btn.isConnected) {
+                showToast(err.message || "删除分享链接失败", "error");
+              }
+            }
+          });
+        };
+      });
+    };
+
+    const reloadSharesList = async () => {
+      clearTimeout(shareSearchTimer);
+      shareSearchTimer = null;
+      const sharesArea = container.querySelector("#shares-area");
+      if (!sharesArea) return;
+      const seq = ++shareReloadSeq;
+      const latest = await safeGet(buildShareFilterQuery(shareFilterState), { items: [], total: 0 });
+      if (seq !== shareReloadSeq || !sharesArea.isConnected) return;
+      sharesArea.innerHTML = renderSharesSection(latest);
+      bindShareSectionEvents();
+    };
+
+    container.querySelector("#share-filter-q")?.addEventListener("input", (e) => {
+      shareFilterState.q = e.target.value;
+      clearTimeout(shareSearchTimer);
+      shareSearchTimer = setTimeout(reloadSharesList, 180);
     });
+    container.querySelector("#share-filter-type")?.addEventListener("change", (e) => {
+      shareFilterState.entity_type = e.target.value;
+      reloadSharesList();
+    });
+    container.querySelector("#share-filter-status")?.addEventListener("change", (e) => {
+      shareFilterState.status = e.target.value;
+      reloadSharesList();
+    });
+    container.querySelector("#share-filter-pw")?.addEventListener("change", (e) => {
+      shareFilterState.has_password = e.target.value;
+      reloadSharesList();
+    });
+    container.querySelector("#share-filter-reset")?.addEventListener("click", () => {
+      shareFilterState.q = "";
+      shareFilterState.entity_type = "";
+      shareFilterState.status = "";
+      shareFilterState.has_password = "";
+      const qEl = container.querySelector("#share-filter-q");
+      const tEl = container.querySelector("#share-filter-type");
+      const sEl = container.querySelector("#share-filter-status");
+      const pEl = container.querySelector("#share-filter-pw");
+      if (qEl) qEl.value = "";
+      if (tEl) tEl.value = "";
+      if (sEl) sEl.value = "";
+      if (pEl) pEl.value = "";
+      reloadSharesList();
+    });
+
+    bindShareSectionEvents();
 
     container.querySelector("#set-shares-clean")?.addEventListener("click", async () => {
       const ok = await confirmDialog({
@@ -1559,58 +2053,6 @@ export async function renderSettings(container) {
       const res = await api.del("/shares/inactive");
       showToast(`已清理 ${res.removed} 条失效分享链接`, "success");
       renderSettings(container);
-    });
-
-    container.querySelectorAll("[data-revoke-share]").forEach((btn) => {
-      btn.onclick = async () => {
-        const shareId = btn.dataset.revokeShare;
-        const shareTitle = btn.dataset.shareTitle || shareId;
-        const ok = await confirmDialog({
-          title: "吊销分享链接",
-          message: `确定吊销「${shareTitle}」的分享链接吗？吊销后外部访问将立即失效。`,
-          confirmText: "确认吊销",
-          dangerLevel: "high",
-        });
-        if (!ok || !btn.isConnected) return;
-        await runWithGuard(btn, "吊销中…", async () => {
-          try {
-            await api.del(`/shares/${encodeURIComponent(shareId)}`);
-            if (!btn.isConnected) return;
-            showToast("分享链接已吊销", "success");
-            renderSettings(container);
-          } catch (err) {
-            if (btn.isConnected) {
-              showToast(err.message || "吊销分享链接失败", "error");
-            }
-          }
-        });
-      };
-    });
-
-    container.querySelectorAll("[data-delete-share]").forEach((btn) => {
-      btn.onclick = async () => {
-        const shareId = btn.dataset.deleteShare;
-        const shareTitle = btn.dataset.shareTitle || shareId;
-        const ok = await confirmDialog({
-          title: "删除分享链接",
-          message: `确定永久删除「${shareTitle}」的分享链接记录吗？删除后对应外链立即失效且不可恢复。`,
-          confirmText: "确认删除",
-          dangerLevel: "high",
-        });
-        if (!ok || !btn.isConnected) return;
-        await runWithGuard(btn, "删除中…", async () => {
-          try {
-            await api.del(`/shares/${encodeURIComponent(shareId)}?permanent=true`);
-            if (!btn.isConnected) return;
-            showToast("分享链接已删除", "success");
-            renderSettings(container);
-          } catch (err) {
-            if (btn.isConnected) {
-              showToast(err.message || "删除分享链接失败", "error");
-            }
-          }
-        });
-      };
     });
 
     container.querySelector("#set-change-pw").onclick = () => {
@@ -1682,38 +2124,194 @@ export async function renderSettings(container) {
     });
 
     container.querySelectorAll("[data-uninstall-plugin]").forEach((btn) => {
-      btn.onclick = async () => {
+      btn.onclick = () => {
         const pid = btn.dataset.uninstallPlugin;
         const pname = btn.dataset.pluginName || pid;
-        const ok = await confirmDialog({
-          title: "卸载自定义插件",
-          message: `确定永久移除自定义插件「${pname} (${pid})」吗？`,
-          confirmText: "确认卸载",
-          dangerLevel: "high",
+        const pinfo = pluginsMap.get(pid);
+        const isCustom = pinfo?.source === "custom";
+        openModal({
+          title: `卸载插件：${pname}`,
+          bodyHtml: `
+            <p style="margin:0 0 10px">
+              确定要卸载${isCustom ? "自定义" : "内置"}插件 <strong>${escapeHtml(pname)}</strong> (<code>${escapeHtml(pid)}</code>) 吗？
+            </p>
+            <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 12px">
+              ${
+                isCustom
+                  ? "卸载后将立即停用其路由与定时任务，并永久删除自定义插件目录。"
+                  : "卸载后将立即停用其路由、定时任务并从导航栏移除（后续可在「已卸载内置插件」中随时恢复安装）。"
+              }
+            </p>
+            <label class="settings-check-label">
+              <input type="checkbox" id="plg-uninstall-purge" />
+              同时清理该插件在本地存储的私有缓存数据
+            </label>
+            ${dualVerifyHtml({
+              requireWord: "DELETE",
+              requirePassword: true,
+              wordId: "plg-uninst-word",
+              pwId: "plg-uninst-pw",
+              errId: "plg-uninst-err",
+            })}
+          `,
+          footerHtml: `<button type="button" class="btn" id="plg-uninst-cancel">取消</button><button type="button" class="btn btn-danger" id="plg-uninst-confirm" disabled>确认卸载</button>`,
+          onMount: (box, close) => {
+            box.querySelector("#plg-uninst-cancel").onclick = close;
+            bindDualVerify(box, {
+              requireWord: "DELETE",
+              requirePassword: true,
+              wordId: "plg-uninst-word",
+              pwId: "plg-uninst-pw",
+              errId: "plg-uninst-err",
+              okBtnSelector: "#plg-uninst-confirm",
+              onVerified: async () => {
+                const purge = Boolean(box.querySelector("#plg-uninstall-purge")?.checked);
+                const okBtn = box.querySelector("#plg-uninst-confirm");
+                if (okBtn) okBtn.disabled = true;
+                try {
+                  await api.del(`/plugins/${encodeURIComponent(pid)}?purge_data=${purge ? "true" : "false"}`);
+                  close();
+                  await loadActivePlugins();
+                  showToast(`插件「${pname}」已卸载`, "success");
+                  renderSettings(container);
+                } catch (err) {
+                  showToast(err.message || "卸载插件失败", "error");
+                  if (okBtn) okBtn.disabled = false;
+                }
+              },
+            });
+          },
         });
-        if (!ok) return;
-        try {
-          await api.del(`/plugins/${encodeURIComponent(pid)}`);
-          await loadActivePlugins();
-          showToast(`自定义插件「${pname}」已卸载`, "success");
-          renderSettings(container);
-        } catch (err) {
-          showToast(err.message || "卸载插件失败", "error");
-        }
       };
     });
 
+    container.querySelector("#plugin-restore-btn")?.addEventListener("click", () => {
+      const items = uninstalledRes.items || [];
+      openModal({
+        title: `已卸载的内置插件 (${items.length})`,
+        bodyHtml: items.length
+          ? items
+              .map(
+                (it) => `
+              <div class="settings-row">
+                <div class="settings-row-main">
+                  <div class="settings-row-title">
+                    <strong>${escapeHtml(it.name)}</strong>
+                    <code>${escapeHtml(it.id)}@${escapeHtml(it.version)}</code>
+                  </div>
+                  <div class="settings-row-meta">${escapeHtml(it.description || "")}</div>
+                </div>
+                <div class="settings-row-actions">
+                  <button type="button" class="btn btn-sm btn-primary" data-restore-plugin="${escapeHtml(it.id)}" data-plugin-name="${escapeHtml(it.name)}">↺ 恢复安装</button>
+                </div>
+              </div>`
+              )
+              .join("")
+          : `<p style="color:var(--color-text-muted)">暂无可恢复的已卸载内置插件。</p>`,
+        footerHtml: `<button type="button" class="btn" id="plg-restore-close">关闭</button>`,
+        onMount: (box, close) => {
+          box.querySelector("#plg-restore-close").onclick = close;
+          box.querySelectorAll("[data-restore-plugin]").forEach((rbtn) => {
+            rbtn.onclick = async () => {
+              const pid = rbtn.dataset.restorePlugin;
+              const pname = rbtn.dataset.pluginName || pid;
+              rbtn.disabled = true;
+              rbtn.textContent = "恢复中…";
+              try {
+                await api.post(`/plugins/${encodeURIComponent(pid)}/restore`);
+                await loadActivePlugins();
+                close();
+                showToast(`插件「${pname}」已恢复并热加载`, "success");
+                renderSettings(container);
+              } catch (err) {
+                showToast(err.message || "恢复插件失败", "error");
+                rbtn.disabled = false;
+                rbtn.textContent = "↺ 恢复安装";
+              }
+            };
+          });
+        },
+      });
+    });
+
     const pluginOrderList = container.querySelector("#plugin-order-list");
+    const filterQEl = container.querySelector("#plugin-filter-q");
+    const filterStatusEl = container.querySelector("#plugin-filter-status");
+    const filterSourceEl = container.querySelector("#plugin-filter-source");
+    const filterCatEl = container.querySelector("#plugin-filter-cat");
+    const filterCountEl = container.querySelector("#plugin-filter-count");
+    const filterResetEl = container.querySelector("#plugin-filter-reset");
+    const filterEmptyEl = container.querySelector("#plugin-filter-empty");
+    const pluginOrderHintEl = container.querySelector("#plugin-order-hint");
+    const defaultOrderHintHtml =
+      "提示：按住左侧 <code>⋮⋮</code> 鼠标上下拖拽，或点击 <code>↑ / ↓</code> 即可自定义插件显示顺序，侧边栏、工作台挂件与详情操作同步更新。";
+
     const syncMoveButtonsDisabled = () => {
       if (!pluginOrderList) return;
+      const filtered = pluginOrderList.classList.contains("is-filtered");
       const rows = Array.from(pluginOrderList.querySelectorAll(".plugin-order-row"));
       rows.forEach((row, idx) => {
         const upBtn = row.querySelector('[data-move-plugin="up"]');
         const downBtn = row.querySelector('[data-move-plugin="down"]');
-        if (upBtn) upBtn.disabled = idx === 0;
-        if (downBtn) downBtn.disabled = idx === rows.length - 1;
+        if (upBtn) upBtn.disabled = filtered || idx === 0;
+        if (downBtn) downBtn.disabled = filtered || idx === rows.length - 1;
       });
     };
+
+    const applyPluginFilters = () => {
+      if (!pluginOrderList) return;
+      const criteria = {
+        q: (filterQEl?.value || "").trim().toLowerCase(),
+        status: filterStatusEl?.value || "all",
+        source: filterSourceEl?.value || "all",
+        cat: filterCatEl?.value || "all",
+      };
+      const isFiltered = Boolean(
+        criteria.q ||
+          criteria.status !== "all" ||
+          criteria.source !== "all" ||
+          criteria.cat !== "all"
+      );
+      const rows = Array.from(pluginOrderList.querySelectorAll(".plugin-order-row"));
+      let visibleCount = 0;
+      for (const row of rows) {
+        const p = pluginsMap.get(row.dataset.pluginId);
+        const matched = !isFiltered || matchesPluginFilter(p, criteria);
+        row.classList.toggle("hidden", !matched);
+        if (matched) visibleCount += 1;
+      }
+      pluginOrderList.classList.toggle("is-filtered", isFiltered);
+      if (filterCountEl) {
+        filterCountEl.textContent = `显示 ${visibleCount} / ${rows.length}`;
+      }
+      if (filterResetEl) {
+        filterResetEl.disabled = !isFiltered;
+      }
+      if (filterEmptyEl) {
+        filterEmptyEl.classList.toggle("hidden", visibleCount > 0 || rows.length === 0);
+      }
+      if (pluginOrderHintEl) {
+        pluginOrderHintEl.innerHTML = isFiltered
+          ? `当前处于筛选视图（显示 <b>${visibleCount}</b> / ${rows.length} 个插件），清空筛选后可拖拽或上下调整顺序。`
+          : defaultOrderHintHtml;
+      }
+      syncMoveButtonsDisabled();
+    };
+
+    const resetPluginFilters = () => {
+      if (filterQEl) filterQEl.value = "";
+      if (filterStatusEl) filterStatusEl.value = "all";
+      if (filterSourceEl) filterSourceEl.value = "all";
+      if (filterCatEl) filterCatEl.value = "all";
+      applyPluginFilters();
+    };
+
+    filterQEl?.addEventListener("input", applyPluginFilters);
+    [filterStatusEl, filterSourceEl, filterCatEl].forEach((el) => {
+      el?.addEventListener("change", applyPluginFilters);
+    });
+    filterResetEl?.addEventListener("click", resetPluginFilters);
+    container.querySelector("[data-clear-plugin-filter]")?.addEventListener("click", resetPluginFilters);
     const readDomPluginOrder = () =>
       pluginOrderList
         ? Array.from(pluginOrderList.querySelectorAll(".plugin-order-row"))
@@ -1756,6 +2354,7 @@ export async function renderSettings(container) {
 
       pluginOrderList.querySelectorAll("[data-move-plugin]").forEach((btn) => {
         btn.onclick = async () => {
+          if (pluginOrderList.classList.contains("is-filtered")) return;
           const row = btn.closest(".plugin-order-row");
           if (!row) return;
           if (btn.dataset.movePlugin === "up" && row.previousElementSibling) {
@@ -1888,6 +2487,170 @@ export async function renderSettings(container) {
       clearToken();
       window.location.hash = "#/login";
     };
+
+    // System runtime LLM configuration handlers
+    const LLM_PRESETS = {
+      deepseek: { api_url: "https://api.deepseek.com", model: "deepseek-chat" },
+      openai: { api_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+      siliconflow: { api_url: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-72B-Instruct" },
+      ollama: { api_url: "http://localhost:11434/v1", model: "qwen2.5:7b" },
+    };
+    const llmUrlEl = container.querySelector("#llm-api-url");
+    const llmModelEl = container.querySelector("#llm-model");
+    const llmKeyEl = container.querySelector("#llm-api-key");
+    const llmTestResultEl = container.querySelector("#llm-test-result");
+
+    container.querySelectorAll("[data-llm-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = LLM_PRESETS[btn.dataset.llmPreset];
+        if (!preset) return;
+        if (llmUrlEl) llmUrlEl.value = preset.api_url;
+        if (llmModelEl) llmModelEl.value = preset.model;
+        if (btn.dataset.llmPreset === "ollama" && llmKeyEl && !llmKeyEl.value && !llmCfg.configured) {
+          llmKeyEl.value = "ollama";
+        }
+        showToast(`已填充 ${btn.textContent.trim()} 预设参数`, "info");
+      });
+    });
+
+    container.querySelector("#llm-save-btn")?.addEventListener("click", async () => {
+      const payload = {
+        api_url: (llmUrlEl?.value || "").trim(),
+        model: (llmModelEl?.value || "").trim(),
+      };
+      const typedKey = (llmKeyEl?.value || "").trim();
+      if (typedKey) payload.api_key = typedKey;
+      try {
+        await api.put("/system/llm-config", payload);
+        showToast("AI 模型配置已保存并即时生效", "success");
+        renderSettings(container);
+      } catch (err) {
+        showToast(err.message || "保存 AI 配置失败", "error");
+      }
+    });
+
+    container.querySelector("#llm-test-btn")?.addEventListener("click", async () => {
+      const btn = container.querySelector("#llm-test-btn");
+      if (btn) btn.disabled = true;
+      if (llmTestResultEl) llmTestResultEl.textContent = "正在探测连通性…";
+      try {
+        const res = await api.post("/system/llm-config/test", {
+          api_url: (llmUrlEl?.value || "").trim(),
+          model: (llmModelEl?.value || "").trim(),
+          api_key: (llmKeyEl?.value || "").trim() || null,
+        });
+        if (llmTestResultEl) {
+          llmTestResultEl.style.color = res.ok ? "var(--color-success)" : "var(--color-danger)";
+          llmTestResultEl.textContent = res.ok ? `${res.message} · 响应: ${res.reply || "OK"}` : res.message;
+        }
+        showToast(res.message || (res.ok ? "连接成功" : "连接失败"), res.ok ? "success" : "warning");
+      } catch (err) {
+        if (llmTestResultEl) {
+          llmTestResultEl.style.color = "var(--color-danger)";
+          llmTestResultEl.textContent = err.message || "测试请求失败";
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    container.querySelector("#llm-clear-key-btn")?.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "清除 AI 密钥确认",
+        message: "确定清除数据库中加密保存的 AI API Key 吗？清除后将回退为环境变量或本地规则模式。",
+        confirmText: "确认清除",
+        dangerLevel: "high",
+        requireWord: "DELETE",
+      });
+      if (!ok) return;
+      try {
+        await api.put("/system/llm-config", { clear_api_key: true });
+        showToast("已清除数据库中保存的 AI 密钥", "success");
+        renderSettings(container);
+      } catch (err) {
+        showToast(err.message || "清除密钥失败", "error");
+      }
+    });
+
+    const sysInitCbs = Array.from(container.querySelectorAll(".sys-init-cb"));
+    const sysInitRunBtn = container.querySelector("#sys-init-run");
+    const syncInitRunLabel = () => {
+      const n = sysInitCbs.filter((cb) => cb.checked).length;
+      if (sysInitRunBtn) {
+        sysInitRunBtn.disabled = n === 0;
+        sysInitRunBtn.textContent = `🧹 初始化所选资源 (${n})`;
+      }
+    };
+    sysInitCbs.forEach((cb) => cb.addEventListener("change", syncInitRunLabel));
+    container.querySelector("#sys-init-sel-business")?.addEventListener("click", () => {
+      sysInitCbs.forEach((cb) => {
+        cb.checked = cb.dataset.initCat === "business";
+      });
+      syncInitRunLabel();
+    });
+    container.querySelector("#sys-init-sel-all")?.addEventListener("click", () => {
+      sysInitCbs.forEach((cb) => {
+        cb.checked = true;
+      });
+      syncInitRunLabel();
+    });
+    container.querySelector("#sys-init-sel-none")?.addEventListener("click", () => {
+      sysInitCbs.forEach((cb) => {
+        cb.checked = false;
+      });
+      syncInitRunLabel();
+    });
+    sysInitRunBtn?.addEventListener("click", async () => {
+      const chosen = sysInitCbs.filter((cb) => cb.checked).map((cb) => cb.dataset.initRes);
+      if (!chosen.length) {
+        showToast("请至少勾选一项要初始化的资源", "warning");
+        return;
+      }
+      const summaryLabels = chosen
+        .map((id) => {
+          const meta = initResourceMap.get(id);
+          return meta ? `${meta.label}（${meta.count} ${meta.unit}）` : id;
+        })
+        .join("、");
+      const ok = await confirmDialog({
+        title: "确认执行系统初始化",
+        message: `即将永久清理并重置以下 ${chosen.length} 类资源：${summaryLabels}。此操作不可恢复，是否继续？`,
+        confirmText: "确认初始化",
+        dangerLevel: "high",
+        requireWord: "INIT",
+      });
+      if (!ok || !sysInitRunBtn.isConnected) return;
+      await runWithGuard(sysInitRunBtn, "初始化中…", async () => {
+        try {
+          const res = await api.post("/system/initialize", {
+            resources: chosen,
+            confirm_text: "INIT",
+          });
+          await refreshLookups();
+          if (chosen.includes("plugins_data") || chosen.includes("custom_plugins")) {
+            await loadActivePlugins();
+          }
+          const consistent = res?.integrity?.is_consistent ? "数据一致性正常" : "请检查完整性";
+          showToast(`已完成 ${chosen.length} 项资源初始化（${consistent}）`, "success");
+          if (container.isConnected) {
+            renderSettings(container);
+          }
+        } catch (err) {
+          if (sysInitRunBtn.isConnected) {
+            showToast(err.message || "系统初始化失败", "error");
+          }
+        }
+      });
+    });
+
+    if (requestedPluginId && pluginsMap.has(requestedPluginId)) {
+      const targetPlugin = pluginsMap.get(requestedPluginId);
+      const row = container.querySelector(`[data-plugin-id="${CSS.escape(requestedPluginId)}"]`);
+      row?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if ((targetPlugin.settings_schema || []).length > 0 && !targetPlugin.load_error) {
+        openPluginSettingsModal(targetPlugin, () => renderSettings(container));
+      }
+    }
   } catch (err) {
     container.innerHTML = `<div class="card">加载配置失败: ${escapeHtml(err.message)}</div>`;
   }

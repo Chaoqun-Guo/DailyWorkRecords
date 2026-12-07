@@ -13,7 +13,12 @@ from app.repositories.attachment_repo import AttachmentRepo
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.tag_repo import TagRepo
-from app.repositories.wikilink_repo import WikilinkRepo
+from app.repositories.wikilink_repo import (
+    WikilinkRepo,
+    append_manual_wikilink,
+    remove_manual_wikilink,
+    resolve_manual_link_target,
+)
 from app.schemas.record import (
     RecordBatchRequest,
     RecordClassifyRequest,
@@ -77,6 +82,11 @@ class RecordService:
                 if include_content
                 else []
             )
+            outgoing_links = (
+                WikilinkRepo.get_outgoing_links(conn, "record", row["id"])
+                if include_content
+                else []
+            )
             project_name = row.get("project_name")
             if project_name is None and row.get("project_id"):
                 p = conn.execute(
@@ -117,6 +127,7 @@ class RecordService:
             data["content"] = body
             data["urls"] = extract_urls(body)
             data["backlinks"] = backlinks
+            data["outgoing_links"] = outgoing_links
         return data
 
     def create_record(self, req: RecordCreate) -> dict[str, Any]:
@@ -285,6 +296,60 @@ class RecordService:
 
         logger.info("Record updated", extra={"data": {"record_id": record_id}})
         return self._enrich_record(updated_row, include_content=True)
+
+    def add_manual_link(
+        self,
+        record_id: str,
+        *,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        target_title: str = "",
+    ) -> dict[str, Any]:
+        """Manually associate a work record with another entity via [[wikilink]]."""
+        rec = self.get_record(record_id)
+        resolved_type, resolved_id, resolved_title = resolve_manual_link_target(
+            self.db,
+            source_type="record",
+            source_id=record_id,
+            target_type=target_type,
+            target_id=target_id,
+            target_title=target_title,
+        )
+        new_content, already = append_manual_wikilink(
+            rec.get("content") or "", resolved_title, resolved_id
+        )
+        if already:
+            return {
+                "record": rec,
+                "target_title": resolved_title,
+                "target_type": resolved_type,
+                "target_id": resolved_id,
+                "already_linked": True,
+            }
+
+        updated = self.update_record(record_id, RecordUpdate(content=new_content))
+        return {
+            "record": updated,
+            "target_title": resolved_title,
+            "target_type": resolved_type,
+            "target_id": resolved_id,
+            "already_linked": False,
+        }
+
+    def remove_manual_link(
+        self,
+        record_id: str,
+        *,
+        target_title: str = "",
+        target_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Remove a manual [[wikilink]] association from a work record's Markdown content."""
+        rec = self.get_record(record_id)
+        cleaned_text = remove_manual_wikilink(
+            self.db, rec.get("content") or "", target_title=target_title, target_id=target_id
+        )
+        updated = self.update_record(record_id, RecordUpdate(content=cleaned_text))
+        return {"record": updated, "removed": True}
 
     def classify_inbox(self, record_id: str, req: RecordClassifyRequest) -> dict[str, Any]:
         with self.db.read_conn() as conn:

@@ -603,7 +603,7 @@ def register(ctx: PluginContext) -> None:
         commit_lines = [
             f"- [{c['category']}] ({c['short_sha'] or 'commit'}) {c['message']}"
             + (f" — {c['author']}" if c.get("author") else "")
-            for c in commit_dicts[:80]
+            for c in commit_dicts
         ]
         repo_hint = f"仓库：{repo_name}\n" if repo_name else ""
         prompt = (
@@ -614,6 +614,10 @@ def register(ctx: PluginContext) -> None:
             "3. 保留关键短提交号或模块名以便追溯。\n\n"
             f"{repo_hint}提交明细：\n" + "\n".join(commit_lines)
         )
+        try:
+            gas_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+        except (TypeError, ValueError):
+            gas_max_tok = 0
         res = ctx.llm.chat(
             [
                 {"role": "system", "content": "你是严谨的研发工程复盘助手，善于将 Git commits 提炼为高质量工作日志。"},
@@ -621,7 +625,7 @@ def register(ctx: PluginContext) -> None:
             ],
             temperature=0.25,
             timeout=30.0,
-            max_tokens=1200,
+            max_tokens=(gas_max_tok if gas_max_tok > 0 else None),
         )
         if res["available"] and res["content"]:
             return {

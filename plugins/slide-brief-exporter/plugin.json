@@ -37,8 +37,15 @@
       "default": "汇报人"
     },
     {
+      "key": "ai_max_tokens",
+      "label": "AI 分页最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
       "key": "use_ai_structuring",
-      "label": "启用 DeepSeek 智能分页排版",
+      "label": "启用 AI 智能分页排版",
       "type": "boolean",
       "default": true
     }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.auth import require_auth
@@ -37,6 +37,13 @@ def list_plugins(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, 
 def list_active_plugins(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, Any]:
     """List enabled frontend plugin entrypoints for dynamic ESM loading."""
     items = mgr.list_active_frontend_manifests()
+    return ok_response({"items": items, "total": len(items)})
+
+
+@router.get("/uninstalled")
+def list_uninstalled_plugins(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, Any]:
+    """List uninstalled built-in plugins available for restoration."""
+    items = mgr.list_uninstalled_builtin_plugins()
     return ok_response({"items": items, "total": len(items)})
 
 
@@ -127,10 +134,21 @@ def update_plugin_settings(
     return ok_response(mgr.update_settings(plugin_id, body.config), message="插件配置已保存")
 
 
-@router.delete("/{plugin_id}")
-def uninstall_custom_plugin(
+@router.post("/{plugin_id}/restore")
+def restore_plugin(
     plugin_id: str,
     mgr: PluginManager = Depends(get_plugin_manager),
 ) -> dict[str, Any]:
-    """Uninstall a user-uploaded custom plugin."""
-    return ok_response(mgr.uninstall_custom_plugin(plugin_id), message="自定义插件已卸载")
+    """Restore an uninstalled built-in plugin and hot-mount it."""
+    info = mgr.restore_builtin_plugin(plugin_id)
+    return ok_response(info, message=f"插件「{info['name']}」已恢复安装")
+
+
+@router.delete("/{plugin_id}")
+def uninstall_plugin(
+    plugin_id: str,
+    purge_data: bool = Query(default=False),
+    mgr: PluginManager = Depends(get_plugin_manager),
+) -> dict[str, Any]:
+    """Uninstall any plugin (custom files deleted; built-in hidden cleanly and restorable)."""
+    return ok_response(mgr.uninstall_plugin(plugin_id, purge_data=purge_data), message="插件已卸载")

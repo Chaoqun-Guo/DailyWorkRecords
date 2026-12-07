@@ -304,10 +304,15 @@ def register(ctx: PluginContext) -> None:
     @router.get("/suggestions")
     def get_suggestions(
         min_score: int | None = Query(default=None, ge=1, le=100),
-        limit: int | None = Query(default=None, ge=1, le=200),
+        limit: int | None = Query(default=None, ge=0),
     ) -> dict[str, Any]:
         eff_min_score = int(ctx.config.get("min_score", 18)) if min_score is None else int(min_score)
-        eff_limit = int(ctx.config.get("max_results", 30)) if limit is None else int(limit)
+        raw_limit = ctx.config.get("max_results", 30)
+        try:
+            cfg_limit = max(0, int(30 if raw_limit in (None, "") else raw_limit))
+        except (TypeError, ValueError):
+            cfg_limit = 30
+        eff_limit = cfg_limit if limit is None else max(0, int(limit))
 
         docs, linked_pairs = _load_corpus(ctx)
         total_docs = len(docs)
@@ -373,7 +378,7 @@ def register(ctx: PluginContext) -> None:
                 "candidate_count": len(candidates),
                 "min_score": eff_min_score,
                 "limit": eff_limit,
-                "items": candidates[:eff_limit],
+                "items": candidates[:eff_limit] if eff_limit > 0 else candidates,
             }
         )
 

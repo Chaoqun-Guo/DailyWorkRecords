@@ -341,3 +341,110 @@ def test_knowledge_graph_resolves_forward_wikilinks_created_before_target(
     assert graph.status_code == 200
     edges = {(e["source"], e["target"], e["kind"]) for e in graph.json()["data"]["edges"]}
     assert (f"knowledge:{src_art['id']}", f"knowledge:{tgt_art['id']}", "wikilink") in edges
+
+
+def test_knowledge_manual_link_and_project_association_lifecycle(
+    client: TestClient, auth_headers: dict[str, str]
+):
+    proj = _create_project(client, auth_headers, "手关联目标项目")
+    art_src = _create_article(
+        client,
+        auth_headers,
+        title="知识手动关联源文档",
+        content="初始知识正文。",
+    )
+    art_tgt = _create_article(
+        client,
+        auth_headers,
+        title="知识手动关联目标文档",
+        content="目标知识正文。",
+    )
+    rec_tgt = client.post(
+        "/api/v1/records",
+        headers=auth_headers,
+        json={"title": "关联测试工作记录", "content": "记录内容", "type": "note", "record_date": "2026-12-05"},
+    ).json()["data"]
+
+    # 1. Self-link rejected (400) & missing target rejected (404)
+    self_res = client.post(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": art_src["id"]},
+    )
+    assert self_res.status_code == 400
+    miss_res = client.post(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": "nonexistent-id"},
+    )
+    assert miss_res.status_code == 404
+
+    # 2. Manually bind project and clear project cleanly (project_id="" -> None without FK error)
+    bind_p = client.put(
+        f"/api/v1/knowledge/articles/{art_src['id']}",
+        headers=auth_headers,
+        json={"project_id": proj["id"]},
+    )
+    assert bind_p.status_code == 200
+    assert bind_p.json()["data"]["project_id"] == proj["id"]
+
+    unbind_p = client.put(
+        f"/api/v1/knowledge/articles/{art_src['id']}",
+        headers=auth_headers,
+        json={"project_id": ""},
+    )
+    assert unbind_p.status_code == 200
+    assert unbind_p.json()["data"]["project_id"] is None
+
+    # 3. Manually link knowledge article & work record
+    l1 = client.post(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": art_tgt["id"]},
+    )
+    assert l1.status_code == 200
+    assert l1.json()["data"]["already_linked"] is False
+
+    l1_dup = client.post(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": art_tgt["id"]},
+    )
+    assert l1_dup.status_code == 200
+    assert l1_dup.json()["data"]["already_linked"] is True
+
+    l2 = client.post(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links",
+        headers=auth_headers,
+        json={"target_type": "record", "target_id": rec_tgt["id"]},
+    )
+    assert l2.status_code == 200
+    out_titles = [o["target_title"] for o in l2.json()["data"]["article"]["outgoing_links"]]
+    assert out_titles == ["知识手动关联目标文档", "关联测试工作记录"]
+
+    # Backlink appears on target article & link-suggest filters by entity_type
+    tgt_detail = client.get(f"/api/v1/knowledge/articles/{art_tgt['id']}", headers=auth_headers).json()["data"]
+    assert any(b["source_id"] == art_src["id"] for b in tgt_detail["backlinks"])
+
+    rec_suggest = client.get(
+        "/api/v1/knowledge/link-suggest?entity_type=record&q=关联测试工作记录",
+        headers=auth_headers,
+    )
+    assert rec_suggest.status_code == 200
+    assert all(it["entity_type"] == "record" for it in rec_suggest.json()["data"]["items"])
+    assert any(it["entity_id"] == rec_tgt["id"] for it in rec_suggest.json()["data"]["items"])
+
+    # 4. Survives 16-step rebuild-index
+    assert client.post("/api/v1/backup/rebuild-index", headers=auth_headers).status_code == 200
+    after_reb = client.get(f"/api/v1/knowledge/articles/{art_src['id']}", headers=auth_headers).json()["data"]
+    assert {o["target_title"] for o in after_reb["outgoing_links"]} == {"知识手动关联目标文档", "关联测试工作记录"}
+
+    # 5. Remove one manual link cleanly
+    rm = client.delete(
+        f"/api/v1/knowledge/articles/{art_src['id']}/links?target_title=关联测试工作记录&target_id={rec_tgt['id']}",
+        headers=auth_headers,
+    )
+    assert rm.status_code == 200
+    rem_titles = [o["target_title"] for o in rm.json()["data"]["article"]["outgoing_links"]]
+    assert rem_titles == ["知识手动关联目标文档"]
+    assert "[[关联测试工作记录]]" not in rm.json()["data"]["article"]["content"]

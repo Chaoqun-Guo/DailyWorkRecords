@@ -47,6 +47,13 @@
       "label": "默认仓库 (owner/repo)",
       "type": "string",
       "default": ""
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 提炼最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
     }
   ]
 }

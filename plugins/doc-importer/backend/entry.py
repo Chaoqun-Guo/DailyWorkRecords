@@ -758,7 +758,7 @@ def _split_markdown_sections(
         )
 
     trunc_warning = ""
-    if len(built) > max_sections:
+    if max_sections > 0 and len(built) > max_sections:
         total_found = len(built)
         built = built[:max_sections]
         trunc_warning = f"文档共拆解出 {total_found} 个章节，已按插件上限截断为前 {max_sections} 个章节。"
@@ -863,8 +863,11 @@ def register(ctx: PluginContext) -> None:
             else:
                 markdown_text = _normalize_markdown(clean_raw)
 
-        max_sections = int(ctx.config.get("max_sections", 20) or 20)
-        max_sections = max(1, min(50, max_sections))
+        raw_max_sec = ctx.config.get("max_sections", 0)
+        try:
+            max_sections = max(0, int(0 if raw_max_sec in (None, "") else raw_max_sec))
+        except (TypeError, ValueError):
+            max_sections = 0
         sections, trunc_warn = _split_markdown_sections(
             markdown_text,
             split_mode=split_mode,
@@ -891,10 +894,19 @@ def register(ctx: PluginContext) -> None:
 
     @router.post("/import", status_code=201)
     def import_sections(body: DocImportRequest) -> dict[str, Any]:
-        max_sections = int(ctx.config.get("max_sections", 20) or 20)
-        max_sections = max(1, min(50, max_sections))
-        if len(body.sections) > max_sections:
+        raw_max_sec = ctx.config.get("max_sections", 0)
+        try:
+            max_sections = max(0, int(0 if raw_max_sec in (None, "") else raw_max_sec))
+        except (TypeError, ValueError):
+            max_sections = 0
+        if max_sections > 0 and len(body.sections) > max_sections:
             raise AppError("E-3001", f"单次最多导入 {max_sections} 个章节", status_code=400)
+
+        raw_ai_tokens = ctx.config.get("ai_max_tokens", 0)
+        try:
+            ai_max_tokens = max(0, int(0 if raw_ai_tokens in (None, "") else raw_ai_tokens))
+        except (TypeError, ValueError):
+            ai_max_tokens = 0
 
         base_tags = [str(t).strip().lstrip("#") for t in body.tags if str(t).strip()]
         llm = ctx.llm if body.use_ai else None
@@ -925,7 +937,7 @@ def register(ctx: PluginContext) -> None:
                         },
                     ],
                     temperature=0.2,
-                    max_tokens=300,
+                    max_tokens=(ai_max_tokens if ai_max_tokens > 0 else None),
                     timeout=20.0,
                 )
                 if res["available"] and res["content"]:
@@ -998,8 +1010,27 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/batches")
     def list_batches() -> dict[str, Any]:
-        items = _load_batches(ctx)
-        return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+        raw_batches = _load_batches(ctx)
+        active_batches: list[dict[str, Any]] = []
+        persist_batches: list[dict[str, Any]] = []
+        dirty = False
+
+        for b in raw_batches:
+            b_items = b.get("items") or []
+            b_target = str(b.get("target") or "knowledge")
+            active_sub, kept_sub = ctx.filter_active_history(
+                b_items, id_key="id", default_target=b_target
+            )
+            if len(kept_sub) != len(b_items):
+                dirty = True
+            if kept_sub:
+                persist_batches.append({**b, "items": kept_sub, "count": len(kept_sub)})
+            if active_sub:
+                active_batches.append({**b, "items": active_sub, "count": len(active_sub)})
+
+        if dirty:
+            _save_batches(ctx, persist_batches)
+        return {"code": 0, "message": "ok", "data": {"items": active_batches, "total": len(active_batches)}}
 
     @router.delete("/batches")
     def clear_batches() -> dict[str, Any]:

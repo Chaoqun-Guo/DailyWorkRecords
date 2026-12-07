@@ -67,28 +67,63 @@ class ReportRepo:
         conn: sqlite3.Connection,
         report_type: str | None = None,
         project_id: str | None = None,
+        status: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        q: str | None = None,
+        sort: str = "-report_date",
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
         where = ["1 = 1"]
         params: list[Any] = []
         if report_type:
-            where.append("type = ?")
+            where.append("r.type = ?")
             params.append(report_type)
         if project_id:
-            where.append("project_id = ?")
+            where.append("r.project_id = ?")
             params.append(project_id)
+        if status:
+            where.append("r.status = ?")
+            params.append(status)
+        if start_date:
+            where.append("r.report_date >= ?")
+            params.append(start_date)
+        if end_date:
+            where.append("r.report_date <= ?")
+            params.append(end_date)
+        if q and q.strip():
+            like_q = f"%{q.strip()}%"
+            where.append(
+                "(r.report_date LIKE ? OR r.file_path LIKE ? OR COALESCE(p.name, '') LIKE ? "
+                "OR EXISTS (SELECT 1 FROM reports_fts f WHERE f.id = r.id AND (f.title LIKE ? OR f.content LIKE ?)))"
+            )
+            params.extend([like_q, like_q, like_q, like_q, like_q])
+
+        order_map = {
+            "-report_date": "r.report_date DESC, r.updated_at DESC",
+            "report_date": "r.report_date ASC, r.updated_at DESC",
+            "-updated_at": "r.updated_at DESC",
+            "-created_at": "r.created_at DESC",
+        }
+        order_sql = order_map.get(sort, "r.report_date DESC, r.updated_at DESC")
+
         where_sql = " AND ".join(where)
+        base_from = (
+            "FROM report_metadata r "
+            "LEFT JOIN projects p ON p.id = r.project_id AND p.is_deleted = 0"
+        )
 
         total = conn.execute(
-            f"SELECT COUNT(*) FROM report_metadata WHERE {where_sql}", params
+            f"SELECT COUNT(*) {base_from} WHERE {where_sql}", params
         ).fetchone()[0]
         offset = (page - 1) * page_size
         rows = conn.execute(
             f"""
-            SELECT * FROM report_metadata
+            SELECT r.*, p.name AS project_name
+            {base_from}
             WHERE {where_sql}
-            ORDER BY report_date DESC, updated_at DESC
+            ORDER BY {order_sql}
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],

@@ -7,7 +7,9 @@
   "author": "local",
   "default_enabled": true,
   "permissions": [
+    "knowledge:read",
     "knowledge:write",
+    "records:read",
     "records:write",
     "llm:invoke"
   ],
@@ -28,15 +30,21 @@
     },
     {
       "key": "max_sections",
-      "label": "单次最大拆解章节数",
+      "label": "单次最大拆解章节数（0 表示不限制）",
       "type": "number",
-      "min": 1,
-      "max": 50,
-      "default": 20
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 摘要最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
     },
     {
       "key": "ai_summarize",
-      "label": "导入时用 DeepSeek 生成标签与摘要",
+      "label": "导入时用 AI 生成标签与摘要",
       "type": "boolean",
       "default": false
     }

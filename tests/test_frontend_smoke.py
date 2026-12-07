@@ -60,6 +60,18 @@ def test_frontend_ai_integrations_served(client: TestClient):
     assert problems_js.status_code == 200
     assert "ai-suggest" in problems_js.text
 
+    knowledge_js = client.get("/js/pages/knowledge.js")
+    assert knowledge_js.status_code == 200
+    for expected in ("ka-manual-link-btn", "ka-proj", "ka-outgoing-list", "/links"):
+        assert expected in knowledge_js.text
+
+    # Audit regression: no silent 300/120/140 char truncation on version snapshots, retro cards, or agenda descriptions
+    assert ".slice(0, 300)" not in client.get("/js/pages/notes.js").text
+    assert ".slice(0, 300)" not in reports_js.text
+    assert ".slice(0, 120)" not in client.get("/plugins/project-retro-aggregator/frontend/index.js").text
+    assert ".slice(0, 140)" not in client.get("/plugins/ical-agenda/frontend/index.js").text
+    assert "limit=0" in client.get("/plugins/rss-digest/frontend/index.js").text
+
     css_resp = client.get("/css/components.css")
     assert css_resp.status_code == 200
     for cls in (
@@ -70,8 +82,16 @@ def test_frontend_ai_integrations_served(client: TestClient):
         ".settings-row",
         ".settings-row-meta",
         ".code-block-copy",
+        ".settings-module-card",
+        ".share-filter-bar",
+        ".share-batch-bar",
     ):
         assert cls in css_resp.text
+
+    modal_js = client.get("/js/components/modal.js")
+    assert modal_js.status_code == 200
+    for token in ("dualVerifyHtml", "bindDualVerify", "verify-password", "confirm-word-input", "confirm-pw-input"):
+        assert token in modal_js.text
 
 
 def test_frontend_settings_integrations_served(client: TestClient):
@@ -98,6 +118,27 @@ def test_frontend_settings_integrations_served(client: TestClient):
         "plugin-order-list",
         "plugin-drag-handle",
         "plugin-order-reset-btn",
+        "/system/llm-config",
+        "llm-config-card",
+        "llm-save-btn",
+        "llm-test-btn",
+        "/plugins/uninstalled",
+        "plugin-restore-btn",
+        "plg-uninstall-purge",
+        "/restore",
+        "sys-init-card",
+        "sys-init-run",
+        "/system/initialize",
+        "settings-module-card",
+        "settings-expand-all",
+        "settings-collapse-all",
+        "share-filter-q",
+        "share-filter-status",
+        "share-batch-revoke",
+        "share-batch-delete",
+        "/shares/batch",
+        'requireWord: "INIT"',
+        'requireWord: "RESTORE"',
     ):
         assert expected in settings_js.text
 
@@ -203,8 +244,15 @@ def test_frontend_delete_and_cleanup_controls_served(client: TestClient):
         ],
         "/plugins/ocr-clipper/frontend/index.js": ["registerRoute", "ocr-clipper", "registerDashboardWidget"],
         "/plugins/ocr-clipper/frontend/style.css": ["."],
-        "/plugins/doc-importer/frontend/index.js": ["registerRoute", "doc-importer", "registerDashboardWidget"],
-        "/plugins/doc-importer/frontend/style.css": ["."],
+        "/plugins/doc-importer/frontend/index.js": [
+            "registerRoute",
+            "doc-importer",
+            "registerDashboardWidget",
+            "di-toggle-preview",
+            "di-sec-content",
+            "di-settings-btn",
+        ],
+        "/plugins/doc-importer/frontend/style.css": [".docimp-sections-list", ".di-sec-content"],
         "/plugins/slide-brief-exporter/frontend/index.js": ["registerRoute", "slide-brief-exporter", "registerDashboardWidget"],
         "/plugins/slide-brief-exporter/frontend/style.css": ["."],
         "/plugins/daily-context-aggregator/frontend/index.js": ["registerRoute", "daily-context-aggregator", "registerDashboardWidget"],
@@ -233,12 +281,157 @@ def test_frontend_delete_and_cleanup_controls_served(client: TestClient):
         "/plugins/vault-janitor/frontend/style.css": ["."],
         "/plugins/job-tracker/frontend/index.js": ["registerRoute", "job-tracker", "registerDashboardWidget"],
         "/plugins/job-tracker/frontend/style.css": [".jt-board", ".jt-card"],
+        "/plugins/daily-hotspots/frontend/index.js": [
+            "registerRoute",
+            "daily-hotspots",
+            "registerDashboardWidget",
+            "renderPagination",
+            "uiCtx.api.patch",
+            "hs-toggle-sidebar-btn",
+            "hs-filter-bar",
+            "hs-filter-source",
+            "hs-filter-type",
+            "hs-filter-match",
+            "hs-filter-sort",
+            "hs-src-batch-bar",
+            "hs-items-batch-bar",
+            "hs-batch-save-know",
+            "hs-batch-delete",
+        ],
+        "/plugins/daily-hotspots/frontend/style.css": [".hs-layout", ".hs-layout--collapsed", ".hs-sidebar-head", ".hs-batch-bar", ".hs-topic-chip"],
+        "/plugins/meeting-action-extractor/frontend/index.js": [
+            "registerRoute",
+            "meeting-extractor",
+            "registerDashboardWidget",
+            "mae-extract-btn",
+        ],
+        "/plugins/meeting-action-extractor/frontend/style.css": [".mae-"],
+        "/plugins/obsidian-notion-bridge/frontend/index.js": [
+            "registerRoute",
+            "bridge-sync",
+            "registerDashboardWidget",
+            "onb-export-btn",
+        ],
+        "/plugins/obsidian-notion-bridge/frontend/style.css": [".onb-"],
+        "/plugins/reading-tracker/frontend/index.js": [
+            "registerRoute",
+            "reading-tracker",
+            "registerDashboardWidget",
+            "rt-add-btn",
+        ],
+        "/plugins/reading-tracker/frontend/style.css": [".rt-"],
+        "/plugins/secret-redactor/frontend/index.js": [
+            "registerRoute",
+            "secret-redactor",
+            "registerDashboardWidget",
+            "sr-scan-btn",
+        ],
+        "/plugins/secret-redactor/frontend/style.css": [".sr-"],
+        "/plugins/automation-rules/frontend/index.js": [
+            "registerRoute",
+            "automation-rules",
+            "registerDashboardWidget",
+            "ar-run-all-btn",
+            "ar-filter-bar",
+            "ar-batch-bar",
+            "ar-expand-all-btn",
+            "ar-batch-enable",
+            "ar-batch-delete",
+        ],
+        "/plugins/automation-rules/frontend/style.css": [".ar-", ".ar-rule-summary", ".ar-rule-body", ".ar-batch-bar"],
+        "/js/plugin-loader.js": ["patch:", "renderPagination"],
+        "/js/pages/settings.js": [
+            "plugin-filter-q",
+            "plugin-filter-status",
+            "plugin-filter-source",
+            "plugin-filter-cat",
+            "plugin-filter-reset",
+            "matchesPluginFilter",
+        ],
+        "/js/pages/knowledge.js": [
+            "ka-filter-q",
+            "ka-filter-tag",
+            "ka-filter-source",
+            "ka-filter-start",
+            "ka-filter-end",
+            "ka-sort",
+            "ka-filter-reset",
+        ],
+        "/js/pages/notes.js": [
+            "notes-group-mode",
+            "getIsoWeekGroup",
+            "notes-expand-all",
+            "notes-collapse-all",
+            "det-manual-link-btn",
+            "det-outgoing-list",
+            "data-rec-unlink",
+            "/links",
+        ],
+        "/js/pages/projects.js": [
+            "ms-mark-btn",
+            "data-ms-mark",
+            "pk-manual-link-btn",
+            "data-pk-unlink",
+        ],
+        "/js/components/manual-link-modal.js": [
+            "openManualLinkPicker",
+            "renderOutgoingLinksHtml",
+            "ml-link-q",
+        ],
+        "/js/pages/tasks.js": [
+            'data-tview="history"',
+            "task-status-filter",
+            "task-due-after",
+            "task-due-before",
+            "task-sort-filter",
+            "task-filter-reset",
+        ],
+        "/plugins/slide-brief-exporter/frontend/index.js": [
+            "clearActiveDeck",
+            "activeHistoryId",
+            "data-del-deck",
+            'dangerLevel: "high"',
+        ],
+        "/js/pages/problems.js": [
+            "prob-q-filter",
+            "prob-status-filter",
+            "prob-sev-filter",
+            "prob-proj-filter",
+            "prob-start-date",
+            "prob-end-date",
+            "prob-sort-filter",
+            "prob-filter-reset",
+        ],
+        "/js/pages/reports.js": [
+            "rep-q-filter",
+            "rep-status-filter",
+            "rep-proj-filter",
+            "rep-start-date",
+            "rep-end-date",
+            "rep-sort-filter",
+            "rep-filter-reset",
+        ],
     }
     for path, needles in checks.items():
         resp = client.get(path)
         assert resp.status_code == 200
         for needle in needles:
             assert needle in resp.text
+
+
+def test_all_confirm_dialog_calls_pass_options_object():
+    root = Path(__file__).resolve().parents[1]
+    js_files = sorted(
+        list((root / "frontend" / "js").rglob("*.js"))
+        + list((root / "plugins").glob("*/frontend/**/*.js"))
+    )
+    call_re = re.compile(r"\bconfirmDialog\(\s*([^\s\{])")
+    for js_file in js_files:
+        if js_file.name in ("modal.js", "plugin-loader.js"):
+            continue
+        text = js_file.read_text(encoding="utf-8")
+        bad = call_re.findall(text)
+        assert not bad, f"Positional confirmDialog() call in {js_file}: expected confirmDialog({{ ... }})"
 
 
 def test_all_frontend_and_plugin_js_syntax_valid():

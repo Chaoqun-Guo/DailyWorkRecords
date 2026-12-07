@@ -457,17 +457,21 @@ def register(ctx: PluginContext) -> None:
             llm = ctx.llm
             if llm.is_configured():
                 incident_blocks = []
-                for idx, r in enumerate(rows[:12], start=1):
+                for idx, r in enumerate(rows, start=1):
                     incident_blocks.append(
                         f"### 案例 {idx}: {r['title']} [{r['severity']}/{r['status']}]\n"
-                        f"- 现象: {(r.get('phenomenon') or '无')[:400]}\n"
-                        f"- 根因: {(r.get('root_cause') or '无')[:400]}\n"
-                        f"- 解决: {(r.get('solution') or '无')[:400]}"
+                        f"- 现象: {(r.get('phenomenon') or '无')}\n"
+                        f"- 根因: {(r.get('root_cause') or '无')}\n"
+                        f"- 解决: {(r.get('solution') or '无')}"
                     )
                 prompt = (
                     f"模式关键词：{topic}\n关联问题数：{len(rows)}\n\n"
                     + "\n\n".join(incident_blocks)
                 )
+                try:
+                    pm_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+                except (TypeError, ValueError):
+                    pm_max_tok = 0
                 res = llm.chat(
                     [
                         {
@@ -483,7 +487,7 @@ def register(ctx: PluginContext) -> None:
                         {"role": "user", "content": prompt},
                     ],
                     temperature=0.2,
-                    max_tokens=1000,
+                    max_tokens=(pm_max_tok if pm_max_tok > 0 else None),
                     timeout=30.0,
                 )
                 if res["available"] and res["content"]:

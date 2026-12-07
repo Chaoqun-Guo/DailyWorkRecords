@@ -39,6 +39,7 @@ from app.routers import (
 )
 from app.plugins.manager import PluginManager
 from app.services.backup_service import BackupService
+from app.services.llm_service import hydrate_llm_settings
 from app.services.notification_service import NotificationService
 from app.utils.file_utils import ensure_worklog_dirs
 
@@ -68,6 +69,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ensure_worklog_dirs(settings.root_path)
         db.init_schema()
         ensure_auth_initialized(db, settings)
+        hydrate_llm_settings(db, settings)
 
         async def _scheduler_loop() -> None:
             while True:

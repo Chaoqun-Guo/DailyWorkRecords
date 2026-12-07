@@ -1,0 +1,51 @@
+{
+  "id": "meeting-action-extractor",
+  "name": "会议纪要与行动项提取器",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "从原始会议纪要或讨论记录中智能提取核心摘要、关键决策、行动项与风险阻塞，支持人工编辑校验后一键落库生成会议记录、待办任务与问题追踪。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "tasks:write",
+    "problems:write",
+    "llm:invoke",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_priority",
+      "label": "行动项默认优先级",
+      "type": "select",
+      "options": [
+        "P0",
+        "P1",
+        "P2",
+        "P3"
+      ],
+      "default": "P1"
+    },
+    {
+      "key": "ai_extract",
+      "label": "优先使用 AI 智能提取",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 提取最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    }
+  ]
+}

@@ -23,9 +23,9 @@ from app.services.llm_service import parse_json_object
 from app.utils.file_utils import atomic_write_text
 from app.utils.time_utils import now_iso
 
-MAX_FETCH_BYTES = 2 * 1024 * 1024
+MAX_FETCH_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
-FETCH_TIMEOUT = 15.0
+FETCH_TIMEOUT = 20.0
 
 _CAPTCHA_SIGNATURES = (
     "cf-turnstile",
@@ -84,7 +84,13 @@ def validate_public_http_url(raw_url: str) -> str:
     return url
 
 
-def fetch_html_safely(raw_url: str, user_agent: str) -> tuple[str, str]:
+def fetch_html_safely(
+    raw_url: str,
+    user_agent: str,
+    *,
+    timeout: float = FETCH_TIMEOUT,
+    max_bytes: int = MAX_FETCH_BYTES,
+) -> tuple[str, str]:
     """Fetch remote HTML with SSRF protection on every redirect and bounded size."""
     current_url = validate_public_http_url(raw_url)
     headers = {
@@ -93,7 +99,7 @@ def fetch_html_safely(raw_url: str, user_agent: str) -> tuple[str, str]:
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=FETCH_TIMEOUT) as client:
+    with httpx.Client(follow_redirects=False, timeout=max(5.0, float(timeout))) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -121,8 +127,12 @@ def fetch_html_safely(raw_url: str, user_agent: str) -> tuple[str, str]:
                     total = 0
                     for chunk in resp.iter_bytes():
                         total += len(chunk)
-                        if total > MAX_FETCH_BYTES:
-                            raise AppError("E-4001", "目标网页体积超过 2MB 上限", status_code=413)
+                        if total > max_bytes:
+                            raise AppError(
+                                "E-4001",
+                                f"目标网页体积超过 {max(1, max_bytes // (1024 * 1024))}MB 上限",
+                                status_code=413,
+                            )
                         chunks.append(chunk)
                     raw_bytes = b"".join(chunks)
                     encoding = resp.encoding or "utf-8"
@@ -351,6 +361,15 @@ def _save_history(ctx: PluginContext, items: list[dict[str, Any]]) -> None:
     atomic_write_text(_history_path(ctx), json.dumps(items[:100], ensure_ascii=False, indent=2))
 
 
+def _sync_and_filter_active_history(ctx: PluginContext) -> list[dict[str, Any]]:
+    """Return only active clip history entries, pruning permanently deleted ones."""
+    items = _load_history(ctx)
+    active_items, persist_kept = ctx.filter_active_history(items)
+    if len(persist_kept) != len(items):
+        _save_history(ctx, persist_kept)
+    return active_items
+
+
 def register(ctx: PluginContext) -> None:
     """Register web-clipper routes on the plugin router."""
     router = ctx.create_router()
@@ -377,7 +396,15 @@ def register(ctx: PluginContext) -> None:
             markdown_body = _normalize_markdown(clean_text)
         else:
             ua = str(ctx.config.get("custom_user_agent", "WorklogWebClipper/1.0"))
-            html_text, resolved_url = fetch_html_safely(clean_url, ua)
+            try:
+                t_sec = float(max(5, int(ctx.config.get("fetch_timeout_seconds", 20) or 20)))
+            except (TypeError, ValueError):
+                t_sec = FETCH_TIMEOUT
+            try:
+                m_bytes = max(1, int(ctx.config.get("max_fetch_mb", 5) or 5)) * 1024 * 1024
+            except (TypeError, ValueError):
+                m_bytes = MAX_FETCH_BYTES
+            html_text, resolved_url = fetch_html_safely(clean_url, ua, timeout=t_sec, max_bytes=m_bytes)
             parsed = extract_markdown_from_html(html_text, base_url=resolved_url)
             extracted_title = extracted_title or parsed["title"]
             meta_desc = parsed["description"]
@@ -409,6 +436,10 @@ def register(ctx: PluginContext) -> None:
         if want_ai and markdown_body.strip():
             llm = ctx.llm
             if llm.is_configured():
+                try:
+                    wc_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+                except (TypeError, ValueError):
+                    wc_max_tok = 0
                 res = llm.chat(
                     [
                         {
@@ -425,7 +456,7 @@ def register(ctx: PluginContext) -> None:
                         },
                     ],
                     temperature=0.2,
-                    max_tokens=500,
+                    max_tokens=(wc_max_tok if wc_max_tok > 0 else None),
                     timeout=30.0,
                 )
                 if res["available"] and res["content"]:
@@ -526,7 +557,7 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/history")
     def list_history() -> dict[str, Any]:
-        items = _load_history(ctx)
+        items = _sync_and_filter_active_history(ctx)
         return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
 
     @router.delete("/history")

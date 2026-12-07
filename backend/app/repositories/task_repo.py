@@ -79,18 +79,17 @@ class TaskRepo:
         )
 
     @staticmethod
-    def list_tasks(
-        conn: sqlite3.Connection,
+    def _build_filter_clauses(
+        *,
         status: str | None = None,
         priority: str | None = None,
         project_id: str | None = None,
         due_before: str | None = None,
         due_after: str | None = None,
         q: str | None = None,
-        sort: str = "priority",
-        page: int = 1,
-        page_size: int = 50,
-    ) -> tuple[list[dict[str, Any]], int]:
+        scope: str = "all",
+        today: str = "",
+    ) -> tuple[list[str], list[Any]]:
         where = ["t.is_deleted = 0"]
         params: list[Any] = []
         if status:
@@ -112,14 +111,55 @@ class TaskRepo:
             where.append("(t.title LIKE ? OR t.description LIKE ?)")
             like_q = f"%{q.strip()}%"
             params.extend([like_q, like_q])
+        if scope == "history" and today:
+            where.append("t.status = 'done' AND t.due_date IS NOT NULL AND t.due_date < ?")
+            params.append(today)
+        elif scope == "active" and today:
+            where.append("NOT (t.status = 'done' AND t.due_date IS NOT NULL AND t.due_date < ?)")
+            params.append(today)
+        return where, params
 
+    @staticmethod
+    def _resolve_order_by(sort: str, default_sort: str = "priority") -> str:
         sort_map = {
             "priority": "t.priority ASC, COALESCE(t.due_date, '9999-99-99') ASC, t.created_at DESC",
             "-created_at": "t.created_at DESC",
+            "created_at": "t.created_at ASC",
             "-updated_at": "t.updated_at DESC",
+            "-completed_at": "COALESCE(t.completed_at, t.updated_at) DESC, t.due_date DESC",
             "due_date": "COALESCE(t.due_date, '9999-99-99') ASC, t.priority ASC",
+            "-due_date": "COALESCE(t.due_date, '') DESC, t.priority ASC, t.created_at DESC",
         }
-        order_by = sort_map.get(sort, sort_map["priority"])
+        return sort_map.get(sort, sort_map[default_sort])
+
+    @staticmethod
+    def list_tasks(
+        conn: sqlite3.Connection,
+        status: str | None = None,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "priority",
+        page: int = 1,
+        page_size: int = 50,
+        *,
+        scope: str = "all",
+        today: str = "",
+    ) -> tuple[list[dict[str, Any]], int]:
+        where, params = TaskRepo._build_filter_clauses(
+            status=status,
+            priority=priority,
+            project_id=project_id,
+            due_before=due_before,
+            due_after=due_after,
+            q=q,
+            scope=scope,
+            today=today,
+        )
+        default_sort = "-completed_at" if scope == "history" and sort == "priority" else "priority"
+        order_by = TaskRepo._resolve_order_by(sort if sort else default_sort, default_sort=default_sort)
         where_sql = " AND ".join(where)
 
         total = conn.execute(f"SELECT COUNT(*) FROM tasks t WHERE {where_sql}", params).fetchone()[0]
@@ -138,40 +178,87 @@ class TaskRepo:
         return [dict(r) for r in rows], int(total)
 
     @staticmethod
-    def list_today(conn: sqlite3.Connection, today: str) -> list[dict[str, Any]]:
+    def list_today(
+        conn: sqlite3.Connection,
+        today: str,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "",
+    ) -> list[dict[str, Any]]:
+        where, params = TaskRepo._build_filter_clauses(
+            status=status,
+            priority=priority,
+            project_id=project_id,
+            due_before=due_before,
+            due_after=due_after,
+            q=q,
+        )
+        where.append(
+            "("
+            "t.status = 'doing' "
+            "OR (t.status = 'todo' AND t.due_date IS NOT NULL AND t.due_date <= ?) "
+            "OR (t.status = 'done' AND substr(t.completed_at, 1, 10) = ?)"
+            ")"
+        )
+        params.extend([today, today])
+        order_by = (
+            TaskRepo._resolve_order_by(sort)
+            if sort
+            else (
+                "CASE t.status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END, "
+                "t.priority ASC, COALESCE(t.due_date, '9999-99-99') ASC"
+            )
+        )
         rows = conn.execute(
-            """
+            f"""
             SELECT t.*, p.name AS project_name
             FROM tasks t
             LEFT JOIN projects p ON p.id = t.project_id AND p.is_deleted = 0
-            WHERE t.is_deleted = 0
-              AND (
-                t.status = 'doing'
-                OR (t.status = 'todo' AND t.due_date IS NOT NULL AND t.due_date <= ?)
-                OR (t.status = 'done' AND substr(t.completed_at, 1, 10) = ?)
-              )
-            ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END,
-                     t.priority ASC,
-                     COALESCE(t.due_date, '9999-99-99') ASC
+            WHERE {' AND '.join(where)}
+            ORDER BY {order_by}
             """,
-            (today, today),
+            params,
         ).fetchall()
         return [dict(r) for r in rows]
 
     @staticmethod
-    def list_overdue(conn: sqlite3.Connection, today: str) -> list[dict[str, Any]]:
+    def list_overdue(
+        conn: sqlite3.Connection,
+        today: str,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "",
+    ) -> list[dict[str, Any]]:
+        where, params = TaskRepo._build_filter_clauses(
+            status=status,
+            priority=priority,
+            project_id=project_id,
+            due_before=due_before,
+            due_after=due_after,
+            q=q,
+        )
+        where.extend(["t.status IN ('todo', 'doing')", "t.due_date IS NOT NULL", "t.due_date < ?"])
+        params.append(today)
+        order_by = TaskRepo._resolve_order_by(sort) if sort else "t.due_date ASC, t.priority ASC"
         rows = conn.execute(
-            """
+            f"""
             SELECT t.*, p.name AS project_name
             FROM tasks t
             LEFT JOIN projects p ON p.id = t.project_id AND p.is_deleted = 0
-            WHERE t.is_deleted = 0
-              AND t.status IN ('todo', 'doing')
-              AND t.due_date IS NOT NULL
-              AND t.due_date < ?
-            ORDER BY t.due_date ASC, t.priority ASC
+            WHERE {' AND '.join(where)}
+            ORDER BY {order_by}
             """,
-            (today,),
+            params,
         ).fetchall()
         return [dict(r) for r in rows]
 

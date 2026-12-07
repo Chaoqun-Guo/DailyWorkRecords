@@ -257,6 +257,10 @@ def _ai_structure_slides(ctx: PluginContext, md_text: str, title_hint: str) -> t
         f"正文如下：\n{md_text[:8000]}"
     )
 
+    try:
+        sb_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+    except (TypeError, ValueError):
+        sb_max_tok = 0
     res = ctx.llm.chat(
         [
             {"role": "system", "content": "你是严谨的企业汇报架构师，擅长提炼结构化 PPT 幻灯片。仅输出有效 JSON。"},
@@ -264,7 +268,7 @@ def _ai_structure_slides(ctx: PluginContext, md_text: str, title_hint: str) -> t
         ],
         temperature=0.25,
         timeout=30.0,
-        max_tokens=1800,
+        max_tokens=(sb_max_tok if sb_max_tok > 0 else None),
     )
     if res["available"] and res["content"]:
         parsed = parse_json_object(res["content"])
@@ -833,6 +837,15 @@ def register(ctx: PluginContext) -> None:
     def get_history() -> dict[str, Any]:
         items = _load_history(ctx)
         return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+
+    @router.delete("/history/{deck_id}")
+    def delete_history_item(deck_id: str) -> dict[str, Any]:
+        items = _load_history(ctx)
+        remaining = [it for it in items if str(it.get("deck_id") or "") != deck_id]
+        if len(remaining) == len(items):
+            raise AppError("E-2001", "未找到对应的演示稿历史记录", status_code=404)
+        _save_history(ctx, remaining)
+        return {"code": 0, "message": "历史条目已删除", "data": {"deck_id": deck_id, "deleted": True}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:

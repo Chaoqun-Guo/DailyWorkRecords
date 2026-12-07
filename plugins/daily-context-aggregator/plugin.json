@@ -33,8 +33,22 @@
       "default": "log"
     },
     {
+      "key": "max_events_for_ai",
+      "label": "AI 润色最多纳入事件数（0 表示全部纳入）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 润色最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
       "key": "ai_draft",
-      "label": "启用 DeepSeek 润色日终小结",
+      "label": "启用 AI 润色日终小结",
       "type": "boolean",
       "default": true
     }

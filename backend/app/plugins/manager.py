@@ -247,12 +247,30 @@ class PluginContext:
         self._require_any_perm({"scheduler:register"}, "scheduler:register")
         self._manager.register_scheduled_job(self.plugin_id, max(30, int(interval_seconds)), fn, name=name)
 
+    def filter_active_history(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        id_key: str = "entity_id",
+        target_key: str = "target",
+        default_target: str = "",
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Filter plugin history items against active DB records/knowledge articles."""
+        return filter_active_entity_entries(
+            self.db,
+            items,
+            id_key=id_key,
+            target_key=target_key,
+            default_target=default_target,
+        )
+
 
 class PluginManager:
     """Discovers, mounts, configures, orders, hot-installs, and schedules plugins."""
 
     MAX_PLUGIN_ZIP_BYTES = 5 * 1024 * 1024
     ORDER_CONFIG_KEY = "plugins:order"
+    UNINSTALLED_PLUGINS_KEY = "plugins:uninstalled"
 
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db = db
@@ -305,16 +323,58 @@ class PluginManager:
             raise AppError("E-4001", f"插件清单无效: {entry['load_error']}", status_code=400)
         return entry
 
-    def _scan_root(self, root: Path, source: str, found: dict[str, dict[str, Any]]) -> None:
+    def _get_uninstalled_map(self) -> dict[str, dict[str, Any]]:
+        """Load persisted map of uninstalled built-in plugins from app_config."""
+        try:
+            with self.db.read_conn() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_config WHERE key = ?",
+                    (self.UNINSTALLED_PLUGINS_KEY,),
+                ).fetchone()
+        except Exception:
+            return {}
+        if not row or not row["value"]:
+            return {}
+        try:
+            parsed = json.loads(row["value"])
+            if isinstance(parsed, dict):
+                return {str(k): (v if isinstance(v, dict) else {"id": str(k)}) for k, v in parsed.items() if str(k)}
+            if isinstance(parsed, list):
+                return {str(k): {"id": str(k)} for k in parsed if str(k)}
+            return {}
+        except Exception:
+            return {}
+
+    def _save_uninstalled_map(self, data: dict[str, dict[str, Any]]) -> None:
+        ts = now_iso(self.settings.tz)
+        with self.db.transaction() as conn:
+            if not data:
+                conn.execute("DELETE FROM app_config WHERE key = ?", (self.UNINSTALLED_PLUGINS_KEY,))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)",
+                    (self.UNINSTALLED_PLUGINS_KEY, json.dumps(data, ensure_ascii=False), ts),
+                )
+
+    def _scan_root(
+        self,
+        root: Path,
+        source: str,
+        found: dict[str, dict[str, Any]],
+        *,
+        skip_ids: set[str] | None = None,
+    ) -> None:
         if not root.is_dir():
             return
         for pdir in sorted(root.iterdir()):
             if not pdir.is_dir() or pdir.name.startswith("."):
                 continue
+            pid = pdir.name
+            if skip_ids and pid in skip_ids:
+                continue
             manifest_path = pdir / "plugin.json"
             if not manifest_path.is_file():
                 continue
-            pid = pdir.name
             if pid in found:
                 logger.warning("Skipping duplicate plugin id", extra={"data": {"plugin": pid, "source": source}})
                 continue
@@ -343,9 +403,10 @@ class PluginManager:
                 }
 
     def scan_plugins(self) -> dict[str, dict[str, Any]]:
-        """Scan built-in plugins_path and writable custom_plugins_path for plugin.json manifests."""
+        """Scan built-in plugins_path (excluding uninstalled built-ins) and custom_plugins_path."""
         found: dict[str, dict[str, Any]] = {}
-        self._scan_root(self.settings.plugins_path, "builtin", found)
+        uninstalled_ids = set(self._get_uninstalled_map().keys())
+        self._scan_root(self.settings.plugins_path, "builtin", found, skip_ids=uninstalled_ids)
         self._scan_root(self.settings.custom_plugins_path, "custom", found)
         self._discovered = found
         return found
@@ -551,6 +612,11 @@ class PluginManager:
                 if staging_dir.exists():
                     shutil.rmtree(staging_dir, ignore_errors=True)
 
+        uninstalled = self._get_uninstalled_map()
+        if plugin_id in uninstalled:
+            uninstalled.pop(plugin_id, None)
+            self._save_uninstalled_map(uninstalled)
+
         self.scan_plugins()
         self._mounted_plugin_ids.discard(plugin_id)
         try:
@@ -560,18 +626,20 @@ class PluginManager:
             self._discovered[plugin_id]["load_error"] = str(exc)
         return self.get_plugin_info(plugin_id)
 
-    def uninstall_custom_plugin(self, plugin_id: str) -> dict[str, Any]:
-        """Remove a user-installed custom plugin from custom_plugins_path and unmount its routes."""
+    def uninstall_plugin(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
+        """Uninstall any custom or built-in plugin: unmount routes/jobs, clean config, optionally purge data."""
         self.scan_plugins()
         entry = self._discovered.get(plugin_id)
         if not entry:
             raise AppError("E-2001", f"插件不存在: {plugin_id}", status_code=404)
-        if entry.get("source") != "custom":
-            raise AppError("E-4003", f"内置插件 '{plugin_id}' 不支持卸载，请使用停用功能", status_code=403)
 
-        target_dir = entry["dir"].resolve()
-        custom_root = self.settings.custom_plugins_path.resolve()
-        target_dir.relative_to(custom_root)
+        source = entry.get("source", "builtin")
+        manifest = entry.get("manifest") or {}
+
+        if source == "custom":
+            target_dir = entry["dir"].resolve()
+            custom_root = self.settings.custom_plugins_path.resolve()
+            target_dir.relative_to(custom_root)
 
         if self._app is not None:
             self._remove_plugin_routes(self._app, plugin_id)
@@ -579,9 +647,28 @@ class PluginManager:
         self._contexts.pop(plugin_id, None)
         sys.modules.pop(f"worklog_plugin_{plugin_id.replace('-', '_')}", None)
 
-        if target_dir.exists():
-            shutil.rmtree(target_dir)
         ts = now_iso(self.settings.tz)
+        if source == "custom":
+            target_dir = entry["dir"].resolve()
+            if target_dir.exists():
+                shutil.rmtree(target_dir)
+        else:
+            uninstalled = self._get_uninstalled_map()
+            uninstalled[plugin_id] = {
+                "id": plugin_id,
+                "name": str(manifest.get("name") or plugin_id),
+                "version": str(manifest.get("version") or "0.0.0"),
+                "description": str(manifest.get("description") or ""),
+                "uninstalled_at": ts,
+            }
+            self._save_uninstalled_map(uninstalled)
+
+        if purge_data:
+            pdata_root = (self.settings.data_path / "plugins").resolve()
+            pdata_dir = safe_join(pdata_root, plugin_id)
+            if pdata_dir.exists() and pdata_dir.is_dir():
+                shutil.rmtree(pdata_dir, ignore_errors=True)
+
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM app_config WHERE key = ?", (self._enabled_key(plugin_id),))
             conn.execute("DELETE FROM app_config WHERE key = ?", (f"plugin:{plugin_id}:config",))
@@ -589,8 +676,58 @@ class PluginManager:
         if plugin_id in current_order:
             self._save_order_raw([pid for pid in current_order if pid != plugin_id])
         self.scan_plugins()
-        logger.info("Uninstalled custom plugin", extra={"data": {"plugin_id": plugin_id, "ts": ts}})
-        return {"plugin_id": plugin_id, "uninstalled": True}
+        logger.info("Uninstalled plugin", extra={"data": {"plugin_id": plugin_id, "source": source, "purge_data": purge_data, "ts": ts}})
+        return {"plugin_id": plugin_id, "source": source, "uninstalled": True, "data_purged": purge_data}
+
+    def uninstall_custom_plugin(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
+        """Backward-compatible alias delegating to uninstall_plugin."""
+        return self.uninstall_plugin(plugin_id, purge_data=purge_data)
+
+    def list_uninstalled_builtin_plugins(self) -> list[dict[str, Any]]:
+        """List built-in plugins currently marked as uninstalled that remain available on disk to restore."""
+        uninstalled = self._get_uninstalled_map()
+        if not uninstalled:
+            return []
+        on_disk: dict[str, dict[str, Any]] = {}
+        self._scan_root(self.settings.plugins_path, "builtin", on_disk)
+        out: list[dict[str, Any]] = []
+        for pid, meta in uninstalled.items():
+            entry = on_disk.get(pid)
+            if not entry:
+                continue
+            manifest = entry["manifest"]
+            out.append(
+                {
+                    "id": pid,
+                    "name": str(manifest.get("name") or meta.get("name") or pid),
+                    "version": str(manifest.get("version") or meta.get("version") or "0.0.0"),
+                    "description": str(manifest.get("description") or meta.get("description") or ""),
+                    "uninstalled_at": str(meta.get("uninstalled_at") or ""),
+                }
+            )
+        out.sort(key=lambda item: item["id"])
+        return out
+
+    def restore_builtin_plugin(self, plugin_id: str) -> dict[str, Any]:
+        """Restore a previously uninstalled built-in plugin and hot-mount it immediately."""
+        uninstalled = self._get_uninstalled_map()
+        if plugin_id not in uninstalled:
+            raise AppError("E-2001", f"未找到已卸载的内置插件: {plugin_id}", status_code=404)
+        pdir = self.settings.plugins_path / plugin_id
+        if not (pdir / "plugin.json").is_file():
+            raise AppError("E-2001", f"内置插件源文件不存在: {plugin_id}", status_code=404)
+
+        uninstalled.pop(plugin_id, None)
+        self._save_uninstalled_map(uninstalled)
+        self.scan_plugins()
+        self._mounted_plugin_ids.discard(plugin_id)
+        try:
+            self.mount_single_plugin(plugin_id)
+        except Exception as exc:
+            logger.exception("Hot-mounting restored plugin failed", extra={"data": {"plugin": plugin_id, "error": str(exc)}})
+            if plugin_id in self._discovered:
+                self._discovered[plugin_id]["load_error"] = str(exc)
+        return self.get_plugin_info(plugin_id)
 
     def get_plugin_order(self) -> list[str]:
         """Return persisted plugin id order from app_config, or empty list if unset."""
@@ -690,7 +827,7 @@ class PluginManager:
             "description": manifest.get("description", ""),
             "author": manifest.get("author", ""),
             "source": source,
-            "removable": source == "custom",
+            "removable": True,
             "permissions": manifest.get("permissions") or [],
             "enabled": False if has_error else self.is_enabled(plugin_id),
             "load_error": entry.get("load_error"),
@@ -804,6 +941,73 @@ class PluginManager:
 
     def list_scheduler_logs(self) -> list[dict[str, Any]]:
         return list(self._scheduler_logs)
+
+
+def filter_active_entity_entries(
+    db: Database,
+    items: list[dict[str, Any]],
+    *,
+    id_key: str = "entity_id",
+    target_key: str = "target",
+    default_target: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate active (non-deleted) and still-existing history entries against SQLite.
+
+    Returns `(active_items, persist_kept)` where:
+    - `active_items` contains only items whose target record/knowledge row exists and `is_deleted == 0`
+    - `persist_kept` retains trashed rows (in case restored later) while pruning permanently deleted ones.
+    """
+    if not items:
+        return [], []
+
+    rec_ids: list[str] = []
+    kn_ids: list[str] = []
+    for it in items:
+        eid = str(it.get(id_key) or "").strip()
+        tgt = str(it.get(target_key) or default_target).strip()
+        if not eid:
+            continue
+        if tgt == "record":
+            rec_ids.append(eid)
+        elif tgt == "knowledge":
+            kn_ids.append(eid)
+
+    rec_status: dict[str, int] = {}
+    kn_status: dict[str, int] = {}
+    with db.read_conn() as conn:
+        if rec_ids:
+            ph = ",".join("?" for _ in rec_ids)
+            for r in conn.execute(f"SELECT id, is_deleted FROM records WHERE id IN ({ph})", rec_ids).fetchall():
+                rec_status[str(r["id"])] = int(r["is_deleted"])
+        if kn_ids:
+            ph = ",".join("?" for _ in kn_ids)
+            for r in conn.execute(f"SELECT id, is_deleted FROM knowledge_articles WHERE id IN ({ph})", kn_ids).fetchall():
+                kn_status[str(r["id"])] = int(r["is_deleted"])
+
+    persist_kept: list[dict[str, Any]] = []
+    active_items: list[dict[str, Any]] = []
+    for it in items:
+        eid = str(it.get(id_key) or "").strip()
+        tgt = str(it.get(target_key) or default_target).strip()
+        if not eid:
+            continue
+        if tgt == "record":
+            if eid not in rec_status:
+                continue
+            persist_kept.append(it)
+            if rec_status[eid] == 0:
+                active_items.append(it)
+        elif tgt == "knowledge":
+            if eid not in kn_status:
+                continue
+            persist_kept.append(it)
+            if kn_status[eid] == 0:
+                active_items.append(it)
+        else:
+            persist_kept.append(it)
+            active_items.append(it)
+
+    return active_items, persist_kept
 
 
 def get_plugin_manager(request: Request) -> PluginManager:

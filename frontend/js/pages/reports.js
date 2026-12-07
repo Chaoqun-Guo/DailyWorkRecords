@@ -6,7 +6,7 @@ import { showToast } from "../components/toast.js";
 import { mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { store } from "../state.js";
-import { copyToClipboard, currentWeekBounds, escapeHtml, renderSafeMarkdown, todayISO } from "../utils.js";
+import { copyToClipboard, currentWeekBounds, debounce, escapeHtml, renderSafeMarkdown, todayISO } from "../utils.js";
 import { openCreateShareModal } from "./share.js";
 
 export async function renderReports(container, { param } = {}) {
@@ -14,8 +14,15 @@ export async function renderReports(container, { param } = {}) {
   let currentReport = null;
   let editMode = false;
   let editorInstance = null;
+  let filterStatus = "";
+  let filterProject = "";
+  let filterQ = "";
+  let filterStartDate = "";
+  let filterEndDate = "";
+  let sortBy = "-report_date";
   let page = 1;
   const pageSize = 20;
+  let listSeq = 0;
 
   if (param) {
     try {
@@ -36,9 +43,36 @@ export async function renderReports(container, { param } = {}) {
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <div class="card" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div id="rep-controls" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
       <button class="btn btn-primary btn-sm" id="rep-gen-btn">⚡ 生成报告</button>
+    </div>
+
+    <div class="task-filter-bar" id="rep-filter-bar" role="search" aria-label="报告筛选与排序">
+      <input id="rep-q-filter" type="search" class="input task-filter-search" placeholder="搜索报告日期、路径、项目或正文内容…" aria-label="搜索报告" />
+      <select id="rep-status-filter" class="select select-sm task-filter-select" aria-label="按报告状态筛选">
+        <option value="">全部状态</option>
+        <option value="draft">draft</option>
+        <option value="edited">edited</option>
+        <option value="final">final</option>
+      </select>
+      <select id="rep-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
+        <option value="">全部项目</option>
+        ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
+      </select>
+      <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-secondary)">
+        <span>日期</span>
+        <input id="rep-start-date" type="date" class="input task-filter-date" aria-label="报告日期起" />
+        <span>至</span>
+        <input id="rep-end-date" type="date" class="input task-filter-date" aria-label="报告日期止" />
+      </span>
+      <select id="rep-sort-filter" class="select select-sm task-filter-select" aria-label="报告排序方式">
+        <option value="-report_date">排序：报告日期 ↓</option>
+        <option value="report_date">排序：报告日期 ↑</option>
+        <option value="-updated_at">排序：最近更新</option>
+        <option value="-created_at">排序：最新创建</option>
+      </select>
+      <button type="button" class="btn btn-sm" id="rep-filter-reset">重置</button>
     </div>
 
     <div class="split-2">
@@ -106,9 +140,22 @@ export async function renderReports(container, { param } = {}) {
   }
 
   async function loadList() {
+    const seq = ++listSeq;
     const panel = container.querySelector("#rep-list-panel");
     const pagEl = container.querySelector("#rep-pagination");
-    const res = await api.get(`/reports?type=${activeType}&page=${page}&page_size=${pageSize}`);
+    const qs = new URLSearchParams({
+      type: activeType,
+      page: String(page),
+      page_size: String(pageSize),
+      sort: sortBy,
+    });
+    if (filterStatus) qs.set("status", filterStatus);
+    if (filterProject) qs.set("project_id", filterProject);
+    if (filterQ.trim()) qs.set("q", filterQ.trim());
+    if (filterStartDate) qs.set("start_date", filterStartDate);
+    if (filterEndDate) qs.set("end_date", filterEndDate);
+    const res = await api.get(`/reports?${qs.toString()}`);
+    if (seq !== listSeq || !panel?.isConnected) return;
     renderPagination(pagEl, {
       page,
       pageSize,
@@ -127,7 +174,7 @@ export async function renderReports(container, { param } = {}) {
           <strong>${escapeHtml(r.report_date)}</strong>
           <span class="badge ${r.status === "edited" ? "badge-primary" : ""}">v${r.version} · ${r.status}</span>
         </div>
-        <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">${escapeHtml(r.file_path)}</div>
+        <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">${escapeHtml(r.file_path)}${r.project_name ? ` · ${escapeHtml(r.project_name)}` : ""}</div>
       </div>`
       )
       .join("");
@@ -348,7 +395,7 @@ export async function renderReports(container, { param } = {}) {
                   <button class="btn btn-sm btn-primary" data-rep-rb="${v.version_number}">回滚此版本</button>
                 </div>
                 <div style="font-size:12px;color:var(--color-text-muted)">${escapeHtml(v.created_at)}</div>
-                <pre style="white-space:pre-wrap;font-size:12px">${escapeHtml((v.content || "").slice(0, 300))}</pre>
+                <pre style="margin-top:6px;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;background:var(--color-bg-secondary);padding:8px;border-radius:4px">${escapeHtml(v.content || "")}</pre>
               </div>`
               )
               .join("")
@@ -384,6 +431,65 @@ export async function renderReports(container, { param } = {}) {
       await loadList();
     };
   }
+
+  const applyReportFilterChange = () => {
+    page = 1;
+    loadList();
+  };
+  const rqEl = container.querySelector("#rep-q-filter");
+  const rStatEl = container.querySelector("#rep-status-filter");
+  const rProjEl = container.querySelector("#rep-proj-filter");
+  const rStartEl = container.querySelector("#rep-start-date");
+  const rEndEl = container.querySelector("#rep-end-date");
+  const rSortEl = container.querySelector("#rep-sort-filter");
+
+  const debouncedRepSearch = debounce(() => {
+    filterQ = rqEl.value;
+    applyReportFilterChange();
+  }, 220);
+  rqEl.oninput = debouncedRepSearch;
+  rqEl.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      filterQ = rqEl.value;
+      applyReportFilterChange();
+    }
+  };
+  rStatEl.onchange = (e) => {
+    filterStatus = e.target.value;
+    applyReportFilterChange();
+  };
+  rProjEl.onchange = (e) => {
+    filterProject = e.target.value;
+    applyReportFilterChange();
+  };
+  rStartEl.onchange = (e) => {
+    filterStartDate = e.target.value;
+    applyReportFilterChange();
+  };
+  rEndEl.onchange = (e) => {
+    filterEndDate = e.target.value;
+    applyReportFilterChange();
+  };
+  rSortEl.onchange = (e) => {
+    sortBy = e.target.value;
+    applyReportFilterChange();
+  };
+  container.querySelector("#rep-filter-reset").onclick = () => {
+    filterStatus = "";
+    filterProject = "";
+    filterQ = "";
+    filterStartDate = "";
+    filterEndDate = "";
+    sortBy = "-report_date";
+    rqEl.value = "";
+    rStatEl.value = "";
+    rProjEl.value = "";
+    rStartEl.value = "";
+    rEndEl.value = "";
+    rSortEl.value = "-report_date";
+    applyReportFilterChange();
+  };
 
   container.querySelector("#rep-gen-btn").onclick = () => generateReport(false);
   container.querySelectorAll("[data-rtype]").forEach((btn) => {

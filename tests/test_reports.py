@@ -180,3 +180,46 @@ def test_report_version_rollback(client: TestClient, auth_headers: dict[str, str
         f"/api/v1/reports/{gen['id']}/versions/999/rollback",
         headers=auth_headers,
     ).status_code == 404
+
+
+def test_report_filters_and_sorting(client: TestClient, auth_headers: dict[str, str]):
+    r1 = client.post(
+        "/api/v1/reports/daily/generate",
+        headers=auth_headers,
+        json={"date": "2026-12-01"},
+    ).json()["data"]
+    r2 = client.post(
+        "/api/v1/reports/daily/generate",
+        headers=auth_headers,
+        json={"date": "2026-12-05"},
+    ).json()["data"]
+    client.put(
+        f"/api/v1/reports/{r2['id']}",
+        headers=auth_headers,
+        json={"content": "## 独有关键字_REPORT_FILTER_MARKER"},
+    )
+
+    # Filter by status=edited vs draft
+    edited = client.get("/api/v1/reports?type=daily&status=edited", headers=auth_headers).json()["data"]["items"]
+    assert [x["id"] for x in edited] == [r2["id"]]
+    drafts = client.get("/api/v1/reports?type=daily&status=draft", headers=auth_headers).json()["data"]["items"]
+    assert [x["id"] for x in drafts] == [r1["id"]]
+
+    # Filter by date range
+    ranged = client.get(
+        "/api/v1/reports?type=daily&start_date=2026-12-02&end_date=2026-12-06",
+        headers=auth_headers,
+    ).json()["data"]["items"]
+    assert [x["id"] for x in ranged] == [r2["id"]]
+
+    # Filter by FTS keyword q
+    by_q = client.get(
+        "/api/v1/reports?type=daily&q=REPORT_FILTER_MARKER", headers=auth_headers
+    ).json()["data"]["items"]
+    assert [x["id"] for x in by_q] == [r2["id"]]
+
+    # Sort ascending vs descending by report_date
+    asc = client.get("/api/v1/reports?type=daily&sort=report_date", headers=auth_headers).json()["data"]["items"]
+    assert [x["id"] for x in asc] == [r1["id"], r2["id"]]
+    desc = client.get("/api/v1/reports?type=daily&sort=-report_date", headers=auth_headers).json()["data"]["items"]
+    assert [x["id"] for x in desc] == [r2["id"], r1["id"]]

@@ -100,14 +100,37 @@ class ProjectRepo:
             "SELECT * FROM milestones WHERE project_id = ? ORDER BY COALESCE(target_date, '9999-99-99') ASC, created_at ASC",
             (project_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["source_type"] = d.get("source_type") or "custom"
+            results.append(d)
+        return results
+
+    @staticmethod
+    def get_milestone_by_source(
+        conn: sqlite3.Connection, project_id: str, source_type: str, source_id: str
+    ) -> dict[str, Any] | None:
+        """Return an existing milestone in the project matching a source entity."""
+        row = conn.execute(
+            """
+            SELECT * FROM milestones
+            WHERE project_id = ? AND source_type = ? AND source_id = ?
+            LIMIT 1
+            """,
+            (project_id, source_type, source_id),
+        ).fetchone()
+        return dict(row) if row else None
 
     @staticmethod
     def insert_milestone(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
         conn.execute(
             """
-            INSERT INTO milestones (id, project_id, title, description, target_date, status, completed_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO milestones (
+                id, project_id, title, description, target_date, status,
+                source_type, source_id, completed_at, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row["id"],
@@ -116,6 +139,8 @@ class ProjectRepo:
                 row["description"],
                 row["target_date"],
                 row["status"],
+                row.get("source_type") or "custom",
+                row.get("source_id"),
                 row["completed_at"],
                 row["created_at"],
                 row["updated_at"],

@@ -202,7 +202,7 @@ export function register(uiCtx) {
                   ${ev.location ? `<span class="ica-loc-tag">📍 ${esc(ev.location)}</span>` : ""}
                 </div>
                 <div class="ica-event-title">${esc(ev.summary)}</div>
-                ${ev.description ? `<div class="ica-event-desc">${esc(ev.description.slice(0, 140))}</div>` : ""}
+                ${ev.description ? `<div class="ica-event-desc">${esc(ev.description)}</div>` : ""}
               </div>
             `;
           })
@@ -225,7 +225,7 @@ export function register(uiCtx) {
                   ${ev.project_name ? `<span class="ica-loc-tag">${esc(ev.project_name)}</span>` : ""}
                 </div>
                 <div class="ica-event-title">${esc(ev.title)}</div>
-                ${ev.description ? `<div class="ica-event-desc">${esc(ev.description.slice(0, 140))}</div>` : ""}
+                ${ev.description ? `<div class="ica-event-desc">${esc(ev.description)}</div>` : ""}
               </a>
             `;
           })

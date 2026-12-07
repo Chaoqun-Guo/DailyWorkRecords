@@ -1,0 +1,44 @@
+{
+  "id": "obsidian-notion-bridge",
+  "name": "跨工具导入导出桥接器",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "支持 Obsidian Vault / Notion 导出 ZIP、Markdown 文档与浏览器书签 HTML 的解析预览、[[双向链接]] 自动绑定导入，以及一键打包导出为 Obsidian 兼容 Markdown ZIP 包。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:read",
+    "knowledge:write",
+    "records:read",
+    "records:write"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_target",
+      "label": "默认导入目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    },
+    {
+      "key": "default_reading_status",
+      "label": "默认阅读状态",
+      "type": "select",
+      "options": ["unread", "reading", "read"],
+      "default": "unread"
+    },
+    {
+      "key": "preserve_wikilinks",
+      "label": "导入时自动解析并绑定 [[双向链接]]",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

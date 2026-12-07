@@ -184,7 +184,7 @@ def _gather_timeline(ctx: PluginContext, target_date: str) -> dict[str, Any]:
         else:
             action = "推进中 (doing)"
             ts = t["updated_at"] or t["created_at"]
-        desc = (t["description"] or "").strip().replace("\n", " ")[:90]
+        desc = (t["description"] or "").strip().replace("\n", " ")
         events.append(
             {
                 "id": t["id"],
@@ -206,15 +206,15 @@ def _gather_timeline(ctx: PluginContext, target_date: str) -> dict[str, Any]:
         if resolved_on_date:
             action = "已解决"
             ts = p["resolved_at"] or p["updated_at"] or p["created_at"]
-            snippet = (p["solution"] or p["phenomenon"] or "").strip().replace("\n", " ")[:90]
+            snippet = (p["solution"] or p["phenomenon"] or "").strip().replace("\n", " ")
         elif created_on_date:
             action = "新增排查"
             ts = p["created_at"]
-            snippet = (p["phenomenon"] or "").strip().replace("\n", " ")[:90]
+            snippet = (p["phenomenon"] or "").strip().replace("\n", " ")
         else:
             action = f"问题更新 ({p['status']})"
             ts = p["updated_at"] or p["created_at"]
-            snippet = (p["phenomenon"] or "").strip().replace("\n", " ")[:90]
+            snippet = (p["phenomenon"] or "").strip().replace("\n", " ")
         events.append(
             {
                 "id": p["id"],
@@ -330,8 +330,13 @@ def register(ctx: PluginContext) -> None:
                 },
             }
 
+        try:
+            max_events = max(0, int(0 if ctx.config.get("max_events_for_ai", 0) in (None, "") else ctx.config.get("max_events_for_ai", 0)))
+        except (TypeError, ValueError):
+            max_events = 0
+        chosen_events = events[:max_events] if max_events > 0 else events
         fact_lines = []
-        for ev in events[:60]:
+        for ev in chosen_events:
             proj = f"[{ev['project_name']}] " if ev.get("project_name") else ""
             summary = f" | {ev['summary']}" if ev.get("summary") else ""
             fact_lines.append(
@@ -348,6 +353,10 @@ def register(ctx: PluginContext) -> None:
             f"事实清单：\n{facts_text}"
         )
 
+        try:
+            dca_max_tok = max(0, int(0 if ctx.config.get("ai_max_tokens", 0) in (None, "") else ctx.config.get("ai_max_tokens", 0)))
+        except (TypeError, ValueError):
+            dca_max_tok = 0
         res = ctx.llm.chat(
             [
                 {"role": "system", "content": "你是严谨的个人工作复盘助手，只能基于给定事实进行归纳，严禁虚构。"},
@@ -355,7 +364,7 @@ def register(ctx: PluginContext) -> None:
             ],
             temperature=0.25,
             timeout=30.0,
-            max_tokens=1400,
+            max_tokens=(dca_max_tok if dca_max_tok > 0 else None),
         )
         if res["available"] and res["content"]:
             return {

@@ -171,6 +171,9 @@ CREATE TABLE IF NOT EXISTS milestones (
     target_date     TEXT,
     status          TEXT    NOT NULL DEFAULT 'pending'
                         CHECK (status IN ('pending', 'completed', 'missed')),
+    source_type     TEXT    NOT NULL DEFAULT 'custom'
+                        CHECK (source_type IN ('custom', 'task', 'record', 'problem', 'timeline')),
+    source_id       TEXT,
     completed_at    TEXT,
     created_at      TEXT    NOT NULL,
     updated_at      TEXT    NOT NULL,
@@ -393,6 +396,16 @@ class Database:
             conn = self.connect()
             try:
                 conn.executescript(SCHEMA_SQL)
+                ms_cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(milestones)").fetchall()
+                }
+                if "source_type" not in ms_cols:
+                    conn.execute(
+                        "ALTER TABLE milestones ADD COLUMN source_type TEXT NOT NULL DEFAULT 'custom'"
+                    )
+                if "source_id" not in ms_cols:
+                    conn.execute("ALTER TABLE milestones ADD COLUMN source_id TEXT")
                 conn.commit()
             finally:
                 conn.close()

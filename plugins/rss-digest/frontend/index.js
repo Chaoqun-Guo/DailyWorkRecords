@@ -162,7 +162,12 @@ export function register(uiCtx) {
       feedsListEl.querySelectorAll("[data-del-feed]").forEach((btn) => {
         btn.onclick = async () => {
           const fid = btn.dataset.delFeed;
-          const ok = await uiCtx.confirmDialog("确定删除该订阅源及其缓存文章吗？");
+          const ok = await uiCtx.confirmDialog({
+            title: "删除订阅源",
+            message: "确定删除该订阅源及其缓存文章吗？",
+            confirmText: "确认删除",
+            dangerLevel: "high",
+          });
           if (!ok) return;
           try {
             await uiCtx.api.del(`feeds/${encodeURIComponent(fid)}`);
@@ -264,7 +269,7 @@ export function register(uiCtx) {
     }
 
     async function loadItems() {
-      const q = selectedFeedId ? `?feed_id=${encodeURIComponent(selectedFeedId)}&limit=50` : "?limit=50";
+      const q = selectedFeedId ? `?feed_id=${encodeURIComponent(selectedFeedId)}&limit=0` : "?limit=0";
       const res = await uiCtx.api.get(`items${q}`);
       items = res.items || [];
       renderItems();
@@ -333,7 +338,6 @@ export function register(uiCtx) {
       try {
         const res = await uiCtx.api.post("summarize-digest", {
           feed_id: selectedFeedId || null,
-          limit: 15,
         });
         lastDigest = res;
         digestCardEl.classList.remove("hidden");

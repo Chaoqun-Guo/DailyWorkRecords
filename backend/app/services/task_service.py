@@ -103,23 +103,106 @@ class TaskService:
         sort: str = "priority",
         page: int = 1,
         page_size: int = 50,
+        *,
+        scope: str = "all",
     ) -> tuple[list[dict[str, Any]], int]:
+        today = today_str(self.settings.tz) if scope in ("active", "history") else ""
         with self.db.read_conn() as conn:
             rows, total = TaskRepo.list_tasks(
-                conn, status, priority, project_id, due_before, due_after, q, sort, page, page_size
+                conn,
+                status,
+                priority,
+                project_id,
+                due_before,
+                due_after,
+                q,
+                sort,
+                page,
+                page_size,
+                scope=scope,
+                today=today,
             )
         return [self._enrich(r) for r in rows], total
 
-    def list_today(self) -> list[dict[str, Any]]:
+    def list_history(
+        self,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "-completed_at",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> tuple[list[dict[str, Any]], int]:
         today = today_str(self.settings.tz)
         with self.db.read_conn() as conn:
-            rows = TaskRepo.list_today(conn, today)
+            rows, total = TaskRepo.list_tasks(
+                conn,
+                status=None,
+                priority=priority,
+                project_id=project_id,
+                due_before=due_before,
+                due_after=due_after,
+                q=q,
+                sort=sort,
+                page=page,
+                page_size=page_size,
+                scope="history",
+                today=today,
+            )
+        return [self._enrich(r) for r in rows], total
+
+    def list_today(
+        self,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "",
+    ) -> list[dict[str, Any]]:
+        today = today_str(self.settings.tz)
+        with self.db.read_conn() as conn:
+            rows = TaskRepo.list_today(
+                conn,
+                today,
+                status=status,
+                priority=priority,
+                project_id=project_id,
+                due_before=due_before,
+                due_after=due_after,
+                q=q,
+                sort=sort,
+            )
         return [self._enrich(r) for r in rows]
 
-    def list_overdue(self) -> list[dict[str, Any]]:
+    def list_overdue(
+        self,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        project_id: str | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
+        q: str | None = None,
+        sort: str = "",
+    ) -> list[dict[str, Any]]:
         today = today_str(self.settings.tz)
         with self.db.read_conn() as conn:
-            rows = TaskRepo.list_overdue(conn, today)
+            rows = TaskRepo.list_overdue(
+                conn,
+                today,
+                status=status,
+                priority=priority,
+                project_id=project_id,
+                due_before=due_before,
+                due_after=due_after,
+                q=q,
+                sort=sort,
+            )
         return [self._enrich(r) for r in rows]
 
     def update_task(self, task_id: str, req: TaskUpdate) -> dict[str, Any]:
@@ -137,11 +220,12 @@ class TaskService:
         elif new_status != "done" and existing["status"] == "done":
             completed_at = None
 
+        norm_proj_id = (req.project_id.strip() or None) if req.project_id is not None else existing["project_id"]
         updated = {
             **existing,
             "title": req.title.strip() if req.title is not None else existing["title"],
             "description": req.description if req.description is not None else existing["description"],
-            "project_id": req.project_id if req.project_id is not None else existing["project_id"],
+            "project_id": norm_proj_id,
             "status": new_status,
             "priority": req.priority if req.priority is not None else existing["priority"],
             "due_date": req.due_date if req.due_date is not None else existing["due_date"],

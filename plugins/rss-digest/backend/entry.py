@@ -24,10 +24,19 @@ from app.schemas.knowledge import KnowledgeCreate, ReadingStatus
 from app.utils.file_utils import atomic_write_text
 from app.utils.time_utils import now_iso, today_str
 
-MAX_FETCH_BYTES = 2 * 1024 * 1024
+MAX_FETCH_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
-FETCH_TIMEOUT = 15.0
-MAX_SUMMARY_CHARS = 800
+FETCH_TIMEOUT = 20.0
+MAX_SUMMARY_CHARS = 0
+
+
+def _cfg_int(ctx: PluginContext, key: str, default: int, *, min_val: int = 0) -> int:
+    raw = ctx.config.get(key, default)
+    try:
+        val = int(default if raw in (None, "") else raw)
+    except (TypeError, ValueError):
+        val = default
+    return max(min_val, val)
 
 
 class FeedCreateRequest(BaseModel):
@@ -42,7 +51,7 @@ class FetchRequest(BaseModel):
 
 class DigestRequest(BaseModel):
     feed_id: str | None = None
-    limit: int = Field(default=15, ge=1, le=50)
+    limit: int | None = Field(default=None, ge=0)
     use_ai: bool | None = None
 
 
@@ -110,16 +119,22 @@ def validate_public_http_url(raw_url: str) -> str:
     return url
 
 
-def fetch_feed_xml_safely(raw_url: str) -> tuple[str, str]:
-    """Fetch remote RSS/Atom XML with strict SSRF protection on every redirect and 2MB cap."""
+def fetch_feed_xml_safely(
+    raw_url: str,
+    *,
+    timeout: float = FETCH_TIMEOUT,
+    max_bytes: int = MAX_FETCH_BYTES,
+    user_agent: str = "WorklogRSSDigest/1.0 (+https://localhost)",
+) -> tuple[str, str]:
+    """Fetch remote RSS/Atom XML with strict SSRF protection on every redirect and bounded size."""
     current_url = validate_public_http_url(raw_url)
     headers = {
-        "User-Agent": "WorklogRSSDigest/1.0 (+https://localhost)",
+        "User-Agent": (user_agent or "WorklogRSSDigest/1.0 (+https://localhost)").strip(),
         "Accept": "application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=FETCH_TIMEOUT) as client:
+    with httpx.Client(follow_redirects=False, timeout=max(5.0, float(timeout))) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -141,8 +156,12 @@ def fetch_feed_xml_safely(raw_url: str) -> tuple[str, str]:
                     total = 0
                     for chunk in resp.iter_bytes():
                         total += len(chunk)
-                        if total > MAX_FETCH_BYTES:
-                            raise AppError("E-4001", "订阅源体积超过 2MB 上限", status_code=413)
+                        if total > max_bytes:
+                            raise AppError(
+                                "E-4001",
+                                f"订阅源体积超过 {max(1, max_bytes // (1024 * 1024))}MB 上限",
+                                status_code=413,
+                            )
                         chunks.append(chunk)
                     raw_bytes = b"".join(chunks)
                     encoding = resp.encoding or _sniff_xml_encoding(raw_bytes) or "utf-8"
@@ -196,7 +215,7 @@ class _HTMLStripper(HTMLParser):
         return re.sub(r"\s+", " ", joined).strip()
 
 
-def strip_html(raw_text: str) -> str:
+def strip_html(raw_text: str, *, max_len: int = MAX_SUMMARY_CHARS) -> str:
     """Convert HTML-encoded feed summary into clean plain text."""
     text = (raw_text or "").strip()
     if not text:
@@ -206,8 +225,8 @@ def strip_html(raw_text: str) -> str:
     parser.close()
     cleaned = html.unescape(parser.get_text())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if len(cleaned) > MAX_SUMMARY_CHARS:
-        cleaned = cleaned[: MAX_SUMMARY_CHARS - 1].rstrip() + "…"
+    if max_len > 0 and len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rstrip() + "…"
     return cleaned
 
 
@@ -258,7 +277,12 @@ def _extract_atom_link(entry: ET.Element, base_url: str = "") -> str:
     return fallback
 
 
-def parse_feed_xml(raw_xml: str | bytes, base_url: str = "") -> list[dict[str, str]]:
+def parse_feed_xml(
+    raw_xml: str | bytes,
+    base_url: str = "",
+    *,
+    max_summary_chars: int = MAX_SUMMARY_CHARS,
+) -> list[dict[str, str]]:
     """Parse RSS 2.0 or Atom 1.0 XML into normalized article dictionaries."""
     if isinstance(raw_xml, bytes):
         text = raw_xml.decode(_sniff_xml_encoding(raw_xml) or "utf-8", errors="replace")
@@ -300,7 +324,7 @@ def parse_feed_xml(raw_xml: str | bytes, base_url: str = "") -> list[dict[str, s
             guid = _child_text(item_el, "guid") or link or title
             published = _child_text(item_el, "pubDate", "date", "published", "updated")
             raw_summary = _child_text(item_el, "description", "encoded", "summary", "content")
-            summary = strip_html(raw_summary)
+            summary = strip_html(raw_summary, max_len=max_summary_chars)
             items.append(
                 {
                     "title": title,
@@ -321,7 +345,7 @@ def parse_feed_xml(raw_xml: str | bytes, base_url: str = "") -> list[dict[str, s
             guid = _child_text(entry_el, "id") or link or title
             published = _child_text(entry_el, "published", "updated")
             raw_summary = _child_text(entry_el, "summary", "content")
-            summary = strip_html(raw_summary)
+            summary = strip_html(raw_summary, max_len=max_summary_chars)
             items.append(
                 {
                     "title": title,
@@ -389,7 +413,11 @@ def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> d
     else:
         selected = list(feeds)
 
-    max_per_feed = max(3, min(30, int(ctx.config.get("max_items_per_feed", 10))))
+    max_per_feed = _cfg_int(ctx, "max_items_per_feed", 10, min_val=0)
+    max_summary_chars = _cfg_int(ctx, "max_summary_chars", 0, min_val=0)
+    timeout_sec = float(_cfg_int(ctx, "fetch_timeout_seconds", 20, min_val=5))
+    max_fetch_bytes = _cfg_int(ctx, "max_fetch_mb", 5, min_val=1) * 1024 * 1024
+    user_agent = str(ctx.config.get("custom_user_agent") or "WorklogRSSDigest/1.0 (+https://localhost)")
     existing_keys: set[tuple[str, str]] = set()
     for it in items:
         for k in _dedupe_key_candidates(str(it.get("feed_id") or ""), it):
@@ -406,13 +434,23 @@ def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> d
         feed_url = str(feed["url"])
         feed["last_fetched_at"] = ts
         try:
-            xml_text, final_url = fetch_feed_xml_safely(feed_url)
-            parsed_items = parse_feed_xml(xml_text, base_url=final_url)
+            xml_text, final_url = fetch_feed_xml_safely(
+                feed_url,
+                timeout=timeout_sec,
+                max_bytes=max_fetch_bytes,
+                user_agent=user_agent,
+            )
+            parsed_items = parse_feed_xml(
+                xml_text,
+                base_url=final_url,
+                max_summary_chars=max_summary_chars,
+            )
             feed["last_error"] = ""
             fetched_count += 1
 
             added_for_feed: list[dict[str, Any]] = []
-            for pitem in parsed_items[:max_per_feed]:
+            slice_items = parsed_items[:max_per_feed] if max_per_feed > 0 else parsed_items
+            for pitem in slice_items:
                 cands = _dedupe_key_candidates(fid, pitem)
                 if any(k in existing_keys for k in cands):
                     continue
@@ -433,10 +471,11 @@ def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> d
                     }
                 )
             new_items_count += len(added_for_feed)
-            # Prepend newest items for this feed, then trim per-feed retention
+            # Prepend newest items for this feed, then trim per-feed retention if configured
             other_items = [it for it in items if it.get("feed_id") != fid]
             same_feed_items = [it for it in items if it.get("feed_id") == fid]
-            kept_feed_items = (added_for_feed + same_feed_items)[:max_per_feed]
+            combined_feed_items = added_for_feed + same_feed_items
+            kept_feed_items = combined_feed_items[:max_per_feed] if max_per_feed > 0 else combined_feed_items
             items = kept_feed_items + other_items
             feed["item_count"] = len(kept_feed_items)
         except AppError as exc:
@@ -470,7 +509,12 @@ def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> d
     }
 
 
-def _build_offline_digest(target_date: str, items: list[dict[str, Any]]) -> str:
+def _build_offline_digest(
+    target_date: str,
+    items: list[dict[str, Any]],
+    *,
+    max_summary_chars: int = 0,
+) -> str:
     if not items:
         return f"## 📰 {target_date} 技术订阅精选简报\n\n暂无缓存订阅文章，请先添加订阅源并点击拉取。\n"
 
@@ -496,7 +540,11 @@ def _build_offline_digest(target_date: str, items: list[dict[str, Any]]) -> str:
             lines.append(f"- {title_md}{meta}")
             summary = str(it.get("summary") or "").strip()
             if summary:
-                short = summary[:160] + ("…" if len(summary) > 160 else "")
+                short = (
+                    summary[:max_summary_chars] + ("…" if len(summary) > max_summary_chars else "")
+                    if max_summary_chars > 0
+                    else summary
+                )
                 lines.append(f"  > {short}")
         lines.append("")
     return "\n".join(lines).strip() + "\n"
@@ -569,14 +617,15 @@ def register(ctx: PluginContext) -> None:
     @router.get("/items")
     def list_items(
         feed_id: str = Query(default=""),
-        limit: int = Query(default=50, ge=1, le=200),
+        limit: int = Query(default=0, ge=0),
     ):
         items = _read_json_list(items_path)
         fid = feed_id.strip()
         if fid:
             items = [it for it in items if it.get("feed_id") == fid]
         total = len(items)
-        return {"code": 0, "message": "ok", "data": {"items": items[:limit], "total": total}}
+        shown = items[:limit] if limit > 0 else items
+        return {"code": 0, "message": "ok", "data": {"items": shown, "total": total}}
 
     @router.post("/summarize-digest")
     def summarize_digest(req: DigestRequest | None = Body(default=None)):
@@ -585,7 +634,11 @@ def register(ctx: PluginContext) -> None:
         if body.feed_id:
             fid = body.feed_id.strip()
             items = [it for it in items if it.get("feed_id") == fid]
-        recent = items[: body.limit]
+        cfg_limit = _cfg_int(ctx, "digest_max_items", 0, min_val=0)
+        eff_limit = cfg_limit if body.limit is None else int(body.limit)
+        recent = items[:eff_limit] if eff_limit > 0 else items
+        max_summary_chars = _cfg_int(ctx, "max_summary_chars", 0, min_val=0)
+        max_tokens_cfg = _cfg_int(ctx, "digest_max_tokens", 0, min_val=0)
         today = today_str(ctx.settings.tz)
 
         if not recent:
@@ -593,7 +646,7 @@ def register(ctx: PluginContext) -> None:
                 "code": 0,
                 "message": "暂无缓存条目",
                 "data": {
-                    "digest_markdown": _build_offline_digest(today, []),
+                    "digest_markdown": _build_offline_digest(today, [], max_summary_chars=max_summary_chars),
                     "used_ai": False,
                     "item_count": 0,
                 },
@@ -607,7 +660,12 @@ def register(ctx: PluginContext) -> None:
         if want_ai and ctx.llm.is_configured():
             compact_lines: list[str] = []
             for idx, it in enumerate(recent, 1):
-                summ = str(it.get("summary") or "")[:220]
+                raw_summ = str(it.get("summary") or "").strip()
+                summ = (
+                    raw_summ[:max_summary_chars] + ("…" if len(raw_summ) > max_summary_chars else "")
+                    if max_summary_chars > 0
+                    else raw_summ
+                )
                 compact_lines.append(
                     f"{idx}. [{it.get('feed_name') or ''}] {it.get('title') or ''}\n"
                     f"   URL: {it.get('link') or ''}\n"
@@ -617,26 +675,31 @@ def register(ctx: PluginContext) -> None:
                 {
                     "role": "system",
                     "content": (
-                        "你是资深技术情报编辑。请根据用户提供的 RSS 文章列表，用简洁清晰的中文 Markdown "
-                        "撰写今日技术精选简报：包含「今日核心趋势」「重点文章推荐（附原文链接与推荐理由）」「延伸思考」。"
+                        "你是资深技术情报编辑。请根据用户提供的 RSS 文章列表，用清晰完整的中文 Markdown "
+                        "撰写今日技术精选简报：包含「今日核心趋势」「重点文章推荐（附原文链接与完整推荐理由）」「延伸思考」。"
                         "严格依据给定列表内容，不要编造未出现的文章或链接。"
                     ),
                 },
                 {
                     "role": "user",
-                    "content": f"日期：{today}\n\n文章列表：\n" + "\n".join(compact_lines),
+                    "content": f"日期：{today}（共 {len(recent)} 篇）\n\n文章列表：\n" + "\n".join(compact_lines),
                 },
             ]
-            res = ctx.llm.chat(messages, temperature=0.3, timeout=30.0, max_tokens=900)
+            res = ctx.llm.chat(
+                messages,
+                temperature=0.3,
+                timeout=45.0,
+                max_tokens=(max_tokens_cfg if max_tokens_cfg > 0 else None),
+            )
             if res.get("available") and res.get("content"):
                 digest_md = str(res["content"]).strip()
                 used_ai = True
-                note_msg = "DeepSeek 已生成精选简报"
+                note_msg = "AI 已生成精选简报"
             else:
                 note_msg = str(res.get("message") or "AI 不可用，已降级本地简报")
 
         if not digest_md:
-            digest_md = _build_offline_digest(today, recent)
+            digest_md = _build_offline_digest(today, recent, max_summary_chars=max_summary_chars)
 
         return {
             "code": 0,
@@ -691,7 +754,7 @@ def register(ctx: PluginContext) -> None:
     except Exception:
         interval_minutes = 360
     ctx.register_scheduler(
-        interval_seconds=max(1800, interval_minutes * 60),
+        interval_seconds=max(300, interval_minutes * 60),
         fn=_scheduled_fetch,
         name="RSS 订阅定时拉取",
     )

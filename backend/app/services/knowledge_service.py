@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import uuid
 from collections import defaultdict, deque
@@ -17,7 +18,12 @@ from app.repositories.problem_repo import ProblemRepo
 from app.repositories.project_repo import ProjectRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.tag_repo import TagRepo
-from app.repositories.wikilink_repo import WikilinkRepo
+from app.repositories.wikilink_repo import (
+    WikilinkRepo,
+    append_manual_wikilink,
+    remove_manual_wikilink,
+    resolve_manual_link_target,
+)
 from app.schemas.knowledge import KnowledgeCreate, KnowledgeUpdate
 from app.utils.time_utils import now_iso
 
@@ -78,6 +84,7 @@ class KnowledgeService:
                 raise AppError("E-2001", "知识文档不存在", status_code=404)
             tags = KnowledgeRepo.get_tag_names(conn, article_id)
             backlinks = WikilinkRepo.get_backlinks(conn, "knowledge", article_id, row["title"])
+            outgoing_links = WikilinkRepo.get_outgoing_links(conn, "knowledge", article_id)
         _, body = self.md.read_entity(row["file_path"])
         return {
             **row,
@@ -85,6 +92,7 @@ class KnowledgeService:
             "tags": tags,
             "content": body,
             "backlinks": backlinks,
+            "outgoing_links": outgoing_links,
         }
 
     def list_articles(
@@ -95,10 +103,27 @@ class KnowledgeService:
         tag: str | None = None,
         page: int = 1,
         page_size: int = 20,
+        *,
+        q: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        has_source: bool | None = None,
+        sort: str = "-updated_at",
     ) -> tuple[list[dict[str, Any]], int]:
         with self.db.read_conn() as conn:
             rows, total = KnowledgeRepo.list_articles(
-                conn, art_type, reading_status, project_id, tag, page, page_size
+                conn,
+                art_type,
+                reading_status,
+                project_id,
+                tag,
+                page,
+                page_size,
+                q=q,
+                start_date=start_date,
+                end_date=end_date,
+                has_source=has_source,
+                sort=sort,
             )
             items = []
             for r in rows:
@@ -117,10 +142,11 @@ class KnowledgeService:
         ts = now_iso(self.settings.tz)
         new_tags = req.tags if req.tags is not None else old_tags
         new_body = req.content if req.content is not None else old_body
+        norm_proj_id = (req.project_id.strip() or None) if req.project_id is not None else existing["project_id"]
         updated = {
             **existing,
             "title": req.title.strip() if req.title is not None else existing["title"],
-            "project_id": req.project_id if req.project_id is not None else existing["project_id"],
+            "project_id": norm_proj_id,
             "reading_status": req.reading_status if req.reading_status is not None else existing["reading_status"],
             "source_url": req.source_url if req.source_url is not None else existing["source_url"],
             "updated_at": ts,
@@ -433,8 +459,64 @@ class KnowledgeService:
             },
         }
 
-    def suggest_links(self, q: str = "", limit: int = 12) -> list[dict[str, Any]]:
-        """Suggest active entities for [[wikilink]] autocomplete."""
+    def add_manual_link(
+        self,
+        article_id: str,
+        *,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        target_title: str = "",
+    ) -> dict[str, Any]:
+        """Manually associate a knowledge article with another entity via [[wikilink]]."""
+        art = self.get_article(article_id)
+        resolved_type, resolved_id, resolved_title = resolve_manual_link_target(
+            self.db,
+            source_type="knowledge",
+            source_id=article_id,
+            target_type=target_type,
+            target_id=target_id,
+            target_title=target_title,
+        )
+        new_content, already = append_manual_wikilink(
+            art.get("content") or "", resolved_title, resolved_id
+        )
+        if already:
+            return {
+                "article": art,
+                "target_title": resolved_title,
+                "target_type": resolved_type,
+                "target_id": resolved_id,
+                "already_linked": True,
+            }
+
+        updated = self.update_article(article_id, KnowledgeUpdate(content=new_content))
+        return {
+            "article": updated,
+            "target_title": resolved_title,
+            "target_type": resolved_type,
+            "target_id": resolved_id,
+            "already_linked": False,
+        }
+
+    def remove_manual_link(
+        self,
+        article_id: str,
+        *,
+        target_title: str = "",
+        target_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Remove a manual [[wikilink]] association from a knowledge article's Markdown content."""
+        art = self.get_article(article_id)
+        cleaned_text = remove_manual_wikilink(
+            self.db, art.get("content") or "", target_title=target_title, target_id=target_id
+        )
+        updated = self.update_article(article_id, KnowledgeUpdate(content=cleaned_text))
+        return {"article": updated, "removed": True}
+
+    def suggest_links(
+        self, q: str = "", limit: int = 12, entity_type: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Suggest active entities for [[wikilink]] autocomplete and manual linking."""
         q_clean = q.strip()
         q_lower = q_clean.lower()
 
@@ -462,15 +544,23 @@ class KnowledgeService:
                 WHERE is_deleted = 0 AND TRIM(name) != ''
             )
         """
-        params: tuple[Any, ...] = ()
+        clauses: list[str] = []
+        params_list: list[Any] = []
+        if entity_type:
+            clauses.append("entity_type = ?")
+            params_list.append(entity_type)
         if q_lower:
-            sql += " WHERE LOWER(title) LIKE ? ESCAPE '\\'"
-            params = (f"%{self._escape_like(q_lower)}%",)
+            clauses.append("LOWER(title) LIKE ? ESCAPE '\\'")
+            params_list.append(f"%{self._escape_like(q_lower)}%")
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
 
         with self.db.read_conn() as conn:
-            rows = conn.execute(sql, params).fetchall()
+            rows = conn.execute(sql, tuple(params_list)).fetchall()
 
         candidates = [dict(r) for r in rows]
+        if entity_type:
+            candidates = [c for c in candidates if c["entity_type"] == entity_type]
         if q_lower:
             # Filter in Python too so non-ASCII case folding stays consistent with SQL
             candidates = [c for c in candidates if q_lower in c["title"].lower()]

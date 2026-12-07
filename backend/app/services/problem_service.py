@@ -185,11 +185,25 @@ class ProblemService:
         severity: str | None = None,
         project_id: str | None = None,
         q: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        sort: str = "-updated_at",
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
         with self.db.read_conn() as conn:
-            rows, total = ProblemRepo.list_problems(conn, status, severity, project_id, q, page, page_size)
+            rows, total = ProblemRepo.list_problems(
+                conn,
+                status=status,
+                severity=severity,
+                project_id=project_id,
+                q=q,
+                start_date=start_date,
+                end_date=end_date,
+                sort=sort,
+                page=page,
+                page_size=page_size,
+            )
         return [{**r, "is_deleted": bool(r.get("is_deleted", 0))} for r in rows], total
 
     def update_problem(self, problem_id: str, req: ProblemUpdate) -> dict[str, Any]:
@@ -206,6 +220,7 @@ class ProblemService:
         elif new_status != "resolved":
             resolved_at = None
 
+        norm_proj_id = (req.project_id.strip() or None) if req.project_id is not None else existing["project_id"]
         updated = {
             **existing,
             "title": req.title.strip() if req.title is not None else existing["title"],
@@ -214,7 +229,7 @@ class ProblemService:
             "solution": req.solution if req.solution is not None else existing["solution"],
             "status": new_status,
             "severity": req.severity if req.severity is not None else existing["severity"],
-            "project_id": req.project_id if req.project_id is not None else existing["project_id"],
+            "project_id": norm_proj_id,
             "resolved_at": resolved_at,
             "updated_at": ts,
         }

@@ -94,6 +94,12 @@ class KnowledgeRepo:
         tag: str | None = None,
         page: int = 1,
         page_size: int = 20,
+        *,
+        q: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        has_source: bool | None = None,
+        sort: str = "-updated_at",
     ) -> tuple[list[dict[str, Any]], int]:
         where = ["ka.is_deleted = 0"]
         params: list[Any] = []
@@ -112,6 +118,33 @@ class KnowledgeRepo:
                 "WHERE kt.article_id = ka.id AND t.name = ?)"
             )
             params.append(tag)
+        if start_date:
+            where.append("substr(ka.created_at, 1, 10) >= ?")
+            params.append(start_date)
+        if end_date:
+            where.append("substr(ka.created_at, 1, 10) <= ?")
+            params.append(end_date)
+        if has_source is True:
+            where.append("ka.source_url IS NOT NULL AND TRIM(ka.source_url) != ''")
+        elif has_source is False:
+            where.append("(ka.source_url IS NULL OR TRIM(ka.source_url) = '')")
+        if q and q.strip():
+            like_q = f"%{q.strip()}%"
+            where.append(
+                "(ka.title LIKE ? OR COALESCE(ka.source_url, '') LIKE ? "
+                "OR ka.id IN (SELECT id FROM knowledge_fts WHERE content LIKE ? OR tags LIKE ?))"
+            )
+            params.extend([like_q, like_q, like_q, like_q])
+
+        sort_map = {
+            "-updated_at": "ka.updated_at DESC, ka.created_at DESC",
+            "updated_at": "ka.updated_at ASC, ka.created_at ASC",
+            "-created_at": "ka.created_at DESC, ka.updated_at DESC",
+            "created_at": "ka.created_at ASC, ka.updated_at ASC",
+            "title": "ka.title COLLATE NOCASE ASC, ka.created_at DESC",
+            "-title": "ka.title COLLATE NOCASE DESC, ka.created_at DESC",
+        }
+        order_by = sort_map.get(sort, "ka.updated_at DESC, ka.created_at DESC")
 
         where_sql = " AND ".join(where)
         total = conn.execute(
@@ -124,7 +157,7 @@ class KnowledgeRepo:
             FROM knowledge_articles ka
             LEFT JOIN projects p ON p.id = ka.project_id AND p.is_deleted = 0
             WHERE {where_sql}
-            ORDER BY ka.updated_at DESC
+            ORDER BY {order_by}
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],

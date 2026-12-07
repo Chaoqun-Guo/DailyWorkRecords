@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.auth import require_auth
 from app.database import Database, get_db
 from app.schemas.common import ok_response, paginated_data
+from app.schemas.knowledge import ManualLinkCreate
 from app.schemas.record import (
     RecordBatchRequest,
     RecordClassifyRequest,
@@ -147,6 +148,39 @@ def list_record_versions(
 ) -> dict[str, Any]:
     items = _svc(request, db).get_versions(record_id)
     return ok_response({"items": items})
+
+
+@router.post("/{record_id}/links")
+def add_record_manual_link(
+    record_id: str,
+    body: ManualLinkCreate,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Manually associate a work record with another entity via [[wikilink]]."""
+    res = _svc(request, db).add_manual_link(
+        record_id,
+        target_type=body.target_type,
+        target_id=body.target_id,
+        target_title=body.target_title,
+    )
+    msg = "该工作记录已存在此关联" if res["already_linked"] else f"已手动关联「{res['target_title']}」"
+    return ok_response(res, message=msg)
+
+
+@router.delete("/{record_id}/links")
+def remove_record_manual_link(
+    record_id: str,
+    request: Request,
+    target_title: str = Query(default=""),
+    target_id: str | None = Query(default=None),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Remove a manual [[wikilink]] association from a work record."""
+    res = _svc(request, db).remove_manual_link(
+        record_id, target_title=target_title, target_id=target_id
+    )
+    return ok_response(res, message="已移除手动关联")
 
 
 @router.post("/{record_id}/versions/{version_number}/rollback")

@@ -273,9 +273,9 @@ def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/scan")
-    def scan_vault(stale_days: int | None = Query(default=None, ge=0, le=365)) -> dict[str, Any]:
+    def scan_vault(stale_days: int | None = Query(default=None, ge=0)) -> dict[str, Any]:
         configured_days = int(ctx.config.get("stale_unread_days", 30) or 30)
-        effective_days = stale_days if stale_days is not None else max(0, min(365, configured_days))
+        effective_days = stale_days if stale_days is not None else max(0, configured_days)
         data = _run_vault_scan(ctx, effective_days)
         return {"code": 0, "message": "ok", "data": data}
 

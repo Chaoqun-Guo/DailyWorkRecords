@@ -10,11 +10,13 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.repositories.knowledge_repo import KnowledgeRepo
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.project_repo import ProjectRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.task_repo import TaskRepo
+from app.schemas.knowledge import KnowledgeUpdate
 from app.schemas.project import (
     MilestoneCreate,
     MilestoneUpdate,
@@ -59,8 +61,13 @@ class ProjectService:
         lines = ["# 项目里程碑\n"]
         for m in milestones:
             mark = "x" if m["status"] == "completed" else " "
+            src_type = m.get("source_type") or "custom"
+            src_id = m.get("source_id") or ""
+            src_part = f", src={src_type}:{src_id}" if src_type != "custom" and src_id else ""
             date_part = f" | 目标: {m['target_date']}" if m.get("target_date") else ""
-            lines.append(f"- [{mark}] {m['title']} (id={m['id']}, status={m['status']}{date_part})")
+            lines.append(
+                f"- [{mark}] {m['title']} (id={m['id']}, status={m['status']}{src_part}{date_part})"
+            )
             if m.get("description"):
                 lines.append(f"  - {m['description']}")
         target = safe_join(self.settings.root_path, "projects", slug, "milestones.md")
@@ -165,21 +172,117 @@ class ProjectService:
         with self.db.transaction() as conn:
             ProjectRepo.mark_deleted(conn, project_id, ts, trash_path)
 
+    def _resolve_milestone_source(
+        self,
+        conn: Any,
+        project_id: str,
+        proj: dict[str, Any],
+        req: MilestoneCreate,
+    ) -> dict[str, Any]:
+        """Resolve and validate milestone fields from an optional source entity."""
+        source_type = req.source_type or "custom"
+        source_id = (req.source_id or "").strip() or None
+        title = req.title.strip()
+        description = req.description
+        target_date = req.target_date
+        status = req.status
+
+        if source_type == "custom":
+            if not title:
+                raise AppError("E-3001", "里程碑标题不能为空", status_code=400)
+            return {
+                "title": title,
+                "description": description,
+                "target_date": target_date,
+                "status": status,
+                "source_type": "custom",
+                "source_id": None,
+            }
+
+        if not source_id:
+            raise AppError("E-3001", "标记来源里程碑时必须提供源条目 ID", status_code=400)
+        if ProjectRepo.get_milestone_by_source(conn, project_id, source_type, source_id):
+            raise AppError("E-2002", "该条目已标记为本项目里程碑", status_code=409)
+
+        if source_type == "task":
+            t = TaskRepo.get_by_id(conn, source_id)
+            if not t:
+                raise AppError("E-2001", "来源任务不存在", status_code=404)
+            if t.get("project_id") and t["project_id"] != project_id:
+                raise AppError("E-3001", "该任务不属于当前项目", status_code=400)
+            title = title or t["title"]
+            target_date = target_date or t.get("due_date")
+            description = description or f"来源任务：{t['title']}"
+            if status == "pending" and t.get("status") == "done":
+                status = "completed"
+        elif source_type == "record":
+            r = RecordRepo.get_by_id(conn, source_id, include_deleted=False)
+            if not r:
+                raise AppError("E-2001", "来源工作记录不存在", status_code=404)
+            if r.get("project_id") and r["project_id"] != project_id:
+                raise AppError("E-3001", "该工作记录不属于当前项目", status_code=400)
+            fallback = r["title"] or f"工作记录 ({r['record_date']})"
+            title = title or fallback
+            target_date = target_date or r.get("record_date")
+            description = description or f"来源记录：{fallback}"
+        elif source_type == "problem":
+            pr = ProblemRepo.get_by_id(conn, source_id)
+            if not pr:
+                raise AppError("E-2001", "来源问题不存在", status_code=404)
+            if pr.get("project_id") and pr["project_id"] != project_id:
+                raise AppError("E-3001", "该问题不属于当前项目", status_code=400)
+            title = title or pr["title"]
+            target_date = target_date or ((pr.get("resolved_at") or pr.get("created_at") or "")[:10] or None)
+            description = description or f"来源问题：{pr['title']}"
+            if status == "pending" and pr.get("status") == "resolved":
+                status = "completed"
+        elif source_type == "timeline":
+            if source_id == project_id:
+                title = title or f"创建项目：{proj['name']}"
+                target_date = target_date or ((proj.get("created_at") or "")[:10] or None)
+                description = description or f"来源时间线：{proj['name']}"
+            else:
+                r = RecordRepo.get_by_id(conn, source_id, include_deleted=False)
+                t = None if r else TaskRepo.get_by_id(conn, source_id)
+                pr = None if (r or t) else ProblemRepo.get_by_id(conn, source_id)
+                if r:
+                    fallback = r["title"] or f"工作记录 ({r['record_date']})"
+                    title = title or fallback
+                    target_date = target_date or r.get("record_date")
+                elif t:
+                    title = title or t["title"]
+                    target_date = target_date or t.get("due_date")
+                    if status == "pending" and t.get("status") == "done":
+                        status = "completed"
+                elif pr:
+                    title = title or pr["title"]
+                    target_date = target_date or ((pr.get("resolved_at") or pr.get("created_at") or "")[:10] or None)
+                elif not title:
+                    raise AppError("E-3001", "来源时间线事件不存在或未提供标题", status_code=400)
+                description = description or f"来源时间线：{title}"
+
+        return {
+            "title": title,
+            "description": description,
+            "target_date": target_date,
+            "status": status,
+            "source_type": source_type,
+            "source_id": source_id,
+        }
+
     def add_milestone(self, project_id: str, req: MilestoneCreate) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             proj = ProjectRepo.get_by_id(conn, project_id)
-        if not proj:
-            raise AppError("E-2001", "项目不存在", status_code=404)
+            if not proj:
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            resolved = self._resolve_milestone_source(conn, project_id, proj, req)
         ts = now_iso(self.settings.tz)
         mid = str(uuid.uuid4())
         row = {
             "id": mid,
             "project_id": project_id,
-            "title": req.title.strip(),
-            "description": req.description,
-            "target_date": req.target_date,
-            "status": req.status,
-            "completed_at": ts if req.status == "completed" else None,
+            **resolved,
+            "completed_at": ts if resolved["status"] == "completed" else None,
             "created_at": ts,
             "updated_at": ts,
         }
@@ -299,7 +402,70 @@ class ProjectService:
                 }
             )
         events.sort(key=lambda e: e["timestamp"], reverse=True)
+        ms_by_source: dict[tuple[str, str], str] = {}
+        ms_by_source_id: dict[str, str] = {}
+        for m in milestones:
+            s_type = m.get("source_type") or "custom"
+            s_id = m.get("source_id")
+            if s_type != "custom" and s_id:
+                ms_by_source[(s_type, s_id)] = m["id"]
+                ms_by_source_id[s_id] = m["id"]
+
+        ev_source_map = {
+            "record": "record",
+            "task": "task",
+            "task_done": "task",
+            "problem": "problem",
+            "project_created": "timeline",
+        }
+        for ev in events:
+            mapped_type = ev_source_map.get(ev["event_type"])
+            matched_ms_id = (
+                ms_by_source.get((mapped_type, ev["id"])) or ms_by_source_id.get(ev["id"])
+                if mapped_type
+                else None
+            )
+            ev["source_type"] = mapped_type
+            ev["is_milestone"] = bool(matched_ms_id)
+            ev["milestone_id"] = matched_ms_id
         return events
+
+    def link_knowledge(self, project_id: str, article_id: str) -> dict[str, Any]:
+        """Manually associate an existing knowledge article with a project."""
+        with self.db.read_conn() as conn:
+            proj = ProjectRepo.get_by_id(conn, project_id)
+            if not proj:
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            art = KnowledgeRepo.get_by_id(conn, article_id)
+            if not art:
+                raise AppError("E-2001", "知识文档不存在", status_code=404)
+
+        from app.services.knowledge_service import KnowledgeService
+
+        svc = KnowledgeService(self.db, self.settings)
+        if art.get("project_id") == project_id:
+            return {"article": svc.get_article(article_id), "already_linked": True}
+        updated = svc.update_article(article_id, KnowledgeUpdate(project_id=project_id))
+        return {"article": updated, "already_linked": False}
+
+    def unlink_knowledge(self, project_id: str, article_id: str) -> dict[str, Any]:
+        """Disassociate a knowledge article from a project without deleting it."""
+        with self.db.read_conn() as conn:
+            proj = ProjectRepo.get_by_id(conn, project_id)
+            if not proj:
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            art = KnowledgeRepo.get_by_id(conn, article_id)
+            if not art:
+                raise AppError("E-2001", "知识文档不存在", status_code=404)
+        if art.get("project_id") != project_id:
+            raise AppError("E-2001", "该知识文档未关联到当前项目", status_code=404)
+
+        from app.services.knowledge_service import KnowledgeService
+
+        updated = KnowledgeService(self.db, self.settings).update_article(
+            article_id, KnowledgeUpdate(project_id="")
+        )
+        return {"article": updated, "unlinked": True}
 
     def create_summary(self, project_id: str, req: ProjectSummaryCreate) -> dict[str, Any]:
         with self.db.read_conn() as conn:

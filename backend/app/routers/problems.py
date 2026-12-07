@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -35,12 +35,23 @@ def list_problems(
     severity: str | None = None,
     project_id: str | None = None,
     q: str | None = None,
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    sort: Literal["-updated_at", "-created_at", "created_at", "-severity", "severity"] = "-updated_at",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     items, total = _svc(request, db).list_problems(
-        status=status, severity=severity, project_id=project_id, q=q, page=page, page_size=page_size
+        status=status,
+        severity=severity,
+        project_id=project_id,
+        q=q,
+        start_date=start_date,
+        end_date=end_date,
+        sort=sort,
+        page=page,
+        page_size=page_size,
     )
     return ok_response(paginated_data(items, total, page, page_size))
 

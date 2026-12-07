@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, Query, Request, Response
@@ -83,11 +83,26 @@ def list_reports(
     request: Request,
     type: str | None = None,
     project_id: str | None = None,
+    status: str | None = None,
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    q: str | None = None,
+    sort: Literal["-report_date", "report_date", "-updated_at", "-created_at"] = "-report_date",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    items, total = _svc(request, db).list_reports(type, project_id, page, page_size)
+    items, total = _svc(request, db).list_reports(
+        report_type=type,
+        project_id=project_id,
+        status=status,
+        start_date=start_date,
+        end_date=end_date,
+        q=q,
+        sort=sort,
+        page=page,
+        page_size=page_size,
+    )
     return ok_response(paginated_data(items, total, page, page_size))
 
 

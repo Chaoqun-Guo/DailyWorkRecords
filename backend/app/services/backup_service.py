@@ -34,7 +34,7 @@ from app.utils.time_utils import get_tz, now_dt, now_iso
 logger = logging.getLogger("worklog.services.backup")
 
 _MILESTONE_LINE_RE = re.compile(
-    r"^- \[(?P<mark>[ xX])\] (?P<title>.+?) \(id=(?P<id>[^,]+), status=(?P<status>[^,\)]+)(?:, target=(?P<target>[^\)]+))?\)$"
+    r"^- \[(?P<mark>[ xX])\] (?P<title>.+?) \(id=(?P<id>[^,]+), status=(?P<status>[^,\)]+)(?:, src=(?P<src>[^,\)]+))?(?:, target=(?P<target>[^\)]+))?\)$"
 )
 _ARCHIVE_NAME_RE = re.compile(r"\Aworklog-backup-[A-Za-z0-9_-]+\.zip\Z")
 _BACKUP_SCHEDULE_KEYS = [
@@ -205,11 +205,17 @@ class BackupService:
                             m = _MILESTONE_LINE_RE.match(clean_line)
                             if m:
                                 last_ms_id = m.group("id").strip()
+                                src_raw = m.group("src").strip() if m.group("src") else ""
+                                src_type, src_id = ("custom", None)
+                                if ":" in src_raw:
+                                    s_t, s_i = src_raw.split(":", 1)
+                                    if s_t in ("task", "record", "problem", "timeline") and s_i.strip():
+                                        src_type, src_id = s_t, s_i.strip()
                                 conn.execute(
                                     """
                                     INSERT OR REPLACE INTO milestones
-                                    (id, project_id, title, description, target_date, status, completed_at, created_at, updated_at)
-                                    VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)
+                                    (id, project_id, title, description, target_date, status, source_type, source_id, completed_at, created_at, updated_at)
+                                    VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)
                                     """,
                                     (
                                         last_ms_id,
@@ -217,6 +223,8 @@ class BackupService:
                                         m.group("title").strip(),
                                         m.group("target").strip() if m.group("target") else None,
                                         m.group("status").strip(),
+                                        src_type,
+                                        src_id,
                                         ts_now if m.group("status").strip() == "completed" else None,
                                         ts_now,
                                         ts_now,

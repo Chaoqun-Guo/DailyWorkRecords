@@ -135,12 +135,55 @@ class ShareService:
         return _to_admin_dict(row)
 
     def list_shares(
-        self, entity_type: str | None = None, entity_id: str | None = None
+        self,
+        entity_type: str | None = None,
+        entity_id: str | None = None,
+        status: str | None = None,
+        has_password: bool | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        """List share links with optional entity filters."""
+        """List share links with optional entity, status, protection, and keyword filters."""
         with self.db.read_conn() as conn:
             rows = ShareRepo.list_shares(conn, entity_type=entity_type, entity_id=entity_id)
-        return [_to_admin_dict(r) for r in rows]
+        items = [_to_admin_dict(r) for r in rows]
+        if status == "active":
+            items = [it for it in items if it["is_active"]]
+        elif status == "revoked":
+            items = [it for it in items if it["revoked_at"] is not None]
+        elif status == "expired":
+            items = [
+                it for it in items if it["revoked_at"] is None and _is_expired(it.get("expires_at"))
+            ]
+        elif status == "inactive":
+            items = [it for it in items if not it["is_active"]]
+
+        if has_password is not None:
+            items = [it for it in items if bool(it["has_password"]) is has_password]
+
+        kw = (q or "").strip().lower()
+        if kw:
+            items = [
+                it
+                for it in items
+                if kw in (it.get("title_snapshot") or "").lower()
+                or kw in (it.get("share_code") or "").lower()
+            ]
+        return items
+
+    def batch_action(self, share_ids: list[str], action: str) -> dict[str, Any]:
+        """Batch revoke or permanently delete share links by id list."""
+        unique_ids = list(dict.fromkeys(sid.strip() for sid in share_ids if sid and sid.strip()))
+        if not unique_ids:
+            raise AppError("E-3001", "请至少选择一条分享链接", status_code=400)
+        ts = now_iso(self.settings.tz)
+        with self.db.transaction() as conn:
+            if action == "revoke":
+                affected = ShareRepo.revoke_shares_by_ids(conn, unique_ids, ts)
+            elif action == "delete":
+                affected = ShareRepo.delete_shares_by_ids(conn, unique_ids)
+            else:
+                raise AppError("E-3001", f"不支持的批量操作: {action}", status_code=400)
+        return {"action": action, "affected": affected}
 
     def revoke_share(self, share_id: str, permanent: bool = False) -> dict[str, Any]:
         """Revoke an existing share link by id, or delete it permanently."""

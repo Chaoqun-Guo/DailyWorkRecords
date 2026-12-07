@@ -7,7 +7,9 @@
   "author": "Worklog Team",
   "default_enabled": true,
   "permissions": [
+    "records:read",
     "records:write",
+    "knowledge:read",
     "knowledge:write",
     "llm:invoke",
     "network:outbound"
@@ -37,6 +39,27 @@
     {
       "key": "max_content_chars",
       "label": "正文提取最大字符数（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "fetch_timeout_seconds",
+      "label": "网页抓取超时时间 (秒)",
+      "type": "number",
+      "min": 5,
+      "default": 20
+    },
+    {
+      "key": "max_fetch_mb",
+      "label": "单次抓取最大响应体积 (MB)",
+      "type": "number",
+      "min": 1,
+      "default": 5
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 摘要最大输出 Token（0 表示不限制）",
       "type": "number",
       "min": 0,
       "default": 0

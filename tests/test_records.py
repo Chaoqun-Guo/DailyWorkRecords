@@ -125,3 +125,65 @@ def test_batch_organize_and_delete(client: TestClient, auth_headers: dict[str, s
     )
     assert b2.status_code == 200
     assert client.get("/api/v1/records/inbox", headers=auth_headers).json()["data"]["total"] == 0
+
+
+def test_record_manual_link_and_unlink(
+    client: TestClient, auth_headers: dict[str, str], isolated_env: dict[str, Path]
+):
+    art = client.post(
+        "/api/v1/knowledge/articles",
+        headers=auth_headers,
+        json={"type": "memory", "title": "记录关联目标知识", "content": "知识内容"},
+    ).json()["data"]
+    rec = client.post(
+        "/api/v1/records",
+        headers=auth_headers,
+        json={"title": "联调记录A", "content": "初步联调结论", "record_date": "2026-12-06"},
+    ).json()["data"]
+    rec_id = rec["id"]
+
+    # Reject self-link
+    self_resp = client.post(
+        f"/api/v1/records/{rec_id}/links",
+        headers=auth_headers,
+        json={"target_type": "record", "target_id": rec_id, "target_title": "联调记录A"},
+    )
+    assert self_resp.status_code == 400
+
+    # Add manual link to knowledge article
+    add_resp = client.post(
+        f"/api/v1/records/{rec_id}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": art["id"], "target_title": art["title"]},
+    )
+    assert add_resp.status_code == 200
+    d = add_resp.json()["data"]
+    assert d["already_linked"] is False
+    assert "[[记录关联目标知识]]" in d["record"]["content"]
+    assert len(d["record"]["outgoing_links"]) == 1
+    assert d["record"]["outgoing_links"][0]["target_id"] == art["id"]
+
+    # Duplicate manual link is idempotent
+    dup_resp = client.post(
+        f"/api/v1/records/{rec_id}/links",
+        headers=auth_headers,
+        json={"target_type": "knowledge", "target_id": art["id"]},
+    )
+    assert dup_resp.status_code == 200
+    assert dup_resp.json()["data"]["already_linked"] is True
+
+    # Target knowledge article exposes backlink from record
+    art_detail = client.get(f"/api/v1/knowledge/articles/{art['id']}", headers=auth_headers).json()["data"]
+    assert any(b["source_type"] == "record" and b["source_id"] == rec_id for b in art_detail["backlinks"])
+
+    # Remove manual link
+    del_resp = client.delete(
+        f"/api/v1/records/{rec_id}/links",
+        params={"target_id": art["id"], "target_title": art["title"]},
+        headers=auth_headers,
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["data"]["removed"] is True
+    rec_after = client.get(f"/api/v1/records/{rec_id}", headers=auth_headers).json()["data"]
+    assert rec_after["outgoing_links"] == []
+    assert "[[记录关联目标知识]]" not in rec_after["content"]

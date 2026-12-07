@@ -9,6 +9,7 @@ export function register(uiCtx) {
     };
     let deck = null; // { title, subtitle, presenter, date, theme, slides: [...], ai_used, ai_message }
     let activeSlideIdx = 0; // 0 = cover, 1..N = slides[idx - 1]
+    let activeHistoryId = null;
     let historyItems = [];
 
     container.innerHTML = `
@@ -193,6 +194,7 @@ export function register(uiCtx) {
     const addSlideBtn = container.querySelector("#sbe-add-slide");
     const delSlideBtn = container.querySelector("#sbe-del-slide");
     const historyListEl = container.querySelector("#sbe-history-list");
+    const clearHistoryBtn = container.querySelector("#sbe-clear-history");
 
     const editDeckTitle = container.querySelector("#sbe-edit-deck-title");
     const editDeckSub = container.querySelector("#sbe-edit-deck-sub");
@@ -214,10 +216,22 @@ export function register(uiCtx) {
     tabReport.addEventListener("click", () => setSourceMode("report"));
     tabCustom.addEventListener("click", () => setSourceMode("custom"));
 
+    function clearActiveDeck() {
+      deck = null;
+      activeSlideIdx = 0;
+      activeHistoryId = null;
+      aiBanner.classList.add("hidden");
+      aiBanner.textContent = "";
+      aiBanner.classList.remove("is-warn");
+      renderStageAndEditor();
+    }
+
     function renderStageAndEditor() {
       if (!deck) {
         emptyStage.classList.remove("hidden");
         stageArea.classList.add("hidden");
+        stageEl.innerHTML = "";
+        pillsEl.innerHTML = "";
         editorCard.classList.add("hidden");
         exportBtn.disabled = true;
         printBtn.disabled = true;
@@ -428,6 +442,7 @@ export function register(uiCtx) {
     });
 
     function showDeck(data) {
+      activeHistoryId = data.deck_id || null;
       deck = {
         title: data.title || "工作汇报",
         subtitle: data.subtitle || "",
@@ -447,6 +462,9 @@ export function register(uiCtx) {
       } else {
         aiBanner.classList.add("hidden");
       }
+      historyListEl.querySelectorAll(".sbe-history-item").forEach((el) => {
+        el.classList.toggle("active", Boolean(activeHistoryId && el.dataset.deckId === activeHistoryId));
+      });
       renderStageAndEditor();
     }
 
@@ -454,27 +472,49 @@ export function register(uiCtx) {
       try {
         const res = await uiCtx.api.get("history");
         historyItems = res.items || [];
+        if (clearHistoryBtn) clearHistoryBtn.disabled = !historyItems.length;
         if (!historyItems.length) {
           historyListEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无生成记录</div>`;
           return;
         }
         historyListEl.innerHTML = historyItems
-          .map(
-            (item, idx) => `
-            <div class="sbe-history-item" data-hidx="${idx}">
-              <div class="sbe-history-title">${uiCtx.escapeHtml(item.title || "未命名汇报")}</div>
+          .map((item, idx) => {
+            const did = item.deck_id || "";
+            const isActive = Boolean(activeHistoryId && did === activeHistoryId);
+            return `
+            <div class="sbe-history-item ${isActive ? "active" : ""}" data-hidx="${idx}" data-deck-id="${uiCtx.escapeHtml(did)}">
+              <div class="sbe-history-head">
+                <div class="sbe-history-title">${uiCtx.escapeHtml(item.title || "未命名汇报")}</div>
+                ${did ? `<button type="button" class="icon-btn" data-del-deck="${uiCtx.escapeHtml(did)}" title="删除此条记录" style="font-size:12px;line-height:1;padding:2px 4px">✕</button>` : ""}
+              </div>
               <div class="sbe-history-meta">
                 <span>${uiCtx.escapeHtml(item.theme || "indigo-modern")} · ${(item.slides || []).length} 页</span>
                 <span>${uiCtx.escapeHtml(uiCtx.formatTimeShort(item.created_at || ""))}</span>
               </div>
-            </div>
-          `
-          )
+            </div>`;
+          })
           .join("");
         historyListEl.querySelectorAll(".sbe-history-item").forEach((el) => {
           el.addEventListener("click", () => {
             const item = historyItems[Number(el.dataset.hidx)];
             if (item) showDeck(item);
+          });
+        });
+        historyListEl.querySelectorAll("[data-del-deck]").forEach((btn) => {
+          btn.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            const did = btn.dataset.delDeck;
+            if (!did) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(did)}`);
+              if (activeHistoryId === did) {
+                clearActiveDeck();
+              }
+              uiCtx.showToast("历史条目已移除", "info");
+              await loadHistory();
+            } catch (err) {
+              uiCtx.showToast(`移除失败: ${err.message}`, "error");
+            }
           });
         });
       } catch (err) {
@@ -599,11 +639,18 @@ export function register(uiCtx) {
       }
     });
 
-    container.querySelector("#sbe-clear-history").addEventListener("click", async () => {
-      const ok = await uiCtx.confirmDialog("清空历史", "确定清空所有本地生成历史快照吗？");
+    clearHistoryBtn.addEventListener("click", async () => {
+      if (!historyItems.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "清空生成历史",
+        message: "确定清空所有本地生成历史快照吗？将同步清除右侧当前关联的预览与微调视图。",
+        confirmText: "确认清空",
+        dangerLevel: "high",
+      });
       if (!ok) return;
       try {
         await uiCtx.api.del("history");
+        clearActiveDeck();
         await loadHistory();
         uiCtx.showToast("历史已清空", "success");
       } catch (err) {

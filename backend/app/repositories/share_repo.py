@@ -106,6 +106,18 @@ class ShareRepo:
         return int(cur.rowcount)
 
     @staticmethod
+    def revoke_shares_by_ids(conn: sqlite3.Connection, share_ids: list[str], ts: str) -> int:
+        """Bulk revoke share_links records by id list."""
+        if not share_ids:
+            return 0
+        placeholders = ",".join("?" for _ in share_ids)
+        cur = conn.execute(
+            f"UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id IN ({placeholders})",
+            [ts, *share_ids],
+        )
+        return int(cur.rowcount)
+
+    @staticmethod
     def delete_shares_by_ids(conn: sqlite3.Connection, share_ids: list[str]) -> int:
         """Bulk delete share_links records by id list."""
         if not share_ids:

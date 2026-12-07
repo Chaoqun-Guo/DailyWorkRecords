@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ShareEntityType = Literal["record", "knowledge", "report"]
+ShareStatusFilter = Literal["active", "revoked", "expired", "inactive"]
+ShareBatchAction = Literal["revoke", "delete"]
 
 
 class ShareCreateRequest(BaseModel):
@@ -22,3 +24,10 @@ class ShareVerifyRequest(BaseModel):
     """Payload to verify password for a protected share link."""
 
     password: str = Field(..., min_length=1, max_length=64)
+
+
+class ShareBatchRequest(BaseModel):
+    """Payload for batch revoke/delete operations on share links."""
+
+    ids: list[str] = Field(..., min_length=1)
+    action: ShareBatchAction

@@ -1,0 +1,38 @@
+{
+  "id": "reading-tracker",
+  "name": "阅读书单与长文研读追踪",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "管理技术书籍、论文与长文专栏的阅读书单，追踪阅读进度与每日目标，沉淀章节书摘与思考并同步至知识库或工作记录，支持 AI 生成结构化研读总结。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "knowledge:read",
+    "knowledge:write",
+    "records:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "daily_goal_units",
+      "label": "每日目标阅读量（页/章）",
+      "type": "number",
+      "min": 1,
+      "default": 20
+    },
+    {
+      "key": "ai_max_tokens",
+      "label": "AI 研读总结最大输出 Token（0 表示不限制）",
+      "type": "number",
+      "min": 0,
+      "default": 0
+    }
+  ]
+}

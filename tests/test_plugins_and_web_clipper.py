@@ -490,3 +490,111 @@ def test_web_clipper_unlimited_and_custom_max_content_chars(
     d_unlim = p_unlim.json()["data"]
     assert d_unlim["truncated"] is False
     assert d_unlim["markdown"] == long_body
+
+
+def test_web_clipper_history_excludes_deleted_and_purges_permanent(
+    client: TestClient, auth_headers: dict[str, str], isolated_env: dict[str, Path]
+):
+    """Deleting a clipped record/article hides it from clip history; permanent delete prunes history.json."""
+    sk = client.post(
+        "/api/v1/plugins/web-clipper/save",
+        headers=auth_headers,
+        json={"target": "knowledge", "title": "将被删除的知识剪藏", "content": "内容A"},
+    ).json()["data"]
+    sr = client.post(
+        "/api/v1/plugins/web-clipper/save",
+        headers=auth_headers,
+        json={"target": "record", "title": "将被删除的记录剪藏", "content": "内容B"},
+    ).json()["data"]
+
+    h0 = client.get("/api/v1/plugins/web-clipper/history", headers=auth_headers).json()["data"]
+    assert h0["total"] == 2
+
+    # Soft-delete record -> hidden from web-clipper history immediately
+    del_r = client.delete(f"/api/v1/records/{sr['entity_id']}", headers=auth_headers)
+    assert del_r.status_code == 200
+    h1 = client.get("/api/v1/plugins/web-clipper/history", headers=auth_headers).json()["data"]
+    assert h1["total"] == 1
+    assert h1["items"][0]["entity_id"] == sk["entity_id"]
+
+    # Soft-delete knowledge -> hidden as well
+    del_k = client.delete(f"/api/v1/knowledge/articles/{sk['entity_id']}", headers=auth_headers)
+    assert del_k.status_code == 200
+    h2 = client.get("/api/v1/plugins/web-clipper/history", headers=auth_headers).json()["data"]
+    assert h2["total"] == 0
+
+    # Restore record from Trash -> reappears cleanly in history
+    rest_r = client.post(f"/api/v1/trash/record/{sr['entity_id']}/restore", headers=auth_headers)
+    assert rest_r.status_code == 200
+    h3 = client.get("/api/v1/plugins/web-clipper/history", headers=auth_headers).json()["data"]
+    assert h3["total"] == 1
+    assert h3["items"][0]["entity_id"] == sr["entity_id"]
+
+    # Permanent delete both -> pruned from history.json cleanly
+    assert client.delete(f"/api/v1/records/{sr['entity_id']}", headers=auth_headers).status_code == 200
+    assert client.delete(f"/api/v1/trash/record/{sr['entity_id']}/permanent", headers=auth_headers).status_code == 200
+    assert client.delete(f"/api/v1/trash/knowledge/{sk['entity_id']}/permanent", headers=auth_headers).status_code == 200
+
+    h4 = client.get("/api/v1/plugins/web-clipper/history", headers=auth_headers).json()["data"]
+    assert h4["total"] == 0
+    raw_history = (isolated_env["data"] / "plugins" / "web-clipper" / "history.json").read_text(encoding="utf-8")
+    assert sr["clip_id"] not in raw_history
+    assert sk["clip_id"] not in raw_history
+
+
+def test_builtin_plugin_uninstall_and_restore_lifecycle(
+    isolated_env: dict[str, Path],
+):
+    """Any built-in plugin can be uninstalled cleanly (with persistence across restart) and restored."""
+    from app.main import create_app
+    from tests.conftest import reset_settings_cache
+
+    reset_settings_cache()
+    app1 = create_app()
+    with TestClient(app1) as tc1:
+        tok = tc1.post("/api/v1/auth/login", json={"password": "test-pass-123"}).json()["data"]["access_token"]
+        hdrs = {"Authorization": f"Bearer {tok}"}
+
+        items0 = tc1.get("/api/v1/plugins", headers=hdrs).json()["data"]["items"]
+        ft = next(p for p in items0 if p["id"] == "focus-timer")
+        assert ft["removable"] is True
+        assert tc1.get("/plugins/focus-timer/frontend/index.js").status_code == 200
+
+        # Seed plugin private dir to test purge_data=True cleanup
+        pdata_dir = isolated_env["data"] / "plugins" / "focus-timer"
+        pdata_dir.mkdir(parents=True, exist_ok=True)
+        (pdata_dir / "state.json").write_text('{"test": 1}', encoding="utf-8")
+
+        un = tc1.delete("/api/v1/plugins/focus-timer?purge_data=true", headers=hdrs)
+        assert un.status_code == 200
+        assert un.json()["data"]["uninstalled"] is True
+        assert un.json()["data"]["data_purged"] is True
+        assert not pdata_dir.exists()
+
+        # Removed from active/all listings and 404 on routes & frontend assets
+        ids_after = {p["id"] for p in tc1.get("/api/v1/plugins", headers=hdrs).json()["data"]["items"]}
+        assert "focus-timer" not in ids_after
+        assert "focus-timer" not in {p["id"] for p in tc1.get("/api/v1/plugins/active", headers=hdrs).json()["data"]["items"]}
+        assert tc1.get("/plugins/focus-timer/frontend/index.js").status_code == 404
+        assert tc1.get("/api/v1/plugins/focus-timer/sessions", headers=hdrs).status_code == 404
+
+        un_list = tc1.get("/api/v1/plugins/uninstalled", headers=hdrs).json()["data"]["items"]
+        assert any(u["id"] == "focus-timer" for u in un_list)
+
+    # Restart persistence check
+    reset_settings_cache()
+    app2 = create_app()
+    with TestClient(app2) as tc2:
+        tok2 = tc2.post("/api/v1/auth/login", json={"password": "test-pass-123"}).json()["data"]["access_token"]
+        hdrs2 = {"Authorization": f"Bearer {tok2}"}
+
+        ids_restart = {p["id"] for p in tc2.get("/api/v1/plugins", headers=hdrs2).json()["data"]["items"]}
+        assert "focus-timer" not in ids_restart
+        assert tc2.get("/plugins/focus-timer/frontend/index.js").status_code == 404
+
+        rest = tc2.post("/api/v1/plugins/focus-timer/restore", headers=hdrs2)
+        assert rest.status_code == 200
+        assert rest.json()["data"]["id"] == "focus-timer"
+        assert tc2.get("/plugins/focus-timer/frontend/index.js").status_code == 200
+        assert tc2.get("/api/v1/plugins/focus-timer/sessions", headers=hdrs2).status_code == 200
+        assert tc2.get("/api/v1/plugins/uninstalled", headers=hdrs2).json()["data"]["items"] == []

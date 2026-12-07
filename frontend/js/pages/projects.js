@@ -5,7 +5,7 @@ import { showToast } from "../components/toast.js";
 import { mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups } from "../state.js";
-import { escapeHtml, formatTimeShort } from "../utils.js";
+import { entityHref, escapeHtml, formatTimeShort } from "../utils.js";
 
 export async function renderProjects(container, { param }) {
   let selectedId = param || "";
@@ -107,7 +107,7 @@ export async function renderProjects(container, { param }) {
     });
   }
 
-  async function loadProjectHome(pid) {
+  async function loadProjectHome(pid, initialTab = "overview") {
     const home = container.querySelector("#proj-home-area");
     home.innerHTML = skeletonLines(4);
     try {
@@ -118,7 +118,29 @@ export async function renderProjects(container, { param }) {
         api.get(`/projects/${pid}/timeline`),
         api.get(`/knowledge/articles?project_id=${pid}&page_size=50`),
       ]);
-      let activeTab = "overview";
+      let activeTab = initialTab;
+      const msBySource = new Set(
+        (proj.milestones || [])
+          .filter((m) => m.source_type && m.source_type !== "custom" && m.source_id)
+          .map((m) => `${m.source_type}:${m.source_id}`)
+      );
+      const isMarkedMilestone = (srcType, srcId) =>
+        Boolean(srcType && srcId && msBySource.has(`${srcType}:${srcId}`));
+      const markSourceAsMilestone = async (sourceType, sourceId, title = "") => {
+        await api.post(`/projects/${pid}/milestones`, {
+          source_type: sourceType,
+          source_id: sourceId,
+          title,
+        });
+        showToast("已标记为项目里程碑", "success");
+        await loadProjectHome(pid, activeTab);
+      };
+      const MS_SOURCE_META = {
+        task: { label: "来源任务", icon: "✅" },
+        record: { label: "来源记录", icon: "📝" },
+        problem: { label: "来源问题", icon: "🐛" },
+        timeline: { label: "来源时间线", icon: "🕒" },
+      };
 
       const renderTabs = () => {
         home.innerHTML = `
@@ -226,6 +248,11 @@ export async function renderProjects(container, { param }) {
                           .map((s) => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`)
                           .join("")}
                       </select>
+                      ${
+                        isMarkedMilestone("task", t.id)
+                          ? `<span class="badge badge-done">🏁 已为里程碑</span>`
+                          : `<button type="button" class="btn btn-sm" data-ms-mark="task" data-ms-id="${t.id}" data-ms-title="${escapeHtml(t.title)}">🏁 设为里程碑</button>`
+                      }
                       <a href="#/tasks" class="btn btn-sm">看板</a>
                     </div>
                   </div>`
@@ -253,59 +280,228 @@ export async function renderProjects(container, { param }) {
               await refreshLookups();
               showToast("任务状态已更新", "success");
               loadProjects();
-              loadProjectHome(pid);
+              loadProjectHome(pid, "tasks");
             };
+          });
+          tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
+            btn.onclick = () =>
+              markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
           });
         } else if (activeTab === "records") {
           tabBody.innerHTML = recsRes.items.length
             ? recsRes.items
-                .map((r) => `<a href="#/notes/${r.id}" style="display:block;padding:8px 0;border-bottom:1px solid var(--color-border)"><strong>${escapeHtml(r.title || r.excerpt)}</strong> · <span style="color:var(--color-text-muted)">${r.record_date}</span></a>`)
+                .map(
+                  (r) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
+                  <a href="#/notes/${r.id}"><strong>${escapeHtml(r.title || r.excerpt)}</strong> · <span style="color:var(--color-text-muted)">${r.record_date}</span></a>
+                  <div style="flex-shrink:0">
+                    ${
+                      isMarkedMilestone("record", r.id)
+                        ? `<span class="badge badge-done">🏁 已为里程碑</span>`
+                        : `<button type="button" class="btn btn-sm" data-ms-mark="record" data-ms-id="${r.id}" data-ms-title="${escapeHtml(r.title || r.excerpt || "")}">🏁 设为里程碑</button>`
+                    }
+                  </div>
+                </div>`
+                )
                 .join("")
             : "<p>该项目暂无关联记录</p>";
+          tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
+            btn.onclick = () =>
+              markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
+          });
         } else if (activeTab === "timeline") {
           tabBody.innerHTML = timelineRes.items
-            .map((ev) => `<div style="padding:6px 0;border-bottom:1px solid var(--color-border)"><strong>${escapeHtml(ev.title)}</strong> <span style="font-size:12px;color:var(--color-text-muted)">${formatTimeShort(ev.timestamp)}</span></div>`)
+            .map((ev) => {
+              const canMark = ev.event_type !== "milestone";
+              const srcType = ev.source_type || "timeline";
+              return `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--color-border)">
+                  <div>
+                    <strong>${escapeHtml(ev.title)}</strong>
+                    <span style="font-size:12px;color:var(--color-text-muted)">${formatTimeShort(ev.timestamp)}</span>
+                  </div>
+                  ${
+                    canMark
+                      ? ev.is_milestone
+                        ? `<span class="badge badge-done">🏁 已为里程碑</span>`
+                        : `<button type="button" class="btn btn-sm" data-ms-mark="${escapeHtml(srcType)}" data-ms-id="${escapeHtml(ev.id)}" data-ms-title="${escapeHtml(ev.title)}">🏁 设为里程碑</button>`
+                      : ""
+                  }
+                </div>`;
+            })
             .join("");
+          tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
+            btn.onclick = () =>
+              markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
+          });
         } else if (activeTab === "milestones") {
           tabBody.innerHTML = `
-            <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-              <input id="ms-title" class="input" style="flex:1;min-width:160px" placeholder="新增里程碑标题" />
-              <input id="ms-desc" class="input" style="flex:1;min-width:160px" placeholder="里程碑说明（可选）" />
-              <input id="ms-date" type="date" class="input" style="width:150px" />
-              <button class="btn btn-primary btn-sm" id="ms-add">添加</button>
+            <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
+              <input id="ms-title" class="input" style="flex:1;min-width:150px" placeholder="新增自定义里程碑标题" />
+              <input id="ms-desc" class="input" style="flex:1;min-width:140px" placeholder="里程碑说明（可选）" />
+              <input id="ms-date" type="date" class="input" style="width:145px" />
+              <button class="btn btn-primary btn-sm" id="ms-add">+ 自定义里程碑</button>
+              <button class="btn btn-sm" id="ms-mark-btn">🏁 从任务/记录/时间线标记</button>
             </div>
-            ${proj.milestones
-              .map(
-                (m) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
-                <div>
-                  <div>${m.status === "completed" ? "✅" : "⏳"} <strong>${escapeHtml(m.title)}</strong> (${m.target_date || "无日期"})</div>
-                  ${m.description ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-left:22px">${escapeHtml(m.description)}</div>` : ""}
-                </div>
-                <div style="display:flex;gap:6px;flex-shrink:0">
-                  <button class="btn btn-sm" data-ms-toggle="${m.id}" data-cur="${m.status}">${m.status === "completed" ? "标为待完成" : "标为完成"}</button>
-                  <button class="btn btn-sm" data-ms-edit="${m.id}">编辑</button>
-                  <button class="btn btn-sm btn-danger" data-ms-del="${m.id}" data-ms-title="${escapeHtml(m.title)}">删除</button>
-                </div>
-              </div>`
-              )
-              .join("")}
+            ${
+              proj.milestones.length
+                ? proj.milestones
+                    .map((m) => {
+                      const sType = m.source_type || "custom";
+                      const sMeta = MS_SOURCE_META[sType];
+                      const srcBadge =
+                        sType !== "custom" && m.source_id && sMeta
+                          ? sType === "timeline"
+                            ? `<span class="badge">${sMeta.icon} ${sMeta.label}</span>`
+                            : `<a href="${entityHref(sType, m.source_id)}" class="badge" style="text-decoration:none">${sMeta.icon} ${sMeta.label} →</a>`
+                          : `<span class="badge">自定义</span>`;
+                      return `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                      <span>${m.status === "completed" ? "✅" : "⏳"} <strong>${escapeHtml(m.title)}</strong> (${m.target_date || "无日期"})</span>
+                      ${srcBadge}
+                    </div>
+                    ${m.description ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-left:22px">${escapeHtml(m.description)}</div>` : ""}
+                  </div>
+                  <div style="display:flex;gap:6px;flex-shrink:0">
+                    <button class="btn btn-sm" data-ms-toggle="${m.id}" data-cur="${m.status}">${m.status === "completed" ? "标为待完成" : "标为完成"}</button>
+                    <button class="btn btn-sm" data-ms-edit="${m.id}">编辑</button>
+                    <button class="btn btn-sm btn-danger" data-ms-del="${m.id}" data-ms-title="${escapeHtml(m.title)}">删除</button>
+                  </div>
+                </div>`;
+                    })
+                    .join("")
+                : `<p style="color:var(--color-text-muted)">暂无里程碑，可填写上方表单创建自定义里程碑，或从任务 / 记录 / 时间线直接标记。</p>`
+            }
           `;
           const msMap = new Map(proj.milestones.map((m) => [m.id, m]));
           tabBody.querySelector("#ms-add").onclick = async () => {
             const title = tabBody.querySelector("#ms-title").value.trim();
             const description = tabBody.querySelector("#ms-desc").value.trim();
             const target_date = tabBody.querySelector("#ms-date").value || null;
-            if (!title) return;
-            await api.post(`/projects/${pid}/milestones`, { title, description, target_date });
-            showToast("里程碑已添加", "success");
-            loadProjectHome(pid);
+            if (!title) return showToast("请输入里程碑标题", "warning");
+            await api.post(`/projects/${pid}/milestones`, {
+              title,
+              description,
+              target_date,
+              source_type: "custom",
+            });
+            showToast("自定义里程碑已添加", "success");
+            loadProjectHome(pid, "milestones");
+          };
+          tabBody.querySelector("#ms-mark-btn").onclick = () => {
+            const candidates = [
+              ...tasksRes.items.map((t) => ({
+                source_type: "task",
+                source_id: t.id,
+                title: t.title,
+                meta: `任务 · ${t.status}${t.due_date ? ` · 截止 ${t.due_date}` : ""}`,
+                icon: "✅",
+              })),
+              ...recsRes.items.map((r) => ({
+                source_type: "record",
+                source_id: r.id,
+                title: r.title || r.excerpt || `工作记录 (${r.record_date})`,
+                meta: `工作记录 · ${r.record_date}`,
+                icon: "📝",
+              })),
+              ...timelineRes.items
+                .filter((ev) => ev.event_type === "problem" || ev.event_type === "project_created")
+                .map((ev) => ({
+                  source_type: ev.source_type || "timeline",
+                  source_id: ev.id,
+                  title: ev.title,
+                  meta: `${ev.event_type === "problem" ? "问题" : "时间线"} · ${formatTimeShort(ev.timestamp)}`,
+                  icon: ev.event_type === "problem" ? "🐛" : "🕒",
+                })),
+            ];
+            openModal({
+              title: "🏁 从任务 / 记录 / 时间线标记里程碑",
+              bodyHtml: `
+                <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                  <input id="msm-q" class="input" style="flex:1;min-width:180px" placeholder="搜索任务、记录、问题或时间线…" />
+                  <select id="msm-type" class="select" style="width:120px">
+                    <option value="">全部来源</option>
+                    <option value="task">✅ 任务</option>
+                    <option value="record">📝 工作记录</option>
+                    <option value="problem">🐛 问题</option>
+                    <option value="timeline">🕒 时间线</option>
+                  </select>
+                </div>
+                <div id="msm-list" style="max-height:340px;overflow:auto"></div>
+              `,
+              footerHtml: `<button type="button" class="btn" id="msm-close">完成</button>`,
+              onMount: (box, close) => {
+                box.querySelector("#msm-close").onclick = close;
+                const qEl = box.querySelector("#msm-q");
+                const typeEl = box.querySelector("#msm-type");
+                const listEl = box.querySelector("#msm-list");
+
+                const renderCandList = () => {
+                  const kw = qEl.value.trim().toLowerCase();
+                  const st = typeEl.value;
+                  const filtered = candidates.filter((c) => {
+                    if (st && c.source_type !== st) return false;
+                    if (kw && !`${c.title} ${c.meta}`.toLowerCase().includes(kw)) return false;
+                    return true;
+                  });
+                  if (!filtered.length) {
+                    listEl.innerHTML = `<div style="padding:16px;text-align:center;color:var(--color-text-muted);font-size:13px">暂无匹配的项目条目</div>`;
+                    return;
+                  }
+                  listEl.innerHTML = filtered
+                    .map((c) => {
+                      const already = isMarkedMilestone(c.source_type, c.source_id);
+                      return `
+                        <div class="settings-row">
+                          <div class="settings-row-main">
+                            <div class="settings-row-title">${c.icon} <strong>${escapeHtml(c.title)}</strong></div>
+                            <div class="settings-row-meta">${escapeHtml(c.meta)}</div>
+                          </div>
+                          <div class="settings-row-actions">
+                            <button type="button" class="btn btn-sm ${already ? "" : "btn-primary"}" data-msm-pick="${escapeHtml(c.source_type)}" data-msm-id="${escapeHtml(c.source_id)}" data-msm-title="${escapeHtml(c.title)}" ${already ? "disabled" : ""}>
+                              ${already ? "已为里程碑" : "设为里程碑"}
+                            </button>
+                          </div>
+                        </div>`;
+                    })
+                    .join("");
+                  listEl.querySelectorAll("[data-msm-pick]").forEach((pbtn) => {
+                    pbtn.onclick = async () => {
+                      pbtn.disabled = true;
+                      pbtn.textContent = "标记中…";
+                      try {
+                        await api.post(`/projects/${pid}/milestones`, {
+                          source_type: pbtn.dataset.msmPick,
+                          source_id: pbtn.dataset.msmId,
+                          title: pbtn.dataset.msmTitle,
+                        });
+                        msBySource.add(`${pbtn.dataset.msmPick}:${pbtn.dataset.msmId}`);
+                        pbtn.classList.remove("btn-primary");
+                        pbtn.textContent = "已为里程碑";
+                        showToast("已标记为项目里程碑", "success");
+                        await loadProjectHome(pid, "milestones");
+                      } catch (err) {
+                        pbtn.disabled = false;
+                        pbtn.textContent = "设为里程碑";
+                        showToast(err.message || "标记失败", "error");
+                      }
+                    };
+                  });
+                };
+
+                qEl.oninput = renderCandList;
+                typeEl.onchange = renderCandList;
+                renderCandList();
+              },
+            });
           };
           tabBody.querySelectorAll("[data-ms-toggle]").forEach((btn) => {
             btn.onclick = async () => {
               const next = btn.dataset.cur === "completed" ? "pending" : "completed";
               await api.put(`/projects/${pid}/milestones/${btn.dataset.msToggle}`, { status: next });
-              loadProjectHome(pid);
+              loadProjectHome(pid, "milestones");
             };
           });
           tabBody.querySelectorAll("[data-ms-edit]").forEach((btn) => {
@@ -332,7 +528,7 @@ export async function renderProjects(container, { param }) {
                     });
                     close();
                     showToast("里程碑已更新", "success");
-                    loadProjectHome(pid);
+                    loadProjectHome(pid, "milestones");
                   };
                 },
               });
@@ -349,18 +545,118 @@ export async function renderProjects(container, { param }) {
               if (!ok) return;
               await api.del(`/projects/${pid}/milestones/${btn.dataset.msDel}`);
               showToast("里程碑已删除", "success");
-              loadProjectHome(pid);
+              loadProjectHome(pid, "milestones");
             };
           });
         } else if (activeTab === "knowledge") {
-          tabBody.innerHTML = knowRes.items.length
-            ? knowRes.items
-                .map(
-                  (a) =>
-                    `<a href="#/knowledge/${a.id}" style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--color-border)"><strong>${a.type === "memory" ? "🧠" : "📖"} ${escapeHtml(a.title)}</strong><span class="badge">${escapeHtml(a.reading_status)}</span></a>`
-                )
-                .join("")
-            : "<p>该项目暂无关联长期记忆或技术资料</p>";
+          tabBody.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+              <span style="font-size:13px;color:var(--color-text-muted)">共 ${knowRes.items.length} 篇关联知识文档</span>
+              <button class="btn btn-primary btn-sm" id="pk-manual-link-btn">🔗 手动关联知识文档</button>
+            </div>
+            ${
+              knowRes.items.length
+                ? knowRes.items
+                    .map(
+                      (a) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
+                    <a href="#/knowledge/${a.id}" style="flex:1"><strong>${a.type === "memory" ? "🧠" : "📖"} ${escapeHtml(a.title)}</strong></a>
+                    <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+                      <span class="badge">${escapeHtml(a.reading_status)}</span>
+                      <button type="button" class="btn btn-sm" data-pk-unlink="${a.id}" data-pk-title="${escapeHtml(a.title)}">取消关联</button>
+                    </div>
+                  </div>`
+                    )
+                    .join("")
+                : "<p>该项目暂无关联长期记忆或技术资料，点击右上角「🔗 手动关联知识文档」添加。</p>"
+            }
+          `;
+          tabBody.querySelector("#pk-manual-link-btn").onclick = () => {
+            const linkedIds = new Set(knowRes.items.map((a) => a.id));
+            let searchTimer = null;
+            openModal({
+              title: `🔗 手动关联知识文档到「${proj.name}」`,
+              bodyHtml: `
+                <div style="margin-bottom:10px">
+                  <input id="pk-link-q" class="input" placeholder="搜索知识库文档或长期记忆标题…" />
+                </div>
+                <div id="pk-link-results" style="max-height:340px;overflow:auto">${skeletonLines(3)}</div>
+              `,
+              footerHtml: `<button type="button" class="btn" id="pk-link-close">完成</button>`,
+              onMount: (box, close) => {
+                box.querySelector("#pk-link-close").onclick = close;
+                const qEl = box.querySelector("#pk-link-q");
+                const resBox = box.querySelector("#pk-link-results");
+
+                const loadKnowledgeCandidates = async () => {
+                  const qs = new URLSearchParams({ page_size: "30" });
+                  if (qEl.value.trim()) qs.set("q", qEl.value.trim());
+                  const data = await api.get(`/knowledge/articles?${qs.toString()}`);
+                  const list = data.items || [];
+                  if (!list.length) {
+                    resBox.innerHTML = `<div style="padding:16px;text-align:center;color:var(--color-text-muted);font-size:13px">未找到知识文档</div>`;
+                    return;
+                  }
+                  resBox.innerHTML = list
+                    .map((a) => {
+                      const already = linkedIds.has(a.id);
+                      return `
+                        <div class="settings-row">
+                          <div class="settings-row-main">
+                            <div class="settings-row-title">${a.type === "memory" ? "🧠" : "📖"} <strong>${escapeHtml(a.title)}</strong> <span class="badge">${escapeHtml(a.reading_status)}</span></div>
+                            <div class="settings-row-meta">${escapeHtml(a.type)} · ${(a.tags || []).map((t) => `#${escapeHtml(t)}`).join(" ")}</div>
+                          </div>
+                          <div class="settings-row-actions">
+                            <button type="button" class="btn btn-sm ${already ? "" : "btn-primary"}" data-pk-pick="${a.id}" ${already ? "disabled" : ""}>
+                              ${already ? "已关联" : "+ 关联"}
+                            </button>
+                          </div>
+                        </div>`;
+                    })
+                    .join("");
+                  resBox.querySelectorAll("[data-pk-pick]").forEach((pbtn) => {
+                    pbtn.onclick = async () => {
+                      const aid = pbtn.dataset.pkPick;
+                      pbtn.disabled = true;
+                      pbtn.textContent = "关联中…";
+                      try {
+                        await api.post(`/projects/${pid}/knowledge-links`, { article_id: aid });
+                        linkedIds.add(aid);
+                        pbtn.classList.remove("btn-primary");
+                        pbtn.textContent = "已关联";
+                        showToast("知识文档已关联到当前项目", "success");
+                        await loadProjectHome(pid, "knowledge");
+                      } catch (err) {
+                        pbtn.disabled = false;
+                        pbtn.textContent = "+ 关联";
+                        showToast(err.message || "关联失败", "error");
+                      }
+                    };
+                  });
+                };
+
+                qEl.addEventListener("input", () => {
+                  clearTimeout(searchTimer);
+                  searchTimer = setTimeout(loadKnowledgeCandidates, 180);
+                });
+                qEl.focus();
+                loadKnowledgeCandidates();
+              },
+            });
+          };
+          tabBody.querySelectorAll("[data-pk-unlink]").forEach((btn) => {
+            btn.onclick = async () => {
+              const ok = await confirmDialog({
+                title: "取消关联知识文档",
+                message: `确定取消「${btn.dataset.pkTitle || ""}」与当前项目的关联吗？（不会删除该知识文档）`,
+                confirmText: "确认取消关联",
+              });
+              if (!ok) return;
+              await api.del(`/projects/${pid}/knowledge-links/${btn.dataset.pkUnlink}`);
+              showToast("已取消知识文档关联", "info");
+              await loadProjectHome(pid, "knowledge");
+            };
+          });
         } else if (activeTab === "summary") {
           tabBody.innerHTML = `
             <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
