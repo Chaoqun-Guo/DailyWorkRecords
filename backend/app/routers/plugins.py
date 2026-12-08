@@ -26,6 +26,14 @@ class PluginOrderUpdate(BaseModel):
     order: list[str] = Field(default_factory=list)
 
 
+class PluginPreferencesUpdate(BaseModel):
+    pinned: list[str] | None = None
+    hidden: list[str] | None = None
+    collapsed_groups: list[str] | None = None
+    recent: list[str] | None = None
+    record_recent: str | None = None
+
+
 @router.get("")
 def list_plugins(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, Any]:
     """List all discovered plugins, their enabled state, schema, and masked config."""
@@ -69,6 +77,28 @@ def reset_plugin_order(mgr: PluginManager = Depends(get_plugin_manager)) -> dict
     """Reset plugin display order back to default alphabetical order."""
     reset_list = mgr.reset_plugin_order()
     return ok_response({"order": reset_list}, message="已恢复默认插件顺序")
+
+
+@router.get("/preferences")
+def get_plugin_preferences(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, Any]:
+    """Return plugin sidebar organization preferences and category metadata."""
+    return ok_response(mgr.get_plugin_preferences())
+
+
+@router.put("/preferences")
+def update_plugin_preferences(
+    body: PluginPreferencesUpdate,
+    mgr: PluginManager = Depends(get_plugin_manager),
+) -> dict[str, Any]:
+    """Persist sidebar plugin pin/hide/collapse/recent preferences."""
+    data = mgr.update_plugin_preferences(body.model_dump(exclude_none=True))
+    return ok_response(data, message="插件侧边栏偏好已保存")
+
+
+@router.delete("/preferences")
+def reset_plugin_preferences(mgr: PluginManager = Depends(get_plugin_manager)) -> dict[str, Any]:
+    """Reset sidebar plugin preferences back to system defaults."""
+    return ok_response(mgr.reset_plugin_preferences(), message="已恢复默认插件侧边栏配置")
 
 
 @router.get("/scheduler/jobs")

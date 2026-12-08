@@ -1,0 +1,38 @@
+{
+  "id": "issue-tracker-sync",
+  "name": "外部 Issue / 工单双向同步",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "打通 GitHub / Gitea / GitLab Issues 与本地任务/问题追踪的双向工作台：支持按仓库拉取筛选 Issue（含离线 JSON 导入）、幂等映射为待办任务或问题单，以及一键回写关闭远端 Issue 状态。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "tasks:read",
+    "tasks:write",
+    "problems:read",
+    "problems:write",
+    "projects:read",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "github_token",
+      "label": "GitHub / Gitea Access Token",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "default_repo",
+      "label": "默认仓库 (owner/repo)",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}

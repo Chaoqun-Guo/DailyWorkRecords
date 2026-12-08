@@ -162,9 +162,6 @@ function renderArchivesSection(archivesRes) {
     .map(
       (a) => `
       <div class="settings-row">
-        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
-          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
-        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <code>${escapeHtml(a.filename)}</code>
@@ -298,14 +295,11 @@ function renderTokensSection(tokensRes) {
     .map(
       (t) => `
       <div class="settings-row">
-        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
-          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
-        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <span>${escapeHtml(t.name)}</span>
             <code>${escapeHtml(t.token_prefix)}...</code>
-            <span class="badge">${escapeHtml(t.scope)}</span>
+            ${(t.scopes || [t.scope]).map((sc) => `<span class="badge">${escapeHtml(sc)}</span>`).join("")}
             ${renderTokenStatusBadge(t)}
           </div>
           <div class="settings-row-meta">
@@ -349,9 +343,6 @@ function renderChannelsSection(channelsRes) {
       const typeInfo = CHANNEL_TYPE_META[ch.channel_type] || { badge: ch.channel_type };
       return `
       <div class="settings-row">
-        <label style="display:flex;align-items:center;cursor:pointer;margin-right:4px">
-          <input type="checkbox" class="share-row-cb" data-share-cb="${escapeHtml(s.id)}" aria-label="选择分享链接" />
-        </label>
         <div class="settings-row-main">
           <div class="settings-row-title">
             <span>${escapeHtml(ch.name)}</span>
@@ -440,9 +431,19 @@ function openCreateTokenModal(onCreated) {
         <label class="form-label">Token 名称</label>
         <input id="tk-name" class="input" maxlength="64" placeholder="例如：iOS 快捷指令 / n8n / 浏览器插件" />
       </div>
-      <div class="form-group" style="margin-bottom:0">
+      <div class="form-group">
         <label class="form-label">有效期（天，留空表示永不过期）</label>
         <input id="tk-expires" type="number" min="1" max="3650" class="input" placeholder="永不过期" />
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">权限范围 (Scopes)</label>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:12px">
+          <label><input type="checkbox" class="tk-scope-cb" value="ingest:write" checked /> ingest:write (收件箱)</label>
+          <label><input type="checkbox" class="tk-scope-cb" value="clipper:write" /> clipper:write (扩展剪藏)</label>
+          <label><input type="checkbox" class="tk-scope-cb" value="mcp:read" /> mcp:read (AI只读检索)</label>
+          <label><input type="checkbox" class="tk-scope-cb" value="mcp:write" /> mcp:write (AI读写执行)</label>
+          <label><input type="checkbox" class="tk-scope-cb" value="bot:chat" /> bot:chat (IM机器人)</label>
+        </div>
       </div>
     `,
     footerHtml: `
@@ -460,7 +461,8 @@ function openCreateTokenModal(onCreated) {
           showToast("请输入 Token 名称", "warning");
           return;
         }
-        const payload = { name };
+        const selectedScopes = Array.from(box.querySelectorAll(".tk-scope-cb:checked")).map((el) => el.value);
+        const payload = { name, scopes: selectedScopes.length ? selectedScopes : ["ingest:write"] };
         if (expRaw !== "") {
           const days = Number(expRaw);
           if (!Number.isInteger(days) || days < 1 || days > 3650) {
@@ -790,7 +792,7 @@ function matchesPluginFilter(plugin, { q, status, source, cat }) {
   return true;
 }
 
-function renderPluginsSection(pluginsRes) {
+function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] }) {
   if (pluginsRes._error) {
     return `<div class="settings-row-meta">插件列表加载失败: ${escapeHtml(pluginsRes._error)}</div>`;
   }
@@ -798,10 +800,17 @@ function renderPluginsSection(pluginsRes) {
   if (!items.length) {
     return `<div style="color:var(--color-text-muted);font-size:13px">暂未发现已安装插件，可将插件包放入 <code>plugins/&lt;plugin-id&gt;/</code> 目录后刷新。</div>`;
   }
+  const pinnedSet = new Set(prefsRes?.pinned || []);
+  const hiddenSet = new Set(prefsRes?.hidden || []);
   const rowsHtml = items
     .map((p, idx) => {
       const schemaLen = (p.settings_schema || []).length;
       const perms = (p.permissions || []).map((perm) => `<span class="badge">${escapeHtml(perm)}</span>`).join(" ");
+      const sidebarBadge = pinnedSet.has(p.id)
+        ? `<span class="badge badge-primary">⭐ 已置顶</span>`
+        : hiddenSet.has(p.id)
+          ? `<span class="badge badge-warning">🙈 仅后台运行</span>`
+          : "";
       return `
       <div class="settings-row plugin-order-row" data-plugin-id="${escapeHtml(p.id)}">
         <div class="settings-row-main" style="display:flex;align-items:flex-start;gap:10px">
@@ -810,6 +819,7 @@ function renderPluginsSection(pluginsRes) {
             <div class="settings-row-title">
               <span>${escapeHtml(p.name)}</span>
               <code>${escapeHtml(p.id)}@${escapeHtml(p.version)}</code>
+              ${p.category_label ? `<span class="badge">${escapeHtml(p.category_icon || "🧩")} ${escapeHtml(p.category_label)}</span>` : ""}
               ${p.source === "custom" ? `<span class="badge badge-primary">自定义</span>` : `<span class="badge">内置</span>`}
               ${
                 p.load_error
@@ -818,6 +828,7 @@ function renderPluginsSection(pluginsRes) {
                     ? `<span class="badge badge-success">已启用</span>`
                     : `<span class="badge">已停用</span>`
               }
+              ${sidebarBadge}
             </div>
             <div class="settings-row-meta">
               ${escapeHtml(p.description || "")}
@@ -976,7 +987,7 @@ function openPluginSettingsModal(plugin, onSaved) {
 export async function renderSettings(container, { query } = {}) {
   container.innerHTML = skeletonLines(6);
   try {
-    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes, uninstalledRes, initPreviewRes] = await Promise.all([
+    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
       api.get("/system/config"),
       safeGet("/system/llm-config", {
         api_url: "https://api.deepseek.com",
@@ -1009,6 +1020,7 @@ export async function renderSettings(container, { query } = {}) {
       safeGet("/backup/archives", { items: [], total: 0 }),
       safeGet(buildShareFilterQuery(shareFilterState), { items: [], total: 0 }),
       safeGet("/plugins", { items: [], total: 0 }),
+      safeGet("/plugins/preferences", { pinned: [], hidden: [], categories: [] }),
       safeGet("/plugins/uninstalled", { items: [], total: 0 }),
       safeGet("/system/initialize/preview", { resources: [] }),
     ]);
@@ -1258,6 +1270,7 @@ export async function renderSettings(container, { query } = {}) {
 
     const pluginsBodyHtml = `
       <div class="settings-module-toolbar">
+        <a href="#/apps" class="btn btn-sm btn-primary" id="settings-open-apps-btn">🧩 全部插件应用中心（置顶/隐藏/分组）</a>
         <label class="btn btn-sm" style="cursor:pointer">
           📦 上传安装插件 (.zip)
           <input type="file" id="plugin-zip-input" accept=".zip" class="hidden" />
@@ -1270,7 +1283,7 @@ export async function renderSettings(container, { query } = {}) {
         <button class="btn btn-sm" id="plugin-order-reset-btn" title="恢复插件默认字母排序">↺ 默认顺序</button>
         <button class="btn btn-sm" id="plugin-sched-btn">⏱️ 定时任务监控</button>
       </div>
-      <div id="plugins-area">${renderPluginsSection(pluginsRes)}</div>
+      <div id="plugins-area">${renderPluginsSection(pluginsRes, pluginPrefsRes)}</div>
     `;
 
     const sysInitBodyHtml = `

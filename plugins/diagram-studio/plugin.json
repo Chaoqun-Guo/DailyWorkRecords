@@ -1,0 +1,48 @@
+{
+  "id": "diagram-studio",
+  "name": "图表与架构白板",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "离线可视化架构图与自由白板工作室：支持 Flowchart 流程图、Sequence 时序图、ER/类关系图与 Mindmap 思维导图本地实时编译渲染，支持 AI 自然语言生图及交互式 Canvas 白板绘制导出归档。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_theme",
+      "label": "默认图表配色主题",
+      "type": "select",
+      "options": ["slate", "blueprint", "warm"],
+      "default": "slate"
+    },
+    {
+      "key": "max_history",
+      "label": "最大历史图稿保留条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "default_target",
+      "label": "默认归档目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    }
+  ]
+}

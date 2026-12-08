@@ -552,6 +552,7 @@ export function register(uiCtx) {
           <div class="ar-subtitle" id="ar-engine-subtitle">声明式 If-Then 规则引擎 · 支持幂等去重、试运行预览与定时自动巡检</div>
         </div>
         <div class="ar-header-actions">
+          <a href="#/settings?plugin=automation-rules" class="btn btn-sm" id="ar-settings-link">⚙️ 引擎参数</a>
           <button type="button" class="btn btn-sm" id="ar-new-rule-btn">+ 新建规则</button>
           <button type="button" class="btn btn-sm btn-primary" id="ar-run-all-btn">⚡ 立即巡检全部启用规则</button>
         </div>
@@ -768,6 +769,10 @@ export function register(uiCtx) {
       const statusText = ec.enabled_engine
         ? `定时巡检已开启（每 ${ec.poll_interval_minutes || 15} 分钟）`
         : "定时巡检已暂停（可在插件设置中开启）";
+      const busText = ec.realtime_event_bus
+        ? "事件总线实时触发：已开启"
+        : "事件总线实时触发：未开启（可在引擎参数中启用）";
+      container.querySelector("#ar-engine-subtitle").textContent = `声明式 If-Then 规则引擎 · ${statusText} · ${busText}`;
       subtitleEl.textContent = `声明式 If-Then 规则引擎 · ${statusText}`;
     }
 

@@ -1,0 +1,47 @@
+{
+  "id": "image-studio",
+  "name": "图片全能工坊",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "一站式本地图片处理工坊：支持多格式互转与无损/有损压缩、尺寸缩放比例裁剪旋转、中文平铺水印、调色滤镜与圆角相框、长图/宫格拼接切分、EXIF 隐私清理及工作台图文归档。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:write",
+    "knowledge:write"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "max_file_mb",
+      "label": "单张图片大小上限 (MB)",
+      "type": "number",
+      "min": 1,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "default_quality",
+      "label": "默认有损导出质量 (10-100)",
+      "type": "number",
+      "min": 10,
+      "max": 100,
+      "default": 85
+    },
+    {
+      "key": "max_history",
+      "label": "最近处理历史保留条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    }
+  ]
+}

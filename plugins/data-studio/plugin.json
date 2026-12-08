@@ -1,0 +1,57 @@
+{
+  "id": "data-studio",
+  "name": "表格与数据透视工坊",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "多源表格数据处理与透视工作台：支持 Excel(.xlsx 多Sheet)/CSV/TSV/JSON 及站内 Markdown 表格导入、列画像分析、筛选排序、分组透视聚合、纯 SVG 图表渲染与多格式导出归档。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "max_file_mb",
+      "label": "最大表格文件大小 (MB)",
+      "type": "number",
+      "min": 1,
+      "max": 50,
+      "default": 20
+    },
+    {
+      "key": "max_preview_rows",
+      "label": "单次前端预览最大行数",
+      "type": "number",
+      "min": 20,
+      "max": 1000,
+      "default": 200
+    },
+    {
+      "key": "max_history",
+      "label": "最大历史数据集保留条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "default_target",
+      "label": "默认归档目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    }
+  ]
+}

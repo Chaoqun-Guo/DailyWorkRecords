@@ -289,4 +289,61 @@ export function register(uiCtx) {
       }
     },
   });
+
+  const openFlashcardFromKnowledge = async (articleId, title) => {
+    try {
+      const quiz = await uiCtx.api.post("quiz", { article_id: articleId });
+      const points = quiz.key_points || [];
+      uiCtx.openModal({
+        title: `🃏 闪卡自测：${title || "知识卡片"}`,
+        bodyHtml: `
+          <div style="font-size:13.5px;font-weight:600;margin-bottom:8px">${uiCtx.escapeHtml(quiz.question || "")}</div>
+          ${quiz.hint ? `<div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px">💡 提示：${uiCtx.escapeHtml(quiz.hint)}</div>` : ""}
+          ${
+            points.length
+              ? `<ul style="font-size:12.5px;padding-left:18px;margin:0">${points.map((pt) => `<li>${uiCtx.escapeHtml(pt)}</li>`).join("")}</ul>`
+              : ""
+          }
+        `,
+        footerHtml: `
+          <button type="button" class="btn btn-sm" id="fc-ent-close">关闭</button>
+          <a href="#/flashcard-review" class="btn btn-sm btn-primary" id="fc-ent-go">进入闪卡复习</a>
+        `,
+        onMount: (box, close) => {
+          box.querySelector("#fc-ent-close").onclick = close;
+          box.querySelector("#fc-ent-go").onclick = () => close();
+        },
+      });
+    } catch (err) {
+      uiCtx.showToast(err.message || "生成闪卡失败", "error");
+    }
+  };
+
+  uiCtx.registerEntityAction("knowledge", {
+    id: "make-flashcard",
+    label: "🃏 制成闪卡",
+    title: "为当前知识条目生成间隔复习测试卡",
+    onClick: (art) => openFlashcardFromKnowledge(art.id, art.title),
+  });
+
+  uiCtx.registerEntityAction("record", {
+    id: "make-flashcard",
+    label: "🃏 沉淀为闪卡",
+    title: "将当前工作记录沉淀为知识记忆卡并生成闪卡",
+    onClick: async (rec) => {
+      try {
+        const created = await uiCtx.api.post("/knowledge/articles", {
+          type: "memory",
+          title: rec?.title || `记录要点 (${rec?.record_date || ""})`,
+          content: rec?.content || rec?.title || "",
+          tags: Array.isArray(rec?.tags) && rec.tags.length ? rec.tags : ["闪卡沉淀"],
+        });
+        await uiCtx.refreshLookups?.();
+        uiCtx.showToast("已沉淀为知识记忆卡片，正在生成闪卡…", "success");
+        await openFlashcardFromKnowledge(created.id, created.title);
+      } catch (err) {
+        uiCtx.showToast(err.message || "沉淀闪卡失败", "error");
+      }
+    },
+  });
 }

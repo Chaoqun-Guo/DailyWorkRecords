@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
 from app.database import Database, get_db
+from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.task import TaskCreate, TaskStatusUpdate, TaskUpdate
 from app.services.task_service import TaskService
@@ -21,7 +22,16 @@ def _svc(request: Request, db: Database) -> TaskService:
 
 @router.post("", status_code=201)
 def create_task(body: TaskCreate, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    return ok_response(_svc(request, db).create_task(body))
+    created = _svc(request, db).create_task(body)
+    emit_app_event(request, "task.created", {
+        "id": created["id"],
+        "title": created.get("title") or "",
+        "content": created.get("description") or "",
+        "priority": created.get("priority"),
+        "status": created.get("status"),
+        "project_id": created.get("project_id"),
+    })
+    return ok_response(created)
 
 
 @router.get("")
@@ -137,14 +147,34 @@ def get_task(task_id: str, request: Request, db: Database = Depends(get_db)) -> 
 def update_task(
     task_id: str, body: TaskUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).update_task(task_id, body))
+    updated = _svc(request, db).update_task(task_id, body)
+    topic = "task.completed" if updated.get("status") == "done" else "task.updated"
+    emit_app_event(request, topic, {
+        "id": updated["id"],
+        "title": updated.get("title") or "",
+        "content": updated.get("description") or "",
+        "priority": updated.get("priority"),
+        "status": updated.get("status"),
+        "project_id": updated.get("project_id"),
+    })
+    return ok_response(updated)
 
 
 @router.patch("/{task_id}/status")
 def update_task_status(
     task_id: str, body: TaskStatusUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).change_status(task_id, body.status))
+    updated = _svc(request, db).change_status(task_id, body.status)
+    topic = "task.completed" if updated.get("status") == "done" else "task.updated"
+    emit_app_event(request, topic, {
+        "id": updated["id"],
+        "title": updated.get("title") or "",
+        "content": updated.get("description") or "",
+        "priority": updated.get("priority"),
+        "status": updated.get("status"),
+        "project_id": updated.get("project_id"),
+    })
+    return ok_response(updated)
 
 
 @router.delete("/{task_id}")

@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import ipaddress
 import json
 import logging
 import mimetypes
 import re
 import shutil
+import socket
 import stat
 import sys
 import time
+import urllib.parse
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
+import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import FileResponse
 
@@ -23,13 +28,17 @@ from app.auth import require_auth
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.repositories.tag_repo import TagRepo
 from app.services.attachment_service import AttachmentService
 from app.services.knowledge_service import KnowledgeService
-from app.services.llm_service import LLMService
+from app.services.llm_service import LLMService, parse_json_object
+from app.services.notification_service import NotificationService
 from app.services.problem_service import ProblemService
 from app.services.project_service import ProjectService
+from app.services.rag_service import RagService
 from app.services.record_service import RecordService
 from app.services.report_service import ReportService
+from app.services.search_service import SearchService
 from app.services.task_service import TaskService
 from app.utils.file_utils import safe_join
 from app.utils.security_utils import decrypt_secret, encrypt_secret, mask_secret
@@ -38,6 +47,374 @@ from app.utils.time_utils import now_iso
 logger = logging.getLogger("worklog.plugins")
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
+_READ_ONLY_ALLOWED_METHODS: dict[str, frozenset[str]] = {
+    "records": frozenset({"get_record", "get_versions", "list_records", "list_trash"}),
+    "knowledge": frozenset({"get_article", "get_backlinks", "get_graph", "get_index", "list_articles", "suggest_links"}),
+    "tasks": frozenset({"get_task", "list_history", "list_overdue", "list_tasks", "list_today"}),
+    "projects": frozenset({"get_project", "get_timeline", "list_projects"}),
+    "problems": frozenset({"get_problem", "get_related_records", "list_problems"}),
+    "reports": frozenset({"export_markdown", "get_daily", "get_report", "get_versions", "list_reports"}),
+    "attachments": frozenset({"get_download_info"}),
+}
+
+
+class _ReadOnlyServiceProxy:
+    """Enforces `<domain>:read` boundary by permitting only allowlisted read methods."""
+
+    def __init__(self, target: Any, domain: str, plugin_id: str) -> None:
+        self._target = target
+        self._domain = domain
+        self._plugin_id = plugin_id
+        self._allowed = _READ_ONLY_ALLOWED_METHODS.get(domain, frozenset())
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_") or name not in self._allowed:
+            def _deny(*_args: Any, **_kwargs: Any) -> Any:
+                raise AppError(
+                    "E-1003",
+                    f"插件 {self._plugin_id} 仅拥有 {self._domain}:read 只读权限，缺少 {self._domain}:write 权限以调用 {name}",
+                    status_code=403,
+                )
+
+            return _deny
+        return getattr(self._target, name)
+
+
+class _PluginSearchSDK:
+    """Read-only search SDK wrapper (FTS5 + Semantic + Hybrid)."""
+
+    def __init__(self, db: Database) -> None:
+        self._svc = SearchService(db)
+
+    def search(
+        self,
+        q: str,
+        *,
+        types: str | list[str] | None = None,
+        project_id: str | None = None,
+        tags: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        mode: str = "hybrid",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        norm_types = ",".join(str(t).strip() for t in types if str(t).strip()) if isinstance(types, list) else types
+        items, total = self._svc.search(
+            q=q,
+            types=norm_types,
+            project_id=project_id,
+            tags=tags,
+            start_date=start_date,
+            end_date=end_date,
+            mode=mode,  # type: ignore[arg-type]
+            page=page,
+            page_size=page_size,
+        )
+        return {"items": items, "total": total, "page": page, "page_size": page_size, "mode": mode}
+
+
+class _PluginRagSDK:
+    """Read-only Knowledge Base RAG SDK wrapper."""
+
+    def __init__(self, db: Database, settings: Settings) -> None:
+        self._svc = RagService(db, settings)
+
+    def ask(self, question: str, *, top_k: int = 6) -> dict[str, Any]:
+        from app.schemas.knowledge import RagAskRequest
+
+        return self._svc.ask(RagAskRequest(question=question, top_k=top_k))
+
+
+class _PluginNotifySDK:
+    """Notification channel dispatch SDK wrapper."""
+
+    def __init__(self, db: Database, settings: Settings) -> None:
+        self._svc = NotificationService(db, settings)
+
+    def list_channels(self) -> list[dict[str, Any]]:
+        return self._svc.list_channels()
+
+    def send(self, title: str, content: str, *, event_type: str = "plugin_event") -> dict[str, Any]:
+        return self._svc.send_custom(title=title, markdown_text=content, event_type=event_type)
+
+
+_SQL_COMMENT_RE = re.compile(r"(^\s*(?:--[^\n]*\n|/\*[\s\S]*?\*/|\s)+)", re.MULTILINE)
+_READ_ONLY_SQL_HEADS = frozenset({"SELECT", "WITH", "EXPLAIN"})
+_FORBIDDEN_DDL_RE = re.compile(r"\b(?:DROP|ALTER|ATTACH|DETACH|VACUUM|PRAGMA)\b", re.IGNORECASE)
+
+
+def _leading_sql_verb(sql: str) -> str:
+    cleaned = str(sql or "").strip()
+    while True:
+        nxt = _SQL_COMMENT_RE.sub("", cleaned, count=1).strip()
+        if nxt == cleaned:
+            break
+        cleaned = nxt
+    first = re.match(r"^([A-Za-z_]+)", cleaned)
+    return first.group(1).upper() if first else ""
+
+
+class _ReadOnlyConnectionProxy:
+    """SQLite connection wrapper permitting only read-only queries."""
+
+    def __init__(self, conn: Any, plugin_id: str) -> None:
+        self._conn = conn
+        self._plugin_id = plugin_id
+
+    def _assert_read_only(self, sql: str) -> None:
+        verb = _leading_sql_verb(sql)
+        if verb not in _READ_ONLY_SQL_HEADS:
+            raise AppError(
+                "E-1003",
+                f"插件 {self._plugin_id} 在 read_conn 中禁止执行非只读 SQL 语句 ({verb or 'UNKNOWN'})",
+                status_code=403,
+            )
+        # Disallow multi-statement injection like `SELECT 1; DELETE FROM ...`
+        parts = [p.strip() for p in str(sql).split(";") if p.strip()]
+        if len(parts) > 1:
+            for part in parts[1:]:
+                if _leading_sql_verb(part) not in _READ_ONLY_SQL_HEADS:
+                    raise AppError(
+                        "E-1003",
+                        f"插件 {self._plugin_id} 在 read_conn 中禁止多语句写操作",
+                        status_code=403,
+                    )
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        self._assert_read_only(sql)
+        return self._conn.execute(sql, parameters)
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> Any:
+        self._assert_read_only(sql)
+        return self._conn.executemany(sql, seq_of_parameters)
+
+    def executescript(self, _sql_script: str) -> Any:
+        raise AppError("E-1003", f"插件 {self._plugin_id} 禁止调用 executescript", status_code=403)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+class _SafeWriteConnectionProxy:
+    """SQLite write connection wrapper still blocking destructive DDL/PRAGMA escapes."""
+
+    def __init__(self, conn: Any, plugin_id: str) -> None:
+        self._conn = conn
+        self._plugin_id = plugin_id
+
+    def _assert_safe_dml(self, sql: str) -> None:
+        if _FORBIDDEN_DDL_RE.search(str(sql or "")):
+            raise AppError(
+                "E-1003",
+                f"插件 {self._plugin_id} 禁止执行高危 DDL/PRAGMA 语句",
+                status_code=403,
+            )
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        self._assert_safe_dml(sql)
+        return self._conn.execute(sql, parameters)
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> Any:
+        self._assert_safe_dml(sql)
+        return self._conn.executemany(sql, seq_of_parameters)
+
+    def executescript(self, _sql_script: str) -> Any:
+        raise AppError("E-1003", f"插件 {self._plugin_id} 禁止调用 executescript", status_code=403)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+class _PluginDatabaseProxy:
+    """Permission-scoped database proxy preventing unprivileged raw writes."""
+
+    def __init__(self, db: Database, plugin_id: str, permissions: set[str]) -> None:
+        self._db = db
+        self._plugin_id = plugin_id
+        self._permissions = permissions
+
+    @contextmanager
+    def read_conn(self) -> Iterator[_ReadOnlyConnectionProxy]:
+        has_read = "db:read" in self._permissions or "db:write" in self._permissions or any(
+            p.endswith((":read", ":write")) for p in self._permissions
+        )
+        if not has_read:
+            raise AppError("E-1003", f"插件 {self._plugin_id} 未声明数据库读取权限", status_code=403)
+        with self._db.read_conn() as conn:
+            yield _ReadOnlyConnectionProxy(conn, self._plugin_id)
+
+    @contextmanager
+    def transaction(self) -> Iterator[_SafeWriteConnectionProxy]:
+        if "db:write" not in self._permissions:
+            raise AppError(
+                "E-1003",
+                f"插件 {self._plugin_id} 缺少 db:write 权限，禁止直接开启数据库写事务",
+                status_code=403,
+            )
+        with self._db.transaction() as conn:
+            yield _SafeWriteConnectionProxy(conn, self._plugin_id)
+
+
+class _PluginTagSDK:
+    """Safe tag listing and merging SDK wrapper."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def list_tags(self) -> list[dict[str, Any]]:
+        with self._db.read_conn() as conn:
+            return TagRepo.list_tags(conn)
+
+    def merge_tags(self, source_tag_id: int, target_tag_id: int) -> dict[str, Any]:
+        src_id = int(source_tag_id)
+        tgt_id = int(target_tag_id)
+        if src_id == tgt_id:
+            raise AppError("E-3001", "源标签与目标标签不能相同", status_code=400)
+        with self._db.transaction() as conn:
+            src_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (src_id,)).fetchone()
+            if not src_row:
+                raise AppError("E-2001", f"源标签不存在: {src_id}", status_code=404)
+            tgt_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (tgt_id,)).fetchone()
+            if not tgt_row:
+                raise AppError("E-2001", f"目标标签不存在: {tgt_id}", status_code=404)
+            src_name = str(src_row["name"])
+            tgt_name = str(tgt_row["name"])
+            TagRepo.delete_or_merge_tag(conn, src_id, tgt_id)
+        return {
+            "source_tag_id": src_id,
+            "target_tag_id": tgt_id,
+            "source_name": src_name,
+            "target_name": tgt_name,
+        }
+
+
+class _PluginHttpSDK:
+    """SSRF-guarded outbound HTTP client requiring `network:outbound` permission."""
+
+    _BLOCKED_HOSTS = frozenset({"localhost", "localhost.localdomain", "metadata.google.internal"})
+
+    def __init__(self, plugin_id: str) -> None:
+        self._plugin_id = plugin_id
+
+    @classmethod
+    def _is_forbidden_ip(cls, raw_ip: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(raw_ip.split("%")[0])
+        except ValueError:
+            return False
+        return (
+            addr.is_loopback
+            or addr.is_private
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_reserved
+            or addr.is_unspecified
+        )
+
+    def validate_url(self, url: str) -> str:
+        clean = str(url or "").strip()
+        parsed = urllib.parse.urlparse(clean)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").strip().lower()
+        if scheme not in {"http", "https"} or not host:
+            raise AppError("E-3001", "仅支持合法的 http/https 外网地址", status_code=400)
+        if host in self._BLOCKED_HOSTS or host.endswith((".local", ".internal", ".localhost")):
+            raise AppError("E-4003", f"出网安全策略禁止访问受限主机: {host}", status_code=403)
+        if self._is_forbidden_ip(host):
+            raise AppError("E-4003", f"出网安全策略禁止访问内网/保留地址: {host}", status_code=403)
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            for info in infos:
+                ip_str = str(info[4][0])
+                if self._is_forbidden_ip(ip_str):
+                    raise AppError("E-4003", f"出网安全策略禁止解析到内网地址: {host}", status_code=403)
+        except AppError:
+            raise
+        except OSError:
+            # Offline/sandbox DNS failure is handled by caller HTTP attempt if reachable
+            pass
+        return clean
+
+    def request(self, method: str, url: str, *, timeout: float = 15.0, **kwargs: Any) -> httpx.Response:
+        safe_url = self.validate_url(url)
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            return client.request(method.upper(), safe_url, **kwargs)
+
+    def get(self, url: str, *, timeout: float = 15.0, **kwargs: Any) -> httpx.Response:
+        return self.request("GET", url, timeout=timeout, **kwargs)
+
+    def post(self, url: str, *, timeout: float = 15.0, **kwargs: Any) -> httpx.Response:
+        return self.request("POST", url, timeout=timeout, **kwargs)
+
+PLUGIN_CATEGORIES: list[dict[str, str]] = [
+    {"id": "capture", "label": "采集与同步", "icon": "📥"},
+    {"id": "media", "label": "文档与多媒体", "icon": "🎨"},
+    {"id": "knowledge", "label": "知识与 AI", "icon": "🧠"},
+    {"id": "personal", "label": "个人与隐私", "icon": "👤"},
+    {"id": "automation", "label": "自动化与工程", "icon": "⚙️"},
+]
+OTHER_PLUGIN_CATEGORY: dict[str, str] = {"id": "other", "label": "其他扩展", "icon": "🧩"}
+_CATEGORY_META_MAP: dict[str, dict[str, str]] = {
+    item["id"]: item for item in [*PLUGIN_CATEGORIES, OTHER_PLUGIN_CATEGORY]
+}
+
+BUILTIN_PLUGIN_CATEGORIES: dict[str, str] = {
+    # capture
+    "web-clipper": "capture",
+    "ocr-clipper": "capture",
+    "doc-importer": "capture",
+    "ical-agenda": "capture",
+    "git-activity-sync": "capture",
+    "rss-digest": "capture",
+    "obsidian-notion-bridge": "capture",
+    "im-bot-gateway": "capture",
+    "issue-tracker-sync": "capture",
+    # media
+    "pdf-toolkit": "media",
+    "image-studio": "media",
+    "audio-transcriber": "media",
+    "data-studio": "media",
+    "diagram-studio": "media",
+    "slide-brief-exporter": "media",
+    # knowledge
+    "daily-hotspots": "knowledge",
+    "daily-context-aggregator": "knowledge",
+    "meeting-action-extractor": "knowledge",
+    "problem-pattern-miner": "knowledge",
+    "project-retro-aggregator": "knowledge",
+    "semantic-linker": "knowledge",
+    "skill-radar-aggregator": "knowledge",
+    "flashcard-review": "knowledge",
+    "snippet-vault": "knowledge",
+    "reading-tracker": "knowledge",
+    "agent-companion": "knowledge",
+    # personal
+    "focus-timer": "personal",
+    "job-tracker": "personal",
+    "habit-okr": "personal",
+    "people-crm": "personal",
+    "expense-ledger": "personal",
+    "private-vault": "personal",
+    "note-history": "personal",
+    # automation
+    "automation-rules": "automation",
+    "workflow-pipelines": "automation",
+    "secret-redactor": "automation",
+    "vault-janitor": "automation",
+    "plugin-scaffold": "automation",
+}
+
+DEFAULT_PINNED_PLUGINS: list[str] = [
+    "daily-hotspots",
+    "web-clipper",
+    "focus-timer",
+    "pdf-toolkit",
+    "image-studio",
+    "habit-okr",
+    "workflow-pipelines",
+]
 
 
 class PluginConfigStore:
@@ -163,7 +540,7 @@ class PluginContext:
         self.plugin_dir = plugin_dir
         self.manifest = manifest
         self._manager = manager
-        self.db = manager.db
+        self._raw_db = manager.db
         self.settings = manager.settings
         self.permissions: set[str] = {str(p) for p in (manifest.get("permissions") or [])}
         self.config = PluginConfigStore(
@@ -186,44 +563,95 @@ class PluginContext:
             raise AppError("E-1003", f"插件 {self.plugin_id} 未声明 {domain} 权限", status_code=403)
 
     @property
+    def db(self) -> _PluginDatabaseProxy:
+        return _PluginDatabaseProxy(self._raw_db, self.plugin_id, self.permissions)
+
+    def _scoped_service(self, domain: str, service_cls: type[Any]) -> Any:
+        read_perm = f"{domain}:read"
+        write_perm = f"{domain}:write"
+        self._require_any_perm({read_perm, write_perm}, domain)
+        svc = service_cls(self._raw_db, self.settings)
+        if write_perm in self.permissions:
+            return svc
+        return _ReadOnlyServiceProxy(svc, domain, self.plugin_id)
+
+    @property
     def knowledge(self) -> KnowledgeService:
-        self._require_any_perm({"knowledge:read", "knowledge:write"}, "knowledge")
-        return KnowledgeService(self.db, self.settings)
+        return self._scoped_service("knowledge", KnowledgeService)
 
     @property
     def records(self) -> RecordService:
-        self._require_any_perm({"records:read", "records:write"}, "records")
-        return RecordService(self.db, self.settings)
+        return self._scoped_service("records", RecordService)
 
     @property
     def attachments(self) -> AttachmentService:
-        self._require_any_perm({"attachments:read", "attachments:write"}, "attachments")
-        return AttachmentService(self.db, self.settings)
+        return self._scoped_service("attachments", AttachmentService)
 
     @property
     def tasks(self) -> TaskService:
-        self._require_any_perm({"tasks:read", "tasks:write"}, "tasks")
-        return TaskService(self.db, self.settings)
+        return self._scoped_service("tasks", TaskService)
 
     @property
     def projects(self) -> ProjectService:
-        self._require_any_perm({"projects:read", "projects:write"}, "projects")
-        return ProjectService(self.db, self.settings)
+        return self._scoped_service("projects", ProjectService)
 
     @property
     def problems(self) -> ProblemService:
-        self._require_any_perm({"problems:read", "problems:write"}, "problems")
-        return ProblemService(self.db, self.settings)
+        return self._scoped_service("problems", ProblemService)
 
     @property
     def reports(self) -> ReportService:
-        self._require_any_perm({"reports:read", "reports:write"}, "reports")
-        return ReportService(self.db, self.settings)
+        return self._scoped_service("reports", ReportService)
 
     @property
     def llm(self) -> LLMService:
         self._require_any_perm({"llm:invoke"}, "llm:invoke")
         return LLMService(self.settings)
+
+    @property
+    def search(self) -> _PluginSearchSDK:
+        self._require_any_perm(
+            {"search:read", "records:read", "knowledge:read", "tasks:read", "problems:read", "reports:read"},
+            "search/read",
+        )
+        return _PluginSearchSDK(self._raw_db)
+
+    @property
+    def rag(self) -> _PluginRagSDK:
+        self._require_any_perm({"llm:invoke"}, "llm:invoke")
+        self._require_any_perm({"knowledge:read", "records:read", "knowledge:write", "records:write"}, "knowledge/records:read")
+        return _PluginRagSDK(self._raw_db, self.settings)
+
+    @property
+    def notify(self) -> _PluginNotifySDK:
+        self._require_any_perm({"notifications:send", "network:outbound"}, "notifications:send")
+        return _PluginNotifySDK(self._raw_db, self.settings)
+
+    @property
+    def tags(self) -> _PluginTagSDK:
+        self._require_any_perm(
+            {"knowledge:read", "knowledge:write", "records:read", "records:write", "tags:read", "tags:write"},
+            "tags",
+        )
+        return _PluginTagSDK(self._raw_db)
+
+    @property
+    def http(self) -> _PluginHttpSDK:
+        self._require_any_perm({"network:outbound"}, "network:outbound")
+        return _PluginHttpSDK(self.plugin_id)
+
+    @staticmethod
+    def parse_json_object(text: str) -> dict[str, Any] | None:
+        """Safely parse LLM JSON output through public SDK."""
+        return parse_json_object(text)
+
+    def is_enabled(self) -> bool:
+        """Return whether this plugin is currently enabled."""
+        return self._manager.is_enabled(self.plugin_id)
+
+    def register_im_bot_handler(self, fn: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Register the active IM bot webhook dispatcher for this plugin."""
+        self._manager.register_im_bot_handler(fn)
 
     def create_router(self) -> APIRouter:
         """Create an authenticated plugin router enforcing live enabled state."""
@@ -247,6 +675,18 @@ class PluginContext:
         self._require_any_perm({"scheduler:register"}, "scheduler:register")
         self._manager.register_scheduled_job(self.plugin_id, max(30, int(interval_seconds)), fn, name=name)
 
+    def subscribe_event(self, topic: str, fn: Callable[[str, dict[str, Any]], Any]) -> None:
+        """Subscribe a plugin callback to an internal Event Bus topic."""
+        self._manager.subscribe_event(self.plugin_id, topic, fn)
+
+    def emit_event(self, topic: str, payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Emit an event onto the cross-plugin Event Bus."""
+        return self._manager.emit_event(topic, payload or {}, source=self.plugin_id)
+
+    def list_recent_events(self, limit: int = 40) -> list[dict[str, Any]]:
+        """List recent cross-plugin Event Bus dispatch records."""
+        return self._manager.list_recent_events(limit=limit)
+
     def filter_active_history(
         self,
         items: list[dict[str, Any]],
@@ -257,7 +697,7 @@ class PluginContext:
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Filter plugin history items against active DB records/knowledge articles."""
         return filter_active_entity_entries(
-            self.db,
+            self._raw_db,
             items,
             id_key=id_key,
             target_key=target_key,
@@ -270,6 +710,7 @@ class PluginManager:
 
     MAX_PLUGIN_ZIP_BYTES = 5 * 1024 * 1024
     ORDER_CONFIG_KEY = "plugins:order"
+    PREFS_CONFIG_KEY = "plugins:nav_prefs"
     UNINSTALLED_PLUGINS_KEY = "plugins:uninstalled"
 
     def __init__(self, db: Database, settings: Settings) -> None:
@@ -281,8 +722,70 @@ class PluginManager:
         self._routers: dict[str, list[APIRouter]] = {}
         self._scheduled_jobs: list[dict[str, Any]] = []
         self._scheduler_logs: list[dict[str, Any]] = []
+        self._event_subscribers: dict[str, dict[str, Callable[[str, dict[str, Any]], Any]]] = {}
+        self._event_logs: list[dict[str, Any]] = []
+        self._event_depth = 0
         self._mounted_plugin_ids: set[str] = set()
         self._frontend_route_registered = False
+        self._im_bot_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+    def register_im_bot_handler(self, fn: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self._im_bot_handler = fn
+
+    def dispatch_im_bot(self, payload: dict[str, Any]) -> dict[str, Any]:
+        handler = self._im_bot_handler
+        if handler is None:
+            raise AppError("E-5001", "IM 机器人处理器未挂载", status_code=503)
+        return handler(payload)
+
+    def subscribe_event(self, plugin_id: str, topic: str, fn: Callable[[str, dict[str, Any]], Any]) -> None:
+        clean_topic = str(topic or "").strip()
+        if not clean_topic:
+            return
+        self._event_subscribers.setdefault(clean_topic, {})[plugin_id] = fn
+
+    def emit_event(
+        self, topic: str, payload: dict[str, Any] | None = None, *, source: str = "core"
+    ) -> list[dict[str, Any]]:
+        clean_topic = str(topic or "").strip()
+        if not clean_topic or self._event_depth >= 3:
+            return []
+        self._event_depth += 1
+        outcomes: list[dict[str, Any]] = []
+        ts = now_iso(self.settings.tz)
+        try:
+            subs = dict(self._event_subscribers.get(clean_topic, {}))
+            subs.update(self._event_subscribers.get("*", {}))
+            for pid, fn in subs.items():
+                if not self.is_enabled(pid):
+                    continue
+                try:
+                    res = fn(clean_topic, dict(payload or {}))
+                    outcomes.append({"plugin_id": pid, "ok": True, "result": res})
+                except Exception as exc:
+                    logger.warning(
+                        "Event subscriber error",
+                        extra={"data": {"plugin": pid, "topic": clean_topic, "error": str(exc)}},
+                    )
+                    outcomes.append({"plugin_id": pid, "ok": False, "error": str(exc)})
+            self._event_logs.insert(
+                0,
+                {
+                    "topic": clean_topic,
+                    "source": source,
+                    "payload_keys": sorted(list((payload or {}).keys())),
+                    "subscriber_count": len(outcomes),
+                    "outcomes": outcomes,
+                    "emitted_at": ts,
+                },
+            )
+            self._event_logs = self._event_logs[:60]
+        finally:
+            self._event_depth -= 1
+        return outcomes
+
+    def list_recent_events(self, limit: int = 40) -> list[dict[str, Any]]:
+        return self._event_logs[: max(1, min(100, int(limit)))]
 
     def _enabled_key(self, plugin_id: str) -> str:
         return f"plugin:{plugin_id}:enabled"
@@ -805,6 +1308,149 @@ class PluginManager:
             conn.execute("DELETE FROM app_config WHERE key = ?", (self.ORDER_CONFIG_KEY,))
         return sorted(self._discovered)
 
+    def _resolve_category_meta(self, plugin_id: str, manifest: dict[str, Any]) -> dict[str, str]:
+        raw_cat = str(manifest.get("category") or "").strip().lower()
+        if raw_cat in _CATEGORY_META_MAP:
+            return _CATEGORY_META_MAP[raw_cat]
+        mapped = BUILTIN_PLUGIN_CATEGORIES.get(plugin_id, "other")
+        return _CATEGORY_META_MAP.get(mapped, OTHER_PLUGIN_CATEGORY)
+
+    def _normalize_id_list(self, items: Any, allowed: set[str], *, limit: int | None = None) -> list[str]:
+        if not isinstance(items, list):
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for raw in items:
+            pid = str(raw or "").strip()
+            if pid in allowed and pid not in seen:
+                seen.add(pid)
+                out.append(pid)
+                if limit is not None and len(out) >= limit:
+                    break
+        return out
+
+    def get_plugin_preferences(self) -> dict[str, Any]:
+        """Return plugin sidebar navigation preferences (pinned, hidden, collapsed groups, recent)."""
+        self.scan_plugins()
+        valid_ids = set(self._discovered.keys())
+        has_other = any(
+            self._resolve_category_meta(pid, entry["manifest"])["id"] == "other"
+            for pid, entry in self._discovered.items()
+        )
+        categories = list(PLUGIN_CATEGORIES)
+        if has_other:
+            categories.append(OTHER_PLUGIN_CATEGORY)
+        valid_cats = {c["id"] for c in categories}
+        valid_collapse_groups = valid_cats | {"pinned"}
+
+        default_pinned = [pid for pid in DEFAULT_PINNED_PLUGINS if pid in valid_ids]
+        default_collapsed = [c["id"] for c in categories]
+
+        row_val: str | None = None
+        try:
+            with self.db.read_conn() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_config WHERE key = ?",
+                    (self.PREFS_CONFIG_KEY,),
+                ).fetchone()
+                if row:
+                    row_val = row["value"]
+        except Exception:
+            row_val = None
+
+        parsed: dict[str, Any] | None = None
+        if row_val:
+            try:
+                loaded = json.loads(row_val)
+                if isinstance(loaded, dict):
+                    parsed = loaded
+            except Exception:
+                parsed = None
+
+        if parsed is None:
+            return {
+                "customized": False,
+                "pinned": default_pinned,
+                "hidden": [],
+                "collapsed_groups": default_collapsed,
+                "recent": [],
+                "categories": categories,
+                "defaults": {
+                    "pinned": default_pinned,
+                    "collapsed_groups": default_collapsed,
+                },
+            }
+
+        pinned = self._normalize_id_list(parsed.get("pinned", []), valid_ids)
+        pinned_set = set(pinned)
+        hidden = [pid for pid in self._normalize_id_list(parsed.get("hidden", []), valid_ids) if pid not in pinned_set]
+        collapsed_groups = self._normalize_id_list(parsed.get("collapsed_groups", []), valid_collapse_groups)
+        recent = self._normalize_id_list(parsed.get("recent", []), valid_ids, limit=5)
+
+        return {
+            "customized": True,
+            "pinned": pinned,
+            "hidden": hidden,
+            "collapsed_groups": collapsed_groups,
+            "recent": recent,
+            "categories": categories,
+            "defaults": {
+                "pinned": default_pinned,
+                "collapsed_groups": default_collapsed,
+            },
+        }
+
+    def update_plugin_preferences(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate, normalize, and persist sidebar plugin navigation preferences."""
+        current = self.get_plugin_preferences()
+        valid_ids = set(self._discovered.keys())
+        valid_collapse_groups = {c["id"] for c in current["categories"]} | {"pinned"}
+
+        pinned = list(current["pinned"])
+        hidden = list(current["hidden"])
+        collapsed_groups = list(current["collapsed_groups"])
+        recent = list(current["recent"])
+
+        if "hidden" in payload and payload["hidden"] is not None:
+            hidden = self._normalize_id_list(payload["hidden"], valid_ids)
+            hidden_set = set(hidden)
+            pinned = [pid for pid in pinned if pid not in hidden_set]
+
+        if "pinned" in payload and payload["pinned"] is not None:
+            pinned = self._normalize_id_list(payload["pinned"], valid_ids)
+            pinned_set = set(pinned)
+            hidden = [pid for pid in hidden if pid not in pinned_set]
+
+        if "collapsed_groups" in payload and payload["collapsed_groups"] is not None:
+            collapsed_groups = self._normalize_id_list(payload["collapsed_groups"], valid_collapse_groups)
+
+        if "recent" in payload and payload["recent"] is not None:
+            recent = self._normalize_id_list(payload["recent"], valid_ids, limit=5)
+
+        rec_id = str(payload.get("record_recent") or "").strip()
+        if rec_id and rec_id in valid_ids:
+            recent = [rec_id, *[pid for pid in recent if pid != rec_id]][:5]
+
+        stored = {
+            "pinned": pinned,
+            "hidden": hidden,
+            "collapsed_groups": collapsed_groups,
+            "recent": recent,
+        }
+        ts = now_iso(self.settings.tz)
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)",
+                (self.PREFS_CONFIG_KEY, json.dumps(stored, ensure_ascii=False), ts),
+            )
+        return self.get_plugin_preferences()
+
+    def reset_plugin_preferences(self) -> dict[str, Any]:
+        """Reset sidebar navigation preferences back to system defaults."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM app_config WHERE key = ?", (self.PREFS_CONFIG_KEY,))
+        return self.get_plugin_preferences()
+
     def get_plugin_info(self, plugin_id: str) -> dict[str, Any]:
         entry = self._discovered.get(plugin_id)
         if not entry:
@@ -819,6 +1465,7 @@ class PluginManager:
 
         config_values = ctx.config.get_all(include_secrets=False) if ctx else {}
         source = entry.get("source", "builtin")
+        cat_meta = self._resolve_category_meta(plugin_id, manifest)
         return {
             "id": plugin_id,
             "name": manifest.get("name", plugin_id),
@@ -827,6 +1474,9 @@ class PluginManager:
             "description": manifest.get("description", ""),
             "author": manifest.get("author", ""),
             "source": source,
+            "category": cat_meta["id"],
+            "category_label": cat_meta["label"],
+            "category_icon": cat_meta["icon"],
             "removable": True,
             "permissions": manifest.get("permissions") or [],
             "enabled": False if has_error else self.is_enabled(plugin_id),
@@ -1012,3 +1662,25 @@ def filter_active_entity_entries(
 
 def get_plugin_manager(request: Request) -> PluginManager:
     return request.app.state.plugin_manager
+
+
+def emit_app_event(
+    request_or_manager: Any,
+    topic: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    source: str = "core",
+) -> list[dict[str, Any]]:
+    """Safely emit an internal Event Bus topic from a FastAPI Request or PluginManager."""
+    try:
+        mgr = (
+            request_or_manager
+            if isinstance(request_or_manager, PluginManager)
+            else getattr(getattr(getattr(request_or_manager, "app", None), "state", None), "plugin_manager", None)
+        )
+        if mgr is None:
+            return []
+        return mgr.emit_event(topic, payload or {}, source=source)
+    except Exception as exc:
+        logger.warning("Core event emission skipped due to error", extra={"data": {"topic": topic, "error": str(exc)}})
+        return []

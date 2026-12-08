@@ -621,4 +621,83 @@ export function register(uiCtx) {
       }
     },
   });
+
+  const inspectEntitySecrets = async (entityType, entity) => {
+    const rawParts =
+      entityType === "problem"
+        ? [entity?.title, entity?.phenomenon, entity?.root_cause, entity?.solution]
+        : [entity?.title, entity?.content];
+    const combined = rawParts.filter(Boolean).join("\n\n").trim();
+    if (!combined) {
+      uiCtx.showToast("当前条目正文为空，无需脱敏检查", "info");
+      return;
+    }
+    try {
+      const res = await uiCtx.api.post("text-check", { text: combined, mask_style: "placeholder" });
+      const list = res.findings || [];
+      const canAutoRedact = (entityType === "record" || entityType === "knowledge") && entity?.id && list.length > 0;
+      uiCtx.openModal({
+        title: `🛡️ 敏感信息检查 (${list.length} 处命中)`,
+        bodyHtml: list.length
+          ? `<div style="font-size:13px;margin-bottom:8px">发现以下潜在密钥/敏感凭证（仅展示脱敏掩码）：</div>
+             <div style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto">
+               ${list
+                 .map(
+                   (f) => `<div style="font-size:12px;padding:6px 8px;border:1px solid var(--color-border);border-radius:6px">
+                     <span class="badge">${esc(f.severity || "high")}</span>
+                     <strong>${esc(f.rule_name)}</strong> · 第 ${Number(f.line || 1)} 行 · <code>${esc(f.masked_value)}</code>
+                   </div>`
+                 )
+                 .join("")}
+             </div>`
+          : `<div style="font-size:13px;color:var(--color-success)">✨ 未检测到泄露的密钥、令牌或敏感 PII，可以安全分享。</div>`,
+        footerHtml: `
+          ${canAutoRedact ? `<button type="button" class="btn btn-sm btn-primary" id="sr-ent-redact">🔒 一键就地脱敏保存</button>` : ""}
+          <button type="button" class="btn btn-sm" id="sr-ent-close">关闭</button>
+        `,
+        onMount: (box, close) => {
+          box.querySelector("#sr-ent-close").onclick = close;
+          const actBtn = box.querySelector("#sr-ent-redact");
+          if (actBtn) {
+            actBtn.onclick = async () => {
+              actBtn.disabled = true;
+              try {
+                const r = await uiCtx.api.post("redact-entity", {
+                  entity_type: entityType,
+                  entity_id: entity.id,
+                  mask_style: "placeholder",
+                });
+                uiCtx.showToast(`已就地脱敏替换 ${r.redacted_count || 0} 处敏感信息`, "success");
+                close();
+              } catch (err) {
+                uiCtx.showToast(err.message || "脱敏保存失败", "error");
+                actBtn.disabled = false;
+              }
+            };
+          }
+        },
+      });
+    } catch (err) {
+      uiCtx.showToast(err.message || "敏感信息扫描失败", "error");
+    }
+  };
+
+  uiCtx.registerEntityAction("record", {
+    id: "scan-secrets",
+    label: "🛡️ 脱敏检查",
+    title: "检测并就地脱敏当前工作记录中的密钥或隐私信息",
+    onClick: (rec) => inspectEntitySecrets("record", rec),
+  });
+  uiCtx.registerEntityAction("knowledge", {
+    id: "scan-secrets",
+    label: "🛡️ 脱敏检查",
+    title: "检测并就地脱敏当前知识文档中的密钥或隐私信息",
+    onClick: (art) => inspectEntitySecrets("knowledge", art),
+  });
+  uiCtx.registerEntityAction("problem", {
+    id: "scan-secrets",
+    label: "🛡️ 脱敏检查",
+    title: "扫描当前问题记录中是否包含敏感凭证",
+    onClick: (prob) => inspectEntitySecrets("problem", prob),
+  });
 }

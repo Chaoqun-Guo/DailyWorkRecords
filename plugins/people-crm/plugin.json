@@ -1,0 +1,32 @@
+{
+  "id": "people-crm",
+  "name": "协作者与 1v1 沟通档案",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "个人协作者/人脉与 1v1 沟通台账：管理同事/上级/客户/面试官档案、逾期跟进提醒、1v1 纪要沉淀（支持同步工作记录与承诺转任务）及会前 AI 简报准备。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "tasks:write",
+    "records:write",
+    "projects:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_followup_days",
+      "label": "默认建议跟进周期 (天)",
+      "type": "number",
+      "min": 1,
+      "max": 365,
+      "default": 14
+    }
+  ]
+}

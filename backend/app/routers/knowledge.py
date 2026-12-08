@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
 from app.database import Database, get_db
+from app.plugins.sdk import emit_app_event
 from app.repositories.tag_repo import TagRepo
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.knowledge import (
@@ -184,7 +185,16 @@ def list_articles(
 def create_article(
     body: KnowledgeCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).create_article(body))
+    created = _svc(request, db).create_article(body)
+    emit_app_event(request, "knowledge.created", {
+        "id": created["id"],
+        "type": created.get("type"),
+        "title": created.get("title") or "",
+        "content": created.get("content") or "",
+        "tags": created.get("tags") or [],
+        "project_id": created.get("project_id"),
+    })
+    return ok_response(created)
 
 
 @router.get("/articles/{article_id}")
@@ -201,7 +211,16 @@ def update_article(
     request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).update_article(article_id, body))
+    updated = _svc(request, db).update_article(article_id, body)
+    emit_app_event(request, "knowledge.updated", {
+        "id": updated["id"],
+        "type": updated.get("type"),
+        "title": updated.get("title") or "",
+        "content": updated.get("content") or "",
+        "tags": updated.get("tags") or [],
+        "project_id": updated.get("project_id"),
+    })
+    return ok_response(updated)
 
 
 @router.delete("/articles/{article_id}")

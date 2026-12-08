@@ -1,0 +1,32 @@
+{
+  "id": "note-history",
+  "name": "文档历史快照与 Diff",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "工作记录与知识文章单篇历史版本对比浏览器：支持读取工作记录原生版本与知识库手工里程碑快照、标准行级红绿 Diff 高亮、安全回滚（回滚前自动备份当前版本）及记录/知识详情快捷直达。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "max_snapshots_per_doc",
+      "label": "单篇文档保留手工快照上限",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    }
+  ]
+}

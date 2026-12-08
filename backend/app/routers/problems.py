@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
 from app.database import Database, get_db
+from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.problem import ProblemCreate, ProblemStatusUpdate, ProblemUpdate
 from app.services.problem_service import ProblemService
@@ -25,7 +26,16 @@ def _svc(request: Request, db: Database) -> ProblemService:
 def create_problem(
     body: ProblemCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).create_problem(body))
+    created = _svc(request, db).create_problem(body)
+    emit_app_event(request, "problem.created", {
+        "id": created["id"],
+        "title": created.get("title") or "",
+        "content": created.get("phenomenon") or "",
+        "severity": created.get("severity"),
+        "status": created.get("status"),
+        "project_id": created.get("project_id"),
+    })
+    return ok_response(created)
 
 
 @router.get("")
@@ -65,7 +75,17 @@ def get_problem(problem_id: str, request: Request, db: Database = Depends(get_db
 def update_problem(
     problem_id: str, body: ProblemUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).update_problem(problem_id, body))
+    updated = _svc(request, db).update_problem(problem_id, body)
+    topic = "problem.resolved" if updated.get("status") == "resolved" else "problem.updated"
+    emit_app_event(request, topic, {
+        "id": updated["id"],
+        "title": updated.get("title") or "",
+        "content": updated.get("solution") or updated.get("phenomenon") or "",
+        "severity": updated.get("severity"),
+        "status": updated.get("status"),
+        "project_id": updated.get("project_id"),
+    })
+    return ok_response(updated)
 
 
 @router.patch("/{problem_id}/status")
@@ -75,7 +95,17 @@ def update_problem_status(
     request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).change_status(problem_id, body.status))
+    updated = _svc(request, db).change_status(problem_id, body.status)
+    topic = "problem.resolved" if updated.get("status") == "resolved" else "problem.updated"
+    emit_app_event(request, topic, {
+        "id": updated["id"],
+        "title": updated.get("title") or "",
+        "content": updated.get("solution") or updated.get("phenomenon") or "",
+        "severity": updated.get("severity"),
+        "status": updated.get("status"),
+        "project_id": updated.get("project_id"),
+    })
+    return ok_response(updated)
 
 
 @router.get("/{problem_id}/records")

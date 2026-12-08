@@ -6,18 +6,40 @@ import { parseHash, registerRoute, unregisterRoute } from "./router.js";
 import { refreshLookups, store } from "./state.js";
 import { escapeHtml, formatTimeShort, renderSafeMarkdown } from "./utils.js";
 
+const DEFAULT_CATEGORIES = [
+  { id: "capture", label: "采集与同步", icon: "📥" },
+  { id: "media", label: "文档与多媒体", icon: "🎨" },
+  { id: "knowledge", label: "知识与 AI", icon: "🧠" },
+  { id: "personal", label: "个人与隐私", icon: "👤" },
+  { id: "automation", label: "自动化与工程", icon: "⚙️" },
+];
+
 const registeredRoutes = new Set();
+const registeredRouteMeta = [];
 const registeredWidgets = [];
 const entityActions = new Map();
 const loadedPlugins = new Map();
+
+let pluginPrefs = {
+  customized: false,
+  pinned: [],
+  hidden: [],
+  collapsed_groups: DEFAULT_CATEGORIES.map((c) => c.id),
+  recent: [],
+  categories: DEFAULT_CATEGORIES.slice(),
+};
+let sidebarFilterQuery = "";
+let pluginsBootstrapped = false;
 let sidebarDndBound = false;
+let sidebarEventsBound = false;
 let savingSidebarOrder = false;
 let lastSidebarOrderKey = "";
+let recentSyncTimer = null;
 
 function readSidebarPluginOrder() {
   const nav = document.getElementById("nav-list");
   if (!nav) return [];
-  return Array.from(nav.querySelectorAll('.nav-plugin-item[data-plugin-nav]'))
+  return Array.from(nav.querySelectorAll(".nav-plugin-item[data-plugin-nav]"))
     .map((el) => el.dataset.pluginNav)
     .filter(Boolean);
 }
@@ -27,6 +49,97 @@ function syncActiveRouteHighlight() {
   document.querySelectorAll("[data-route]").forEach((el) => {
     el.classList.toggle("active", el.dataset.route === route);
   });
+}
+
+export function getPluginPrefs() {
+  return {
+    customized: Boolean(pluginPrefs.customized),
+    pinned: [...(pluginPrefs.pinned || [])],
+    hidden: [...(pluginPrefs.hidden || [])],
+    collapsed_groups: [...(pluginPrefs.collapsed_groups || [])],
+    recent: [...(pluginPrefs.recent || [])],
+    categories: (pluginPrefs.categories || DEFAULT_CATEGORIES).map((c) => ({ ...c })),
+    defaults: pluginPrefs.defaults ? { ...pluginPrefs.defaults } : undefined,
+  };
+}
+
+function applyServerPrefs(res) {
+  if (!res || typeof res !== "object") return;
+  pluginPrefs = {
+    customized: Boolean(res.customized),
+    pinned: Array.isArray(res.pinned) ? [...res.pinned] : [],
+    hidden: Array.isArray(res.hidden) ? [...res.hidden] : [],
+    collapsed_groups: Array.isArray(res.collapsed_groups) ? [...res.collapsed_groups] : [],
+    recent: Array.isArray(res.recent) ? [...res.recent] : [],
+    categories:
+      Array.isArray(res.categories) && res.categories.length
+        ? res.categories.map((c) => ({ ...c }))
+        : DEFAULT_CATEGORIES.slice(),
+    defaults: res.defaults || undefined,
+  };
+}
+
+export async function updatePluginPrefs(patch) {
+  const res = await api.put("/plugins/preferences", patch || {});
+  applyServerPrefs(res);
+  renderSidebarPlugins();
+  syncActiveRouteHighlight();
+  window.dispatchEvent(new CustomEvent("worklog:plugin-prefs-changed", { detail: getPluginPrefs() }));
+  return getPluginPrefs();
+}
+
+export async function resetPluginPrefs() {
+  const res = await api.del("/plugins/preferences");
+  applyServerPrefs(res);
+  renderSidebarPlugins();
+  syncActiveRouteHighlight();
+  window.dispatchEvent(new CustomEvent("worklog:plugin-prefs-changed", { detail: getPluginPrefs() }));
+  return getPluginPrefs();
+}
+
+export async function applySidebarPreset(mode) {
+  if (mode === "default") {
+    return resetPluginPrefs();
+  }
+  const allIds = registeredRouteMeta.map((r) => r.pluginId);
+  const pinnedSet = new Set(pluginPrefs.pinned || []);
+  const allCats = (pluginPrefs.categories || DEFAULT_CATEGORIES).map((c) => c.id);
+  if (mode === "minimal") {
+    const hidden = allIds.filter((pid) => !pinnedSet.has(pid));
+    return updatePluginPrefs({ hidden, collapsed_groups: allCats });
+  }
+  if (mode === "expand_all") {
+    return updatePluginPrefs({ hidden: [], collapsed_groups: [] });
+  }
+  return getPluginPrefs();
+}
+
+export function recordRecentPluginByRoute(route) {
+  if (!route) return;
+  const hit = registeredRouteMeta.find((r) => r.route === route);
+  if (!hit) return;
+  const nextRecent = [hit.pluginId, ...(pluginPrefs.recent || []).filter((id) => id !== hit.pluginId)].slice(0, 5);
+  const unchanged = pluginPrefs.recent?.[0] === hit.pluginId;
+  pluginPrefs.recent = nextRecent;
+
+  // Auto-expand collapsed group visually if navigating directly into a grouped plugin
+  const navEl = document.querySelector(`#nav-list .nav-plugin-item[data-plugin-nav="${CSS.escape(hit.pluginId)}"]`);
+  const groupEl = navEl?.closest(".nav-plugin-group");
+  if (groupEl && groupEl.classList.contains("is-collapsed")) {
+    groupEl.classList.remove("is-collapsed");
+  }
+
+  if (unchanged) return;
+  clearTimeout(recentSyncTimer);
+  recentSyncTimer = setTimeout(() => {
+    api.put("/plugins/preferences", { record_recent: hit.pluginId }).then(
+      (res) => {
+        applyServerPrefs(res);
+        window.dispatchEvent(new CustomEvent("worklog:plugin-prefs-changed", { detail: getPluginPrefs() }));
+      },
+      () => {}
+    );
+  }, 250);
 }
 
 export function enablePointerDragSort({
@@ -58,9 +171,9 @@ export function enablePointerDragSort({
     if (!item || !container.contains(item)) return;
 
     const onHandle = Boolean(handleSelector && e.target.closest(handleSelector));
-    if (!onHandle && ignoreSelector && e.target.closest(ignoreSelector)) {
-      // Allow dragging <a href> nav items unless ignoring interactive buttons inside them
-      if (!item.matches("a")) return;
+    const ignoredTarget = ignoreSelector ? e.target.closest(ignoreSelector) : null;
+    if (!onHandle && ignoredTarget) {
+      if (ignoredTarget !== item || !item.matches("a")) return;
     }
 
     const startX = e.clientX;
@@ -73,7 +186,7 @@ export function enablePointerDragSort({
       e.preventDefault();
     }
 
-    const scroller = scrollContainer || container.closest(".sidebar, .main-content");
+    const scroller = scrollContainer || container.closest(".nav-plugins-region, .sidebar, .main-content");
 
     const onMove = (mv) => {
       const dx = mv.clientX - startX;
@@ -159,17 +272,26 @@ function ensureSidebarDragOrdering() {
   if (!nav || sidebarDndBound) return;
   sidebarDndBound = true;
 
-  const persistSidebarOrder = async (order) => {
+  const persistSidebarOrder = async (visibleOrder) => {
     if (savingSidebarOrder) return;
-    const key = order.join(",");
-    if (!order.length || key === lastSidebarOrderKey) return;
+    const key = visibleOrder.join(",");
+    if (!visibleOrder.length || key === lastSidebarOrderKey) return;
     savingSidebarOrder = true;
-    const sidebar = document.getElementById("sidebar");
-    const prevScroll = sidebar ? sidebar.scrollTop : 0;
+    const region = document.getElementById("nav-plugins-region");
+    const prevScroll = region ? region.scrollTop : 0;
     try {
-      const savedRes = await api.put("/plugins/order", { order });
-      const normalized = savedRes?.order || order;
-      lastSidebarOrderKey = normalized.join(",");
+      const pinnedIds = Array.from(nav.querySelectorAll('#nav-group-pinned .nav-plugin-item[data-plugin-nav]'))
+        .map((el) => el.dataset.pluginNav)
+        .filter(Boolean);
+      const seen = new Set(visibleOrder);
+      const fullOrder = [...visibleOrder, ...registeredRouteMeta.map((r) => r.pluginId).filter((id) => !seen.has(id))];
+      const savedRes = await api.put("/plugins/order", { order: fullOrder });
+      if (pinnedIds.length) {
+        const prefRes = await api.put("/plugins/preferences", { pinned: pinnedIds });
+        applyServerPrefs(prefRes);
+      }
+      const normalized = savedRes?.order || fullOrder;
+      lastSidebarOrderKey = visibleOrder.join(",");
       await loadActivePlugins();
       syncActiveRouteHighlight();
       const dashGrid = document.getElementById("dash-modules-grid");
@@ -179,8 +301,8 @@ function ensureSidebarDragOrdering() {
       } else if (dashWidgets) {
         mountDashboardWidgets(dashWidgets);
       }
-      if (sidebar) {
-        sidebar.scrollTop = prevScroll;
+      if (region) {
+        region.scrollTop = prevScroll;
       }
       window.dispatchEvent(new CustomEvent("worklog:plugin-order-changed", { detail: { order: normalized } }));
       showToast("左侧栏插件顺序已保存", "success");
@@ -198,42 +320,210 @@ function ensureSidebarDragOrdering() {
     itemSelector: ".nav-plugin-item",
     idAttr: "pluginNav",
     handleSelector: ".nav-drag-handle",
-    ignoreSelector: "",
+    ignoreSelector: "button, .nav-mini-btn",
     draggingClass: "nav-dragging",
-    scrollContainer: document.getElementById("sidebar"),
+    scrollContainer: document.getElementById("nav-plugins-region"),
     onOrderChange: persistSidebarOrder,
   });
 }
 
-function insertSidebarNavItem(pluginId, route, label, icon) {
+function bindSidebarControlsOnce() {
+  if (sidebarEventsBound) return;
+  sidebarEventsBound = true;
+
+  const filterInp = document.getElementById("sidebar-plugin-filter");
+  if (filterInp) {
+    filterInp.value = sidebarFilterQuery;
+    filterInp.addEventListener("input", () => {
+      sidebarFilterQuery = filterInp.value.trim();
+      renderSidebarPlugins();
+      syncActiveRouteHighlight();
+    });
+    filterInp.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && filterInp.value) {
+        e.preventDefault();
+        filterInp.value = "";
+        sidebarFilterQuery = "";
+        renderSidebarPlugins();
+        syncActiveRouteHighlight();
+      }
+    });
+  }
+
+  const nav = document.getElementById("nav-list");
+  if (nav) {
+    nav.addEventListener("click", async (e) => {
+      const pinBtn = e.target.closest("[data-plugin-pin]");
+      if (pinBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pid = pinBtn.dataset.pluginPin;
+        const currentlyPinned = (pluginPrefs.pinned || []).includes(pid);
+        const nextPinned = currentlyPinned
+          ? (pluginPrefs.pinned || []).filter((id) => id !== pid)
+          : [...(pluginPrefs.pinned || []), pid];
+        try {
+          await updatePluginPrefs({ pinned: nextPinned });
+          showToast(currentlyPinned ? "已取消侧栏置顶" : "已置顶到常用区", "success");
+        } catch (err) {
+          showToast(err.message || "更新置顶状态失败", "error");
+        }
+        return;
+      }
+
+      const hideBtn = e.target.closest("[data-plugin-hide]");
+      if (hideBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pid = hideBtn.dataset.pluginHide;
+        const nextHidden = Array.from(new Set([...(pluginPrefs.hidden || []), pid]));
+        try {
+          await updatePluginPrefs({ hidden: nextHidden });
+          showToast("已从侧栏隐藏（插件仍在后台启用，可通过 ⌘K 或全部插件访问）", "info");
+        } catch (err) {
+          showToast(err.message || "隐藏插件失败", "error");
+        }
+        return;
+      }
+
+      const toggleGroupBtn = e.target.closest("[data-toggle-plugin-group]");
+      if (toggleGroupBtn) {
+        e.preventDefault();
+        const gid = toggleGroupBtn.dataset.togglePluginGroup;
+        if (!gid || sidebarFilterQuery) return;
+        const groupEl = toggleGroupBtn.closest(".nav-plugin-group");
+        const collapsed = new Set(pluginPrefs.collapsed_groups || []);
+        const currentlyCollapsed = groupEl ? groupEl.classList.contains("is-collapsed") : collapsed.has(gid);
+        const nextCollapsed = !currentlyCollapsed;
+        if (nextCollapsed) {
+          collapsed.add(gid);
+        } else {
+          collapsed.delete(gid);
+        }
+        pluginPrefs.collapsed_groups = Array.from(collapsed);
+        groupEl?.classList.toggle("is-collapsed", nextCollapsed);
+        toggleGroupBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+        api.put("/plugins/preferences", { collapsed_groups: pluginPrefs.collapsed_groups }).then(
+          (res) => applyServerPrefs(res),
+          () => {}
+        );
+      }
+    });
+  }
+}
+
+function buildNavItemHtml(item, { isPinned = false, isHiddenMatch = false } = {}) {
+  const pinTitle = isPinned ? "取消置顶" : "置顶到常用区";
+  const pinLabel = isPinned ? "✕" : "📌";
+  return `
+    <a href="#/${escapeHtml(item.route)}" class="nav-item nav-plugin-item" draggable="false" data-route="${escapeHtml(item.route)}" data-plugin-nav="${escapeHtml(item.pluginId)}">
+      <span class="nav-icon">${escapeHtml(item.icon || "🧩")}</span>
+      <span class="nav-label">${escapeHtml(item.label || item.route)}</span>
+      <span class="nav-item-actions">
+        ${isHiddenMatch ? `<span class="badge" style="font-size:10px;padding:0 4px">隐藏</span>` : ""}
+        <button type="button" class="nav-mini-btn" data-plugin-pin="${escapeHtml(item.pluginId)}" title="${pinTitle}" aria-label="${pinTitle}">${pinLabel}</button>
+        ${
+          !isPinned && !isHiddenMatch
+            ? `<button type="button" class="nav-mini-btn" data-plugin-hide="${escapeHtml(item.pluginId)}" title="从侧边栏隐藏（保持后台运行）" aria-label="从侧边栏隐藏">🙈</button>`
+            : ""
+        }
+      </span>
+      <span class="nav-drag-handle" title="按住鼠标上下拖拽调整顺序" aria-hidden="true">⋮⋮</span>
+    </a>
+  `;
+}
+
+function renderGroupBlock({ id, title, icon, items, collapsed, isPinnedGroup = false, isFiltering = false }) {
+  if (!items.length) return "";
+  const isCollapsed = !isFiltering && collapsed;
+  return `
+    <div class="nav-plugin-group ${isCollapsed ? "is-collapsed" : ""}" id="nav-group-${escapeHtml(id)}" data-plugin-group="${escapeHtml(id)}">
+      <button type="button" class="nav-group-header" data-toggle-plugin-group="${escapeHtml(id)}" aria-expanded="${isCollapsed ? "false" : "true"}">
+        <span class="nav-group-chevron">▸</span>
+        <span class="nav-group-title">${escapeHtml(icon)} ${escapeHtml(title)}</span>
+        <span class="nav-group-count">${items.length}</span>
+      </button>
+      <div class="nav-group-items">
+        ${items.map((it) => buildNavItemHtml(it, { isPinned: isPinnedGroup, isHiddenMatch: Boolean(it._hiddenMatch) })).join("")}
+      </div>
+    </div>
+  `;
+}
+
+export function renderSidebarPlugins() {
   const nav = document.getElementById("nav-list");
   if (!nav) return;
+  bindSidebarControlsOnce();
   ensureSidebarDragOrdering();
-  const settingsEl = nav.querySelector('[data-route="settings"]');
-  if (!nav.querySelector('[data-plugin-nav="divider"]')) {
-    const divider = document.createElement("div");
-    divider.className = "nav-plugin-divider";
-    divider.dataset.pluginNav = "divider";
-    divider.innerHTML = '<span>扩展插件</span><span class="nav-plugin-hint" title="支持按住鼠标上下拖拽自定义顺序">可拖拽</span>';
-    if (settingsEl) {
-      nav.insertBefore(divider, settingsEl);
-    } else {
-      nav.appendChild(divider);
+
+  const appsCountEl = document.getElementById("sidebar-apps-count");
+  if (appsCountEl) {
+    appsCountEl.textContent = String(registeredRouteMeta.length);
+  }
+
+  const q = sidebarFilterQuery.toLowerCase();
+  const routeMap = new Map(registeredRouteMeta.map((r) => [r.pluginId, r]));
+  const hiddenSet = new Set(pluginPrefs.hidden || []);
+  const pinnedIds = (pluginPrefs.pinned || []).filter((id) => routeMap.has(id) && !hiddenSet.has(id));
+  const pinnedSet = new Set(pinnedIds);
+  const collapsedSet = new Set(pluginPrefs.collapsed_groups || []);
+
+  const matchesFilter = (r) => {
+    if (!q) return true;
+    const hay = `${r.label || ""} ${r.pluginId} ${r.route} ${r.categoryLabel || ""}`.toLowerCase();
+    return hay.includes(q);
+  };
+
+  let html = "";
+
+  const pinnedItems = pinnedIds.map((id) => routeMap.get(id)).filter((it) => it && matchesFilter(it));
+  if (pinnedItems.length) {
+    html += renderGroupBlock({
+      id: "pinned",
+      title: "常用置顶",
+      icon: "⭐",
+      items: pinnedItems,
+      collapsed: collapsedSet.has("pinned"),
+      isPinnedGroup: true,
+      isFiltering: Boolean(q),
+    });
+  }
+
+  const categories = pluginPrefs.categories || DEFAULT_CATEGORIES;
+  for (const cat of categories) {
+    const catItems = registeredRouteMeta
+      .filter((r) => {
+        if ((r.category || "other") !== cat.id) return false;
+        if (pinnedSet.has(r.pluginId)) return false;
+        if (hiddenSet.has(r.pluginId)) {
+          return Boolean(q) && matchesFilter(r);
+        }
+        return matchesFilter(r);
+      })
+      .map((r) => (hiddenSet.has(r.pluginId) ? { ...r, _hiddenMatch: true } : r));
+
+    if (catItems.length) {
+      html += renderGroupBlock({
+        id: cat.id,
+        title: cat.label,
+        icon: cat.icon,
+        items: catItems,
+        collapsed: collapsedSet.has(cat.id),
+        isPinnedGroup: false,
+        isFiltering: Boolean(q),
+      });
     }
   }
-  const link = document.createElement("a");
-  link.href = `#/${route}`;
-  link.className = "nav-item nav-plugin-item";
-  link.draggable = false;
-  link.dataset.route = route;
-  link.dataset.pluginNav = pluginId;
-  link.innerHTML = `<span class="nav-icon">${escapeHtml(icon || "🧩")}</span><span class="nav-label">${escapeHtml(label || route)}</span><span class="nav-drag-handle" title="按住鼠标上下拖拽调整顺序" aria-hidden="true">⋮⋮</span>`;
 
-  if (settingsEl) {
-    nav.insertBefore(link, settingsEl);
-  } else {
-    nav.appendChild(link);
+  if (!html) {
+    html = q
+      ? `<div class="nav-plugins-empty">未找到匹配「${escapeHtml(sidebarFilterQuery)}」的插件</div>`
+      : `<div class="nav-plugins-empty">已开启极简侧栏，点击下方「全部插件」管理</div>`;
   }
+
+  nav.innerHTML = html;
+  lastSidebarOrderKey = readSidebarPluginOrder().join(",");
+  syncActiveRouteHighlight();
 }
 
 export function unloadAllPlugins() {
@@ -250,11 +540,30 @@ export function unloadAllPlugins() {
     unregisterRoute(route);
   }
   registeredRoutes.clear();
+  registeredRouteMeta.length = 0;
   registeredWidgets.length = 0;
   entityActions.clear();
+  pluginsBootstrapped = false;
 
-  document.querySelectorAll("[data-plugin-nav]").forEach((el) => el.remove());
+  const nav = document.getElementById("nav-list");
+  if (nav) {
+    nav.innerHTML = "";
+  }
+  const appsCountEl = document.getElementById("sidebar-apps-count");
+  if (appsCountEl) {
+    appsCountEl.textContent = "0";
+  }
   document.querySelectorAll("link[data-plugin-style]").forEach((el) => el.remove());
+}
+
+export function getRegisteredRoutes() {
+  const pinnedSet = new Set(pluginPrefs.pinned || []);
+  const hiddenSet = new Set(pluginPrefs.hidden || []);
+  return registeredRouteMeta.map((r) => ({
+    ...r,
+    pinned: pinnedSet.has(r.pluginId),
+    hidden: hiddenSet.has(r.pluginId),
+  }));
 }
 
 export function getRegisteredWidgets() {
@@ -359,8 +668,20 @@ function createPluginUiContext(plugin) {
     store,
     registerRoute: (route, opts) => {
       registeredRoutes.add(route);
+      registeredRouteMeta.push({
+        pluginId: pid,
+        route,
+        label: opts?.label || plugin.name || route,
+        icon: opts?.icon || "🧩",
+        description: plugin.description || "",
+        category: plugin.category || "other",
+        categoryLabel: plugin.category_label || "其他扩展",
+        categoryIcon: plugin.category_icon || "🧩",
+      });
       registerRoute(route, opts.render);
-      insertSidebarNavItem(pid, route, opts.label, opts.icon);
+      if (pluginsBootstrapped) {
+        renderSidebarPlugins();
+      }
     },
     registerDashboardWidget: (opts) => {
       const moduleId = `plugin:${pid}:${opts.id || opts.title || "widget"}`;
@@ -377,11 +698,21 @@ function createPluginUiContext(plugin) {
 export async function loadActivePlugins() {
   unloadAllPlugins();
   let res;
+  let prefRes = null;
   try {
-    res = await api.get("/plugins/active");
+    const [activeRes, prefs] = await Promise.all([
+      api.get("/plugins/active"),
+      api.get("/plugins/preferences").catch(() => null),
+    ]);
+    res = activeRes;
+    prefRes = prefs;
   } catch (_) {
     return;
   }
+  if (prefRes) {
+    applyServerPrefs(prefRes);
+  }
+
   const items = res.items || [];
   const cacheBust = Date.now();
   for (const plugin of items) {
@@ -404,6 +735,6 @@ export async function loadActivePlugins() {
       }
     }
   }
-  lastSidebarOrderKey = readSidebarPluginOrder().join(",");
-  syncActiveRouteHighlight();
+  pluginsBootstrapped = true;
+  renderSidebarPlugins();
 }

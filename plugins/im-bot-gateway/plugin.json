@@ -1,0 +1,38 @@
+{
+  "id": "im-bot-gateway",
+  "name": "IM 双向交互机器人网关",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "连接飞书、企业微信、Telegram 与 Slack 的双向指令交互网关：在聊天窗口直接发送 /note、/inbox、/todo、/ask、/today、/help 读写工作库与 RAG 问答，内置指令模拟器与审计日志。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "tasks:read",
+    "tasks:write",
+    "knowledge:read",
+    "llm:invoke"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "webhook_verify_token",
+      "label": "Webhook 回调验证密钥 / Token",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "allow_rag_ask",
+      "label": "允许机器人通过 /ask 触发知识库 RAG 问答",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

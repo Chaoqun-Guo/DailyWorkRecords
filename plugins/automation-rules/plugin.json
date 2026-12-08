@@ -36,6 +36,12 @@
       "label": "启用定时自动巡检引擎",
       "type": "boolean",
       "default": true
+    },
+    {
+      "key": "realtime_event_bus",
+      "label": "事件总线实时触发（新记录/任务达成/故障解决即刻响应）",
+      "type": "boolean",
+      "default": false
     }
   ]
 }

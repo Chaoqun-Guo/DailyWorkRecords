@@ -22,7 +22,7 @@ from app.exceptions import AppError
 from app.plugins.manager import PluginContext
 from app.schemas.knowledge import KnowledgeCreate, ReadingStatus
 from app.schemas.record import RecordCreate
-from app.services.llm_service import parse_json_object
+from app.plugins.sdk import parse_json_object
 from app.utils.file_utils import atomic_write_text
 from app.utils.time_utils import now_iso
 

@@ -298,50 +298,11 @@ def register(ctx: PluginContext) -> None:
 
     @router.post("/fix/merge-tags")
     def fix_merge_tags(body: MergeTagsRequest) -> dict[str, Any]:
-        src_id = int(body.source_tag_id)
-        tgt_id = int(body.target_tag_id)
-        if src_id == tgt_id:
-            raise AppError("E-3001", "源标签与目标标签不能相同", status_code=400)
-
-        with ctx.db.transaction() as conn:
-            src_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (src_id,)).fetchone()
-            if not src_row:
-                raise AppError("E-2001", f"源标签不存在: {src_id}", status_code=404)
-            tgt_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (tgt_id,)).fetchone()
-            if not tgt_row:
-                raise AppError("E-2001", f"目标标签不存在: {tgt_id}", status_code=404)
-
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO record_tags (record_id, tag_id)
-                SELECT record_id, ? FROM record_tags WHERE tag_id = ?
-                """,
-                (tgt_id, src_id),
-            )
-            conn.execute("DELETE FROM record_tags WHERE tag_id = ?", (src_id,))
-
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO knowledge_tags (article_id, tag_id)
-                SELECT article_id, ? FROM knowledge_tags WHERE tag_id = ?
-                """,
-                (tgt_id, src_id),
-            )
-            conn.execute("DELETE FROM knowledge_tags WHERE tag_id = ?", (src_id,))
-            conn.execute("DELETE FROM tags WHERE id = ?", (src_id,))
-
-            src_name = src_row["name"]
-            tgt_name = tgt_row["name"]
-
+        merged = ctx.tags.merge_tags(int(body.source_tag_id), int(body.target_tag_id))
         return {
             "code": 0,
-            "message": f"已将标签「{src_name}」合并至「{tgt_name}」",
-            "data": {
-                "source_tag_id": src_id,
-                "target_tag_id": tgt_id,
-                "source_name": src_name,
-                "target_name": tgt_name,
-            },
+            "message": f"已将标签「{merged['source_name']}」合并至「{merged['target_name']}」",
+            "data": merged,
         }
 
     ctx.include_router(router)

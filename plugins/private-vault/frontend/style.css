@@ -1,0 +1,30 @@
+.pv-lock-card {
+  max-width: 480px;
+  margin: 24px auto;
+}
+
+.pv-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.85fr) minmax(360px, 1.35fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 920px) {
+  .pv-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pv-note-item {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.pv-note-item.active {
+  border-color: var(--color-primary);
+}

@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <title>Worklog · 个人工作记录与知识管理系统</title>
   <script>
     (function () {
@@ -46,6 +50,7 @@
             placeholder="全局搜索记录、任务、问题、知识… (Ctrl+K)"
             autocomplete="off"
           />
+          <button id="cmd-palette-trigger" type="button" class="btn btn-ghost btn-sm" title="打开命令面板 (Ctrl/Cmd+K)" style="padding:2px 6px;font-size:11px">⌘K</button>
         </div>
       </div>
       <div class="topbar-right">
@@ -64,7 +69,7 @@
     <div id="app-body" class="app-body">
       <!-- Left Sidebar -->
       <aside id="sidebar" class="sidebar hidden">
-        <nav class="nav-list" id="nav-list">
+        <nav class="nav-list nav-core-list" id="nav-core-list">
           <a href="#/dashboard" class="nav-item" data-route="dashboard">
             <span class="nav-icon">🏠</span><span class="nav-label">首页概览</span>
           </a>
@@ -88,6 +93,28 @@
           </a>
           <a href="#/search" class="nav-item" data-route="search">
             <span class="nav-icon">🔍</span><span class="nav-label">全文搜索</span>
+          </a>
+        </nav>
+
+        <div class="nav-plugins-region" id="nav-plugins-region">
+          <div class="nav-plugin-toolbar" id="nav-plugin-toolbar">
+            <input
+              id="sidebar-plugin-filter"
+              type="search"
+              class="sidebar-plugin-filter"
+              placeholder="过滤插件..."
+              aria-label="过滤侧边栏插件"
+              autocomplete="off"
+            />
+          </div>
+          <nav class="nav-list nav-plugins-list" id="nav-list"></nav>
+        </div>
+
+        <nav class="nav-list sidebar-bottom-anchor" id="sidebar-bottom-nav">
+          <a href="#/apps" class="nav-item" data-route="apps">
+            <span class="nav-icon">🧩</span>
+            <span class="nav-label">全部插件</span>
+            <span id="sidebar-apps-count" class="nav-count-badge">0</span>
           </a>
           <a href="#/settings" class="nav-item" data-route="settings">
             <span class="nav-icon">⚙️</span><span class="nav-label">系统配置</span>

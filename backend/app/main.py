@@ -23,6 +23,7 @@ from app.routers import (
     dashboard,
     ingest,
     knowledge,
+    mcp,
     notifications,
     plugins as plugins_router,
     problems,
@@ -151,6 +152,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(trash.router)
     app.include_router(tokens.router)
     app.include_router(ingest.router)
+    app.include_router(mcp.router)
     app.include_router(notifications.router)
     app.include_router(shares.admin_router)
     app.include_router(shares.public_router)
@@ -167,6 +169,28 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         @app.get("/", include_in_schema=False)
         def serve_index():
             return FileResponse(str(frontend_dir / "index.html"))
+
+        @app.get("/manifest.json", include_in_schema=False)
+        def serve_manifest():
+            return FileResponse(
+                str(frontend_dir / "manifest.json"),
+                media_type="application/manifest+json",
+            )
+
+        @app.get("/icon.svg", include_in_schema=False)
+        def serve_icon():
+            return FileResponse(
+                str(frontend_dir / "icon.svg"),
+                media_type="image/svg+xml",
+            )
+
+        @app.get("/sw.js", include_in_schema=False)
+        def serve_sw():
+            return FileResponse(
+                str(frontend_dir / "sw.js"),
+                media_type="application/javascript",
+                headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+            )
 
     return app
 

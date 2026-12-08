@@ -3,6 +3,7 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
+import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
 import { debounce, escapeHtml, formatTimeShort } from "../utils.js";
 
@@ -129,7 +130,8 @@ export async function renderTasks(container) {
             ? `<div style="margin-top:8px;padding-top:10px;border-top:1px solid var(--color-border)">
                  <strong style="font-size:12px">关联工作记录</strong>
                  <div id="tm-rel-records" style="margin-top:6px;font-size:12px;color:var(--color-text-muted)">加载中…</div>
-               </div>`
+               </div>
+               <div id="tm-plugin-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"></div>`
             : ""
         }
       `,
@@ -139,9 +141,11 @@ export async function renderTasks(container) {
       `,
       onMount: (box, close) => {
         if (existing) {
+          mountEntityActions(box.querySelector("#tm-plugin-actions"), "task", existing);
           api
             .get(`/tasks/${existing.id}`)
             .then((det) => {
+              mountEntityActions(box.querySelector("#tm-plugin-actions"), "task", det || existing);
               const relBox = box.querySelector("#tm-rel-records");
               if (!relBox) return;
               const recs = det.related_records || [];

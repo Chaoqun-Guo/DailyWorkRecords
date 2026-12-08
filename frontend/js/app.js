@@ -1,12 +1,14 @@
 import { api } from "./api.js";
 import { clearToken, isAuthenticated } from "./auth.js";
+import { closeCommandPalette, isCommandPaletteOpen, openCommandPalette } from "./components/command-palette.js";
 import { closeModal, openModal } from "./components/modal.js";
 import { showToast } from "./components/toast.js";
-import { loadActivePlugins, unloadAllPlugins } from "./plugin-loader.js";
-import { navigate, registerRoute } from "./router.js";
+import { loadActivePlugins, recordRecentPluginByRoute, unloadAllPlugins } from "./plugin-loader.js";
+import { navigate, parseHash, registerRoute } from "./router.js";
 import { refreshLookups, store } from "./state.js";
 import { escapeHtml, todayISO } from "./utils.js";
 
+import { renderApps } from "./pages/apps.js";
 import { renderDashboard } from "./pages/dashboard.js";
 import { renderKnowledge } from "./pages/knowledge.js";
 import { renderLogin } from "./pages/login.js";
@@ -22,6 +24,7 @@ import { renderTasks } from "./pages/tasks.js";
 registerRoute("login", renderLogin);
 registerRoute("share", renderShare);
 registerRoute("dashboard", renderDashboard);
+registerRoute("apps", renderApps);
 registerRoute("notes", renderNotes);
 registerRoute("tasks", renderTasks);
 registerRoute("projects", renderProjects);
@@ -286,7 +289,7 @@ function bindGlobalEvents() {
 
   document.getElementById("sidebar-backdrop")?.addEventListener("click", closeMobileSidebar);
 
-  document.getElementById("nav-list")?.addEventListener("click", (e) => {
+  document.getElementById("sidebar")?.addEventListener("click", (e) => {
     if (e.target.closest(".nav-item")) {
       closeMobileSidebar();
     }
@@ -321,16 +324,26 @@ function bindGlobalEvents() {
     }
   });
 
+  const openCmd = () =>
+    openCommandPalette({
+      onQuickRecord: triggerQuick,
+      onQuickTask: () => openQuickTaskModal(() => navigate()),
+      onQuickProblem: () => openQuickProblemModal(() => navigate()),
+      onCycleTheme: () => document.getElementById("theme-toggle-btn")?.click(),
+    });
+  document.getElementById("cmd-palette-trigger")?.addEventListener("click", openCmd);
+
   document.addEventListener("keydown", (e) => {
     if (!isAuthenticated()) return;
     if (e.key === "Escape") {
+      if (isCommandPaletteOpen()) closeCommandPalette();
       closeModal();
       closeMobileSidebar();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      searchInp?.focus();
+      openCmd();
     } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "t") {
       e.preventDefault();
       openQuickTaskModal(() => navigate());
@@ -349,6 +362,7 @@ async function boot() {
   window.addEventListener("hashchange", () => {
     closeMobileSidebar();
     navigate();
+    recordRecentPluginByRoute(parseHash().route);
   });
   if (isAuthenticated()) {
     await refreshLookups();
@@ -356,7 +370,11 @@ async function boot() {
     refreshSyncIndicator();
   }
   await navigate();
+  recordRecentPluginByRoute(parseHash().route);
   setInterval(refreshSyncIndicator, 60000);
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
 }
 
 boot();

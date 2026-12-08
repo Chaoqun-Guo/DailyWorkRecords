@@ -15,6 +15,7 @@ const ENTITY_LABELS = {
 
 export async function renderSearch(container, { query }) {
   const initQ = query.get("q") || "";
+  const initMode = query.get("mode") || "fts";
   let page = 1;
   const pageSize = 20;
   let ragMessages = [];
@@ -42,6 +43,11 @@ export async function renderSearch(container, { query }) {
     <div class="card" style="margin-bottom:16px">
       <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
         <input id="sr-q" class="input" style="flex:1;min-width:220px" value="${escapeHtml(initQ)}" placeholder="输入关键词搜索工作记录、任务、问题、知识文档…" autofocus />
+        <select id="sr-mode" class="select" style="width:155px" title="检索模式">
+          <option value="fts" ${initMode === "fts" ? "selected" : ""}>精准全文 (FTS5)</option>
+          <option value="hybrid" ${initMode === "hybrid" ? "selected" : ""}>混合语义 (Hybrid)</option>
+          <option value="semantic" ${initMode === "semantic" ? "selected" : ""}>纯语义向量</option>
+        </select>
         <button id="sr-btn" class="btn btn-primary btn-sm">搜索</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -204,6 +210,8 @@ export async function renderSearch(container, { query }) {
     }
     out.innerHTML = skeletonLines(4);
     const qs = new URLSearchParams({ q, page: String(page), page_size: String(pageSize) });
+    const mode = container.querySelector("#sr-mode")?.value || "fts";
+    if (mode !== "fts") qs.set("mode", mode);
     const types = container.querySelector("#sr-types").value;
     const proj = container.querySelector("#sr-proj").value;
     const tag = container.querySelector("#sr-tag").value;
@@ -251,6 +259,7 @@ export async function renderSearch(container, { query }) {
   const resetAndSearch = () => { page = 1; runSearch(); };
   container.querySelector("#sr-q").addEventListener("input", debounce(resetAndSearch, 300));
   container.querySelector("#sr-btn").onclick = resetAndSearch;
+  container.querySelector("#sr-mode").onchange = resetAndSearch;
   container.querySelector("#sr-types").onchange = () => {
     if (!ragTypesDirty) {
       container.querySelector("#rag-types").value = container.querySelector("#sr-types").value;

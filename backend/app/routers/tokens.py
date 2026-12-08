@@ -9,13 +9,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.auth import require_auth
+from app.auth import parse_token_scopes, require_auth
 from app.config import Settings
 from app.database import Database, get_db
 from app.exceptions import AppError
 from app.repositories.token_repo import TokenRepo, is_token_active
 from app.schemas.common import ok_response
-from app.schemas.ingest import TokenCreateRequest
+from app.schemas.ingest import VALID_TOKEN_SCOPES, TokenCreateRequest
 from app.utils.security_utils import hash_api_token
 from app.utils.time_utils import now_dt, now_iso
 
@@ -27,7 +27,8 @@ router = APIRouter(
 
 
 def _with_active_flag(row: dict[str, Any]) -> dict[str, Any]:
-    return {**row, "is_active": is_token_active(row)}
+    scopes = sorted(parse_token_scopes(row.get("scope")))
+    return {**row, "scopes": scopes, "is_active": is_token_active(row)}
 
 
 @router.get("")
@@ -62,13 +63,28 @@ def create_token(
         else None
     )
 
+    raw_scopes = body.scopes or ["ingest:write"]
+    valid_set = set(VALID_TOKEN_SCOPES)
+    clean_scopes: list[str] = []
+    for s in raw_scopes:
+        tok = str(s).strip()
+        if not tok:
+            continue
+        if tok not in valid_set:
+            raise AppError("E-3001", f"不支持的 Token Scope: {tok}", status_code=400)
+        if tok not in clean_scopes:
+            clean_scopes.append(tok)
+    if not clean_scopes:
+        clean_scopes = ["ingest:write"]
+    scope_str = ",".join(clean_scopes)
+
     token_id = str(uuid.uuid4())
     row = {
         "id": token_id,
         "name": name,
         "token_prefix": token_prefix,
         "token_hash": token_hash,
-        "scope": "ingest:write",
+        "scope": scope_str,
         "expires_at": expires_at,
         "last_used_at": None,
         "revoked_at": None,
@@ -82,7 +98,8 @@ def create_token(
             "id": token_id,
             "name": name,
             "token_prefix": token_prefix,
-            "scope": "ingest:write",
+            "scope": scope_str,
+            "scopes": clean_scopes,
             "expires_at": expires_at,
             "last_used_at": None,
             "revoked_at": None,

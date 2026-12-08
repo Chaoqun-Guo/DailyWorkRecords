@@ -1548,7 +1548,7 @@ def register(ctx: PluginContext) -> None:
         }
 
     def _scheduled_fetch() -> None:
-        if not ctx._manager.is_enabled(ctx.plugin_id):
+        if not ctx.is_enabled():
             return
         sources = _ensure_sources(sources_path)
         if not any(s.get("enabled") and s.get("source_type") != "manual_stream" for s in sources):

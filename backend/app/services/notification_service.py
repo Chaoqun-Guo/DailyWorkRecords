@@ -683,6 +683,12 @@ class NotificationService:
             title, markdown_text, _ = self.build_overdue_reminder(target_date)
         return self._dispatch_to_enabled_channels(event_type, title, markdown_text)
 
+    def send_custom(self, title: str, markdown_text: str, event_type: str = "plugin_event") -> dict[str, Any]:
+        """Deliver a custom markdown notification across all enabled notification channels."""
+        clean_title = str(title or "").strip() or "Worklog 通知"
+        clean_body = str(markdown_text or "").strip() or clean_title
+        return self._dispatch_to_enabled_channels(str(event_type or "plugin_event"), clean_title, clean_body)
+
     def test_channel(self, channel_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             ch = NotificationRepo.get_channel(conn, channel_id)

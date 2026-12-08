@@ -1,0 +1,55 @@
+{
+  "id": "pdf-toolkit",
+  "name": "PDF 全能工具箱",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "对标 BentoPDF 的本地隐私 PDF 全能工具集：支持合并拆分、页面重排旋转、多页合一、页码水印页眉页脚、裁剪改色、电子签名、表单填写扁平化、格式互转、压缩优化与 AES-256 加解密。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "max_file_mb",
+      "label": "单文件上传大小上限 (MB)",
+      "type": "number",
+      "min": 1,
+      "max": 200,
+      "default": 50
+    },
+    {
+      "key": "default_dpi",
+      "label": "默认渲染导出 DPI",
+      "type": "select",
+      "options": ["72", "150", "200", "300"],
+      "default": "150"
+    },
+    {
+      "key": "max_history",
+      "label": "最近产出历史保留条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "default_target",
+      "label": "默认存档目标",
+      "type": "select",
+      "options": ["knowledge", "record"],
+      "default": "knowledge"
+    }
+  ]
+}

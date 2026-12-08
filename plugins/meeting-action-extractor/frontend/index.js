@@ -639,6 +639,17 @@ export function register(uiCtx) {
     };
 
     await Promise.all([loadMeta(), loadHistory(1)]);
+
+    const handoffRaw = localStorage.getItem("worklog_audio_to_meeting_text");
+    if (handoffRaw) {
+      localStorage.removeItem("worklog_audio_to_meeting_text");
+      try {
+        const payload = JSON.parse(handoffRaw);
+        if (payload?.title && !titleEl.value.trim()) titleEl.value = payload.title;
+        if (payload?.raw_text) rawTextEl.value = payload.raw_text;
+        uiCtx.showToast("已导入音频转写逐字稿，可点击「智能提取」", "info");
+      } catch (_) {}
+    }
   }
 
   async function renderDashboardWidget(bodyEl) {

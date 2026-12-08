@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
 from app.database import Database, get_db
+from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.knowledge import ManualLinkCreate
 from app.schemas.record import (
@@ -29,7 +30,17 @@ def _svc(request: Request, db: Database) -> RecordService:
 def create_record(
     body: RecordCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).create_record(body))
+    created = _svc(request, db).create_record(body)
+    emit_app_event(request, "record.created", {
+        "id": created["id"],
+        "type": created.get("type"),
+        "title": created.get("title") or "",
+        "content": created.get("content") or "",
+        "tags": created.get("tags") or [],
+        "project_id": created.get("project_id"),
+        "status": created.get("status"),
+    })
+    return ok_response(created)
 
 
 @router.get("")
@@ -106,7 +117,17 @@ def get_record(
 def update_record(
     record_id: str, body: RecordUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).update_record(record_id, body))
+    updated = _svc(request, db).update_record(record_id, body)
+    emit_app_event(request, "record.updated", {
+        "id": updated["id"],
+        "type": updated.get("type"),
+        "title": updated.get("title") or "",
+        "content": updated.get("content") or "",
+        "tags": updated.get("tags") or [],
+        "project_id": updated.get("project_id"),
+        "status": updated.get("status"),
+    })
+    return ok_response(updated)
 
 
 @router.delete("/{record_id}")

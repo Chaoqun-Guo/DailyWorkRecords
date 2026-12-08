@@ -742,7 +742,7 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "已存入知识库", "data": article}
 
     def _scheduled_fetch() -> None:
-        if not ctx._manager.is_enabled(ctx.plugin_id):
+        if not ctx.is_enabled():
             return
         feeds = _read_json_list(feeds_path)
         if not feeds:

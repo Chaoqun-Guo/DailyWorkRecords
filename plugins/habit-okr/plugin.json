@@ -1,0 +1,37 @@
+{
+  "id": "habit-okr",
+  "name": "习惯打卡与 OKR 追踪",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "个人长期习惯打卡与季度 OKR 目标管理：支持每日/每周打卡、连续天数 Streak 计算、12 周贡献热力图 SVG、OKR 加权进度汇总、KR 一键拆分为待办任务及复盘导出。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "tasks:write",
+    "records:write",
+    "knowledge:write",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_cycle",
+      "label": "默认 OKR 周期",
+      "type": "string",
+      "default": "2026-Q4"
+    },
+    {
+      "key": "default_review_target",
+      "label": "复盘报告默认归档目标",
+      "type": "select",
+      "options": ["record", "knowledge"],
+      "default": "record"
+    }
+  ]
+}

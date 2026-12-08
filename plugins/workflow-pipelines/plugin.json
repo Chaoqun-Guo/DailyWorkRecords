@@ -1,0 +1,32 @@
+{
+  "id": "workflow-pipelines",
+  "name": "跨插件流水线编排",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "基于跨插件事件总线的多步协同编排中心：支持监听记录创建、任务完成、剪藏入库等事件，自动触发创建跟进任务、里程碑日志或知识摘要卡片，支持自定义规则与模拟试运行。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "tasks:write",
+    "records:write",
+    "knowledge:write",
+    "notifications:send"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "max_executions_history",
+      "label": "保留流水线执行日志条数",
+      "type": "number",
+      "min": 10,
+      "max": 200,
+      "default": 50
+    }
+  ]
+}

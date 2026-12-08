@@ -1,0 +1,38 @@
+{
+  "id": "expense-ledger",
+  "name": "工时账单与报销台账",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "差旅消费发票与可计费工时对账工作台：支持费用记录与凭据附件托管、从专注番茄钟一键导入计费工时、分类分布 SVG 图表、双 Sheet XLSX/CSV/Markdown 报销账单导出与入库归档。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:write",
+    "knowledge:write",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_currency",
+      "label": "默认币种",
+      "type": "string",
+      "default": "CNY"
+    },
+    {
+      "key": "default_hourly_rate",
+      "label": "默认小时费率",
+      "type": "number",
+      "min": 0,
+      "max": 100000,
+      "default": 300
+    }
+  ]
+}

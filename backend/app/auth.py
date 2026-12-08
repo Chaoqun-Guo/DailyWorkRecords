@@ -181,15 +181,21 @@ def require_auth(
     return _decode_and_verify_jwt(raw_token, settings, db)
 
 
-def require_ingest_auth(
+def parse_token_scopes(scope_val: str | None) -> set[str]:
+    """Parse comma- or space-separated token scopes into a normalized set."""
+    if not scope_val:
+        return set()
+    return {tok.strip() for tok in scope_val.replace(" ", ",").split(",") if tok.strip()}
+
+
+def authenticate_scoped_token(
     request: Request,
-    authorization: str | None = Header(default=None),
-    x_worklog_token: str | None = Header(default=None, alias="X-Worklog-Token"),
-    db: Database = Depends(get_db),
+    db: Database,
+    raw_token: str | None,
+    accepted_scopes: set[str],
 ) -> dict[str, Any]:
-    """Validate scoped wl_ API token (X-Worklog-Token or Bearer) or admin JWT for ingest."""
+    """Validate an admin JWT or a scoped wl_ API token against required scopes."""
     settings: Settings = request.app.state.settings
-    raw_token = (x_worklog_token or "").strip() or _extract_bearer_token(authorization)
     if not raw_token:
         raise AppError("E-1001", "未提供认证凭据", status_code=401)
 
@@ -201,13 +207,50 @@ def require_ingest_auth(
             row is None
             or not hmac.compare_digest(row["token_hash"], token_hash)
             or row.get("revoked_at")
-            or row.get("scope") != "ingest:write"
             or is_token_expired(row.get("expires_at"))
         ):
             raise AppError("E-1002", "API Token 无效或已过期", status_code=401)
 
+        token_scopes = parse_token_scopes(row.get("scope"))
+        if accepted_scopes and "*" not in token_scopes and not (token_scopes & accepted_scopes):
+            raise AppError("E-1003", "API Token 缺少所需权限 Scope", status_code=403)
+
         with db.transaction() as conn:
             TokenRepo.touch_last_used(conn, row["id"], now_iso(settings.tz))
-        return {"sub": f"token:{row['id']}", "scope": row["scope"], "token_id": row["id"]}
+        return {
+            "sub": f"token:{row['id']}",
+            "scope": row.get("scope") or "",
+            "scopes": sorted(token_scopes),
+            "token_id": row["id"],
+            "is_admin": False,
+        }
 
-    return _decode_and_verify_jwt(raw_token, settings, db)
+    claims = _decode_and_verify_jwt(raw_token, settings, db)
+    return {**claims, "scopes": ["*"], "is_admin": True}
+
+
+def require_scoped_auth(*accepted_scopes: str):
+    """FastAPI dependency factory allowing admin JWT or wl_ token with any accepted scope."""
+    scope_set = set(accepted_scopes)
+
+    def _dep(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_worklog_token: str | None = Header(default=None, alias="X-Worklog-Token"),
+        db: Database = Depends(get_db),
+    ) -> dict[str, Any]:
+        raw_token = (x_worklog_token or "").strip() or _extract_bearer_token(authorization)
+        return authenticate_scoped_token(request, db, raw_token, scope_set)
+
+    return _dep
+
+
+def require_ingest_auth(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_worklog_token: str | None = Header(default=None, alias="X-Worklog-Token"),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Validate scoped wl_ API token (ingest:write) or admin JWT for ingest."""
+    raw_token = (x_worklog_token or "").strip() or _extract_bearer_token(authorization)
+    return authenticate_scoped_token(request, db, raw_token, {"ingest:write"})

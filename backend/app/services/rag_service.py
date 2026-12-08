@@ -18,6 +18,7 @@ from app.repositories.search_repo import SearchRepo
 from app.repositories.task_repo import TaskRepo
 from app.schemas.knowledge import RagAskRequest
 from app.services.llm_service import LLMService
+from app.services.vector_search_service import VectorSearchService
 
 VALID_ENTITY_TYPES = frozenset({"record", "task", "problem", "knowledge", "report"})
 
@@ -168,6 +169,16 @@ class RagService:
                         project_id=project_id,
                     )
                     _merge(kw_hits, weight=2)
+
+        if len(scored) < top_k:
+            sem_hits = VectorSearchService(self.db).search_semantic(
+                question,
+                types=type_set,
+                project_id=project_id,
+                min_similarity=0.08,
+                limit=top_k,
+            )
+            _merge(sem_hits, weight=2)
 
         ranked = sorted(
             scored.values(),

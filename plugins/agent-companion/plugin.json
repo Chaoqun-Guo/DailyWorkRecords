@@ -1,0 +1,33 @@
+{
+  "id": "agent-companion",
+  "name": "MCP 与浏览器扩展工坊",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "AI Agent 开放连接伴侣：一键生成并导出 Chrome Manifest V3 一键网页剪藏扩展包、导出 Cursor/Claude/Antigravity MCP 配置文件及 Stdio 桥接脚本，提供在线 MCP Tool 调试台。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "tasks:read",
+    "tasks:write",
+    "projects:read"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "default_server_url",
+      "label": "默认服务外连地址",
+      "type": "string",
+      "default": "http://localhost:8080"
+    }
+  ]
+}

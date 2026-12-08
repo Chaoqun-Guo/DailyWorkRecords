@@ -1,0 +1,27 @@
+{
+  "id": "private-vault",
+  "name": "私密加密保险箱",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "浏览器端 Web Crypto 零知识加密笔记本：使用独立主密码经 PBKDF2-SHA256 派生 AES-GCM 256 位密钥，仅在客户端加解密，服务端只存储不透明密文载荷，完全隔离 FTS5 搜索与 RAG 索引。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "auto_lock_minutes",
+      "label": "无操作自动锁定时间 (分钟，0 表示不自动锁)",
+      "type": "number",
+      "min": 0,
+      "max": 240,
+      "default": 15
+    }
+  ]
+}

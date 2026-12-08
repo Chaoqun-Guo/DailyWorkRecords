@@ -477,7 +477,7 @@ def register(ctx: PluginContext) -> None:
 
     @feed_router.get("/feed.ics")
     def get_ics_feed(token: str = Query(default="")) -> Response:
-        if not ctx._manager.is_enabled(ctx.plugin_id):
+        if not ctx.is_enabled():
             raise AppError("E-4004", f"插件 {ctx.plugin_id} 当前已停用", status_code=403)
         stored_token = str(ctx.config.get("feed_token", "") or "").strip()
         if not stored_token or not token or not secrets.compare_digest(token, stored_token):

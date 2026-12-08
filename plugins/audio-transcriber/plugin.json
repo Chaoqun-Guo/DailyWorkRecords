@@ -1,0 +1,68 @@
+{
+  "id": "audio-transcriber",
+  "name": "音频与会议录音转写",
+  "version": "1.0.0",
+  "min_app_version": "1.0.0",
+  "description": "支持浏览器实时录音听写、音频文件上传（兼容 OpenAI Whisper STT API）、SRT/VTT/LRC 字幕解析与 AI 会议要点整理，一键归档至工作记录、知识库或送入会议纪要提取器。",
+  "author": "local",
+  "default_enabled": true,
+  "permissions": [
+    "attachments:write",
+    "records:read",
+    "records:write",
+    "knowledge:read",
+    "knowledge:write",
+    "llm:invoke",
+    "network:outbound"
+  ],
+  "backend": {
+    "entry": "backend/entry.py:register"
+  },
+  "frontend": {
+    "entry": "frontend/index.js",
+    "style": "frontend/style.css"
+  },
+  "settings_schema": [
+    {
+      "key": "stt_api_url",
+      "label": "语音转文字 API 地址 (OpenAI Whisper 兼容)",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "key": "stt_api_key",
+      "label": "语音转文字 API Key",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "stt_model",
+      "label": "STT 模型名称",
+      "type": "string",
+      "default": "whisper-1"
+    },
+    {
+      "key": "max_file_mb",
+      "label": "最大音频/字幕大小 (MB)",
+      "type": "number",
+      "min": 1,
+      "max": 200,
+      "default": 50
+    },
+    {
+      "key": "max_history",
+      "label": "最大历史记录保留条数",
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "default_target",
+      "label": "默认归档目标",
+      "type": "select",
+      "options": ["record", "knowledge"],
+      "default": "record"
+    }
+  ]
+}

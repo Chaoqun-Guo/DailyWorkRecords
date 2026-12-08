@@ -144,8 +144,45 @@ def test_frontend_settings_integrations_served(client: TestClient):
 
     loader_js = client.get("/js/plugin-loader.js")
     assert loader_js.status_code == 200
-    for expected in ("nav-plugin-item", "nav-drag-handle", "/plugins/order", "ensureSidebarDragOrdering"):
+    for expected in (
+        "nav-plugin-item",
+        "nav-drag-handle",
+        "/plugins/order",
+        "/plugins/preferences",
+        "ensureSidebarDragOrdering",
+        "renderSidebarPlugins",
+        "getPluginPrefs",
+        "applySidebarPreset",
+    ):
         assert expected in loader_js.text
+
+    apps_js = client.get("/js/pages/apps.js")
+    assert apps_js.status_code == 200
+    for expected in ("renderApps", "apps-preset-default", "apps-preset-minimal", "apps-preset-expand", "apps-grid", "data-app-config"):
+        assert expected in apps_js.text
+
+    # Guard against copy-pasted stray `s.id` in non-share sections of settings.js
+    assert settings_js.text.count("data-share-cb") == 1
+
+    tasks_js = client.get("/js/pages/tasks.js")
+    assert tasks_js.status_code == 200
+    assert "tm-plugin-actions" in tasks_js.text and "mountEntityActions" in tasks_js.text
+
+    for plugin_path, token in (
+        ("/plugins/pdf-toolkit/frontend/index.js", 'registerEntityAction("record"'),
+        ("/plugins/secret-redactor/frontend/index.js", 'registerEntityAction("record"'),
+        ("/plugins/flashcard-review/frontend/index.js", 'registerEntityAction("knowledge"'),
+        ("/plugins/workflow-pipelines/frontend/index.js", 'registerEntityAction("task"'),
+        ("/plugins/diagram-studio/frontend/index.js", 'registerEntityAction("record"'),
+        ("/plugins/data-studio/frontend/index.js", 'registerEntityAction("record"'),
+        ("/plugins/automation-rules/frontend/index.js", "realtime_event_bus"),
+    ):
+        presp = client.get(plugin_path)
+        assert presp.status_code == 200 and token in presp.text
+
+    idx_html = client.get("/").text
+    for expected in ("nav-plugins-region", "sidebar-plugin-filter", "sidebar-bottom-nav", "#/apps", "sidebar-apps-count"):
+        assert expected in idx_html
 
 
 def test_frontend_share_and_diff_assets_served(client: TestClient):
@@ -339,6 +376,124 @@ def test_frontend_delete_and_cleanup_controls_served(client: TestClient):
             "ar-batch-delete",
         ],
         "/plugins/automation-rules/frontend/style.css": [".ar-", ".ar-rule-summary", ".ar-rule-body", ".ar-batch-bar"],
+        "/plugins/pdf-toolkit/frontend/index.js": [
+            "registerRoute",
+            "pdf-toolkit",
+            "registerDashboardWidget",
+            "pdf-tool-grid",
+            "pdf-sign-canvas",
+        ],
+        "/plugins/pdf-toolkit/frontend/style.css": [".pdf-tool-grid", ".pdf-workspace"],
+        "/plugins/image-studio/frontend/index.js": [
+            "registerRoute",
+            "image-studio",
+            "registerDashboardWidget",
+            "img-mode-tabs",
+            "img-preview-box",
+        ],
+        "/plugins/image-studio/frontend/style.css": [".img-workspace", ".img-preview-box"],
+        "/plugins/audio-transcriber/frontend/index.js": [
+            "registerRoute",
+            "audio-transcriber",
+            "registerDashboardWidget",
+            "aud-to-meeting",
+            "worklog_audio_to_meeting_text",
+        ],
+        "/plugins/audio-transcriber/frontend/style.css": [".aud-workspace", ".aud-rec-bar"],
+        "/plugins/data-studio/frontend/index.js": [
+            "registerRoute",
+            "data-studio",
+            "registerDashboardWidget",
+            "ds-chart-box",
+            "ds-pivot-btn",
+        ],
+        "/plugins/data-studio/frontend/style.css": [".ds-grid", ".ds-chart-box"],
+        "/plugins/diagram-studio/frontend/index.js": [
+            "registerRoute",
+            "diagram-studio",
+            "registerDashboardWidget",
+            "dg-wb-canvas",
+            "dg-svg-preview",
+        ],
+        "/plugins/diagram-studio/frontend/style.css": [".dg-code-grid", ".dg-svg-preview"],
+        "/plugins/habit-okr/frontend/index.js": [
+            "registerRoute",
+            "habit-okr",
+            "registerDashboardWidget",
+            "ho-add-habit-btn",
+            "ho-add-okr-btn",
+        ],
+        "/plugins/habit-okr/frontend/style.css": [".ho-grid", ".ho-heatmap-wrap"],
+        "/plugins/people-crm/frontend/index.js": [
+            "registerRoute",
+            "people-crm",
+            "registerDashboardWidget",
+            "pc-add-btn",
+        ],
+        "/plugins/people-crm/frontend/style.css": [".pc-layout", ".pc-contact-item"],
+        "/plugins/expense-ledger/frontend/index.js": [
+            "registerRoute",
+            "expense-ledger",
+            "registerDashboardWidget",
+            "el-add-exp-btn",
+            "el-import-focus-btn",
+        ],
+        "/plugins/expense-ledger/frontend/style.css": [".el-stats", ".el-chart-box"],
+        "/plugins/private-vault/frontend/index.js": [
+            "registerRoute",
+            "private-vault",
+            "registerDashboardWidget",
+            "crypto.subtle",
+            "AES-GCM",
+        ],
+        "/plugins/private-vault/frontend/style.css": [".pv-lock-card", ".pv-layout"],
+        "/plugins/note-history/frontend/index.js": [
+            "registerRoute",
+            "note-history",
+            "registerDashboardWidget",
+            "registerEntityAction",
+            "nh-diff-table",
+        ],
+        "/plugins/note-history/frontend/style.css": [".nh-layout", ".nh-diff-table"],
+        "/plugins/agent-companion/frontend/index.js": [
+            "registerRoute",
+            "agent-companion",
+            "registerDashboardWidget",
+            "ac-export-ext-btn",
+            "ac-probe-btn",
+        ],
+        "/plugins/agent-companion/frontend/style.css": [".ac-grid", ".ac-code-box"],
+        "/plugins/im-bot-gateway/frontend/index.js": [
+            "registerRoute",
+            "im-bot-gateway",
+            "registerDashboardWidget",
+            "bot-sim-send",
+        ],
+        "/plugins/im-bot-gateway/frontend/style.css": [".bot-grid", ".bot-log-item"],
+        "/plugins/issue-tracker-sync/frontend/index.js": [
+            "registerRoute",
+            "issue-tracker-sync",
+            "registerDashboardWidget",
+            "its-fetch-btn",
+            "its-json-btn",
+        ],
+        "/plugins/issue-tracker-sync/frontend/style.css": [".its-grid", ".its-item"],
+        "/plugins/workflow-pipelines/frontend/index.js": [
+            "registerRoute",
+            "workflow-pipelines",
+            "registerDashboardWidget",
+            "wp-trig-btn",
+        ],
+        "/plugins/workflow-pipelines/frontend/style.css": [".wp-grid", ".wp-card"],
+        "/js/components/command-palette.js": [
+            "openCommandPalette",
+            "getRegisteredRoutes",
+            "cmd-palette-input",
+        ],
+        "/js/pages/search.js": ["sr-mode", "hybrid", "semantic"],
+        "/manifest.json": ["Worklog", "standalone"],
+        "/sw.js": ["CACHE_NAME", "/api/"],
+        "/icon.svg": ["<svg", "wlGrad"],
         "/js/plugin-loader.js": ["patch:", "renderPagination"],
         "/js/pages/settings.js": [
             "plugin-filter-q",
@@ -432,6 +587,8 @@ def test_all_confirm_dialog_calls_pass_options_object():
         text = js_file.read_text(encoding="utf-8")
         bad = call_re.findall(text)
         assert not bad, f"Positional confirmDialog() call in {js_file}: expected confirmDialog({{ ... }})"
+        assert "uiCtx.api.delete(" not in text, f"Invalid uiCtx.api.delete() in {js_file}: use uiCtx.api.del()"
+        assert "uiCtx.openSettingsModal" not in text, f"Invalid uiCtx.openSettingsModal in {js_file}: navigate to #/settings"
 
 
 def test_all_frontend_and_plugin_js_syntax_valid():

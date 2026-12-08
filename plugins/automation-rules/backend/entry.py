@@ -929,6 +929,7 @@ def register(ctx: PluginContext) -> None:
             "engine_config": {
                 "poll_interval_minutes": int(ctx.config.get("poll_interval_minutes", 15) or 15),
                 "enabled_engine": bool(ctx.config.get("enabled_engine", True)),
+                "realtime_event_bus": bool(ctx.config.get("realtime_event_bus", False)),
             },
         })
 
@@ -1116,11 +1117,25 @@ def register(ctx: PluginContext) -> None:
         return ok_response(_run_all_enabled_rules(ctx, dry_run=is_dry, source="manual"))
 
     def _scheduled_eval() -> None:
-        if not ctx._manager.is_enabled(ctx.plugin_id):
+        if not ctx.is_enabled():
             return
         if not bool(ctx.config.get("enabled_engine", True)):
             return
         _run_all_enabled_rules(ctx, dry_run=False, source="scheduler")
+
+    def _on_core_event(_topic: str, _payload: dict[str, Any]) -> None:
+        if not ctx.is_enabled() or not bool(ctx.config.get("enabled_engine", True)):
+            return
+        if not bool(ctx.config.get("realtime_event_bus", False)):
+            return
+        rules = _ensure_rules_seeded(ctx)
+        if not any(r.get("enabled") for r in rules):
+            return
+        _run_all_enabled_rules(ctx, dry_run=False, source="event_bus")
+
+    ctx.subscribe_event("record.created", _on_core_event)
+    ctx.subscribe_event("task.completed", _on_core_event)
+    ctx.subscribe_event("problem.resolved", _on_core_event)
 
     try:
         poll_min = max(1, int(ctx.config.get("poll_interval_minutes", 15)))

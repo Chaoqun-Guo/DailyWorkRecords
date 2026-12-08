@@ -1,0 +1,33 @@
+.pc-layout {
+  display: grid;
+  grid-template-columns: minmax(290px, 0.9fr) minmax(360px, 1.3fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .pc-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pc-contact-item {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.pc-contact-item.active {
+  border-color: var(--color-primary);
+}
+
+.pc-inter-card {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  margin-bottom: 8px;
+}
