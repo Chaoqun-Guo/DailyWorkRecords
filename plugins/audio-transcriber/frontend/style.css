@@ -9,7 +9,7 @@
   padding: 8px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
   color: var(--color-text);
   font-size: 13px;
   font-weight: 500;
@@ -25,15 +25,20 @@
 
 .aud-workspace {
   display: grid;
-  grid-template-columns: minmax(320px, 1.05fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 
-@media (max-width: 960px) {
-  .aud-workspace {
-    grid-template-columns: 1fr;
-  }
+.aud-workspace > .card {
+  min-width: 0;
+}
+
+.aud-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 
 .aud-dropzone {
@@ -41,7 +46,7 @@
   border-radius: var(--radius-md);
   padding: 20px;
   text-align: center;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   cursor: pointer;
   margin-bottom: 12px;
   transition: border-color 0.15s ease, background 0.15s ease;
@@ -60,7 +65,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   margin-bottom: 12px;
 }
 
@@ -87,13 +92,14 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: 8px 10px;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   margin-bottom: 12px;
   font-size: 13px;
 }
 
 .aud-seg-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 5px 0;
   border-bottom: 1px dashed var(--color-border);
@@ -116,15 +122,34 @@
   white-space: nowrap;
 }
 
+.aud-history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.aud-history-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
 .aud-history-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
   cursor: pointer;
 }
 
@@ -136,4 +161,16 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .aud-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .aud-title-row {
+    grid-template-columns: 1fr;
+  }
 }

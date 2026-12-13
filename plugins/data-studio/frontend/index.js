@@ -59,8 +59,8 @@ export function register(uiCtx) {
 
           <div id="ds-vault-box" class="hidden" style="border-top:1px solid var(--color-border);padding-top:10px;margin-top:8px">
             <div style="font-size:12px;font-weight:600;margin-bottom:6px">含 Markdown 表格的记录与知识文档：</div>
-            <div style="display:flex;gap:8px">
-              <select id="ds-vault-select" class="select" style="flex:1"></select>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <select id="ds-vault-select" class="select" style="flex:1;min-width:180px"></select>
               <button type="button" class="btn btn-sm btn-primary" id="ds-vault-load">载入此表</button>
             </div>
           </div>
@@ -68,7 +68,7 @@ export function register(uiCtx) {
           <div id="ds-filter-box" class="hidden" style="border-top:1px solid var(--color-border);padding-top:12px;margin-top:10px">
             <h3 class="card-title">2. 筛选、排序与透视配置</h3>
             <div id="ds-sheets" class="ds-sheets"></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div class="ds-form-grid-2">
               <div class="form-group">
                 <label class="form-label">全表关键词过滤</label>
                 <input id="ds-filter-kw" class="input" placeholder="输入关键词…" />
@@ -78,7 +78,7 @@ export function register(uiCtx) {
                 <select id="ds-sort-col" class="select"><option value="">默认顺序</option></select>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+            <div class="ds-form-grid-4">
               <div class="form-group">
                 <label class="form-label">分组列 (Group)</label>
                 <select id="ds-group-col" class="select"></select>
@@ -106,7 +106,7 @@ export function register(uiCtx) {
                 </select>
               </div>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" id="ds-with-ai" /> AI 生成数据洞察结论</label>
               <button type="button" class="btn btn-primary btn-sm" id="ds-pivot-btn">📊 执行透视与绘图</button>
             </div>
@@ -119,7 +119,7 @@ export function register(uiCtx) {
             <span id="ds-status-badge" class="badge">等待导入</span>
           </h3>
           <div id="ds-profiles" class="ds-profiles"></div>
-          <div id="ds-insight" style="font-size:13px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--color-bg-subtle);margin-bottom:10px" class="hidden"></div>
+          <div id="ds-insight" style="font-size:13px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--color-bg-secondary);margin-bottom:10px" class="hidden"></div>
           <div id="ds-chart-box" class="ds-chart-box hidden"></div>
           <div id="ds-pivot-table-wrap" class="ds-table-wrap hidden"></div>
           <div id="ds-preview-wrap" class="ds-table-wrap hidden"></div>
@@ -145,8 +145,15 @@ export function register(uiCtx) {
       <div class="card" style="margin-top:16px">
         <h3 class="card-title">
           <span>4. 已载入数据集历史</span>
-          <button type="button" class="btn btn-sm" id="ds-clear-history">🗑️ 清空历史</button>
+          <button type="button" class="btn btn-sm btn-danger" id="ds-clear-history">🗑️ 清空历史</button>
         </h3>
+        <div class="ds-history-toolbar">
+          <input id="ds-hist-q" class="input" placeholder="按名称或文件名筛选数据集…" style="flex:1;min-width:180px" />
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="ds-hist-select-all" /> 全选
+          </label>
+          <button type="button" class="btn btn-sm btn-danger hidden" id="ds-hist-batch-del">🗑 批量删除 (<span id="ds-hist-sel-count">0</span>)</button>
+        </div>
         <div id="ds-history-list" class="ds-history-list"><div style="font-size:13px;color:var(--color-text-muted)">加载中…</div></div>
       </div>
     `;
@@ -257,7 +264,7 @@ export function register(uiCtx) {
 
     function renderTableHtml(headers, rows, caption) {
       return `
-        <div style="font-size:12px;font-weight:600;padding:6px 8px;background:var(--color-bg-subtle);border-bottom:1px solid var(--color-border)">${esc(caption)}</div>
+        <div style="font-size:12px;font-weight:600;padding:6px 8px;background:var(--color-bg-secondary);border-bottom:1px solid var(--color-border)">${esc(caption)}</div>
         <table class="ds-table">
           <thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
           <tbody>${rows.map((r) => `<tr>${headers.map((_, i) => `<td>${esc(r[i] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>
@@ -436,36 +443,98 @@ export function register(uiCtx) {
       badgeEl.textContent = "等待导入";
     }
 
+    const selectedHistoryIds = new Set();
+    const histQEl = container.querySelector("#ds-hist-q");
+    const histSelAllEl = container.querySelector("#ds-hist-select-all");
+    const histBatchDelBtn = container.querySelector("#ds-hist-batch-del");
+    const histSelCountEl = container.querySelector("#ds-hist-sel-count");
+
+    function updateHistoryBatchBar() {
+      const visibleIds = historyItems.map((it) => it.job_id);
+      for (const id of Array.from(selectedHistoryIds)) {
+        if (!visibleIds.includes(id)) selectedHistoryIds.delete(id);
+      }
+      const n = selectedHistoryIds.size;
+      if (histSelCountEl) histSelCountEl.textContent = String(n);
+      if (histBatchDelBtn) histBatchDelBtn.classList.toggle("hidden", n === 0);
+      if (histSelAllEl) histSelAllEl.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedHistoryIds.has(id));
+    }
+
     function renderHistoryList() {
+      updateHistoryBatchBar();
       if (!historyItems.length) {
-        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">暂无表格分析历史</div>`;
+        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">暂无匹配的数据集历史</div>`;
         return;
       }
       histListEl.innerHTML = historyItems
         .map(
           (it) => `
             <div class="ds-history-item ${currentDataset && currentDataset.job_id === it.job_id ? "active" : ""}" data-id="${esc(it.job_id)}">
-              <div>
-                <div style="font-weight:600;font-size:13px">${esc(it.title)}</div>
-                <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.filename)} · ${it.row_count} 行 · ${(it.sheets || []).length} Sheet</div>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <input type="checkbox" class="ds-hist-cb" data-id="${esc(it.job_id)}" ${selectedHistoryIds.has(it.job_id) ? "checked" : ""} />
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:600;font-size:13px;word-break:break-word">${esc(it.title)}</div>
+                  <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.filename)} · ${it.row_count} 行 · ${(it.sheets || []).length} Sheet</div>
+                </div>
               </div>
-              <button type="button" class="btn btn-sm ds-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm ds-edit-btn" data-id="${esc(it.job_id)}">✏️ 重命名</button>
+                <button type="button" class="btn btn-sm btn-danger ds-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              </div>
             </div>
           `
         )
         .join("");
+      histListEl.querySelectorAll(".ds-hist-cb").forEach((cb) => {
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) selectedHistoryIds.add(cb.dataset.id);
+          else selectedHistoryIds.delete(cb.dataset.id);
+          updateHistoryBatchBar();
+        };
+      });
       histListEl.querySelectorAll(".ds-history-item").forEach((el) => {
         el.onclick = (e) => {
-          if (e.target.closest(".ds-del-btn")) return;
+          if (e.target.closest(".ds-del-btn, .ds-edit-btn, .ds-hist-cb")) return;
           const found = historyItems.find((x) => x.job_id === el.dataset.id);
           if (found) loadDatasetView(found);
+        };
+      });
+      histListEl.querySelectorAll(".ds-edit-btn").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const item = historyItems.find((x) => x.job_id === btn.dataset.id);
+          if (!item) return;
+          const nextTitle = window.prompt("输入新的数据集名称：", item.title || "");
+          if (nextTitle === null) return;
+          const trimmed = nextTitle.trim();
+          if (!trimmed) {
+            uiCtx.showToast("名称不能为空", "error");
+            return;
+          }
+          try {
+            await uiCtx.api.patch(`history/${encodeURIComponent(btn.dataset.id)}`, { title: trimmed });
+            if (currentDataset && currentDataset.job_id === btn.dataset.id) currentDataset.title = trimmed;
+            await loadHistory();
+            uiCtx.showToast("已重命名数据集", "success");
+          } catch (err) {
+            uiCtx.showToast(err.message || "重命名失败", "error");
+          }
         };
       });
       histListEl.querySelectorAll(".ds-del-btn").forEach((btn) => {
         btn.onclick = async (e) => {
           e.stopPropagation();
+          const ok = await uiCtx.confirmDialog({
+            title: "删除数据集",
+            message: "确定删除该数据集分析记录及导出文件？",
+            confirmText: "删除",
+            dangerLevel: "medium",
+          });
+          if (!ok) return;
           try {
             await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.id)}`);
+            selectedHistoryIds.delete(btn.dataset.id);
             if (currentDataset && currentDataset.job_id === btn.dataset.id) resetRightPane();
             await loadHistory();
             uiCtx.showToast("已删除数据集", "success");
@@ -478,7 +547,8 @@ export function register(uiCtx) {
 
     async function loadHistory() {
       try {
-        const res = await uiCtx.api.get("history");
+        const q = (histQEl?.value || "").trim();
+        const res = await uiCtx.api.get(q ? `history?q=${encodeURIComponent(q)}` : "history");
         historyItems = res?.items || [];
         defaultTarget = res?.default_target || "knowledge";
         targetEl.value = defaultTarget;
@@ -488,9 +558,54 @@ export function register(uiCtx) {
       }
     }
 
+    if (histQEl) {
+      let dsTimer = null;
+      histQEl.oninput = () => {
+        clearTimeout(dsTimer);
+        dsTimer = setTimeout(() => loadHistory(), 220);
+      };
+    }
+    if (histSelAllEl) {
+      histSelAllEl.onchange = () => {
+        if (histSelAllEl.checked) historyItems.forEach((it) => selectedHistoryIds.add(it.job_id));
+        else selectedHistoryIds.clear();
+        renderHistoryList();
+      };
+    }
+    if (histBatchDelBtn) {
+      histBatchDelBtn.onclick = async () => {
+        const ids = Array.from(selectedHistoryIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量删除数据集",
+          message: `确定删除选中的 ${ids.length} 份数据集历史记录？`,
+          confirmText: "删除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", job_ids: ids });
+          if (currentDataset && selectedHistoryIds.has(currentDataset.job_id)) resetRightPane();
+          selectedHistoryIds.clear();
+          await loadHistory();
+          uiCtx.showToast(`已删除 ${ids.length} 份数据集`, "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量删除失败", "error");
+        }
+      };
+    }
+
     container.querySelector("#ds-clear-history").onclick = async () => {
+      const ok = await uiCtx.confirmDialog({
+        title: "清空数据集历史",
+        message: "确定清空全部已载入的数据集历史与导出文件？",
+        confirmText: "清空",
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
       try {
         await uiCtx.api.del("history");
+        selectedHistoryIds.clear();
         resetRightPane();
         await loadHistory();
         uiCtx.showToast("已清空数据集历史", "success");

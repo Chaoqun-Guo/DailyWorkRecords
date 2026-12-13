@@ -320,6 +320,21 @@ export function register(uiCtx) {
             <h3 class="card-title" style="margin:0">📜 最近专注记录</h3>
             <button type="button" class="btn btn-sm btn-danger" id="ft-clear-btn">清空历史</button>
           </div>
+          <div class="focus-filter-bar">
+            <input id="ft-filter-q" type="search" class="input" placeholder="搜索专注总结、项目、任务或标签…" />
+            <select id="ft-filter-mode" class="select select-sm">
+              <option value="">全部模式</option>
+              <option value="focus">深度专注</option>
+              <option value="short_break">短时休息</option>
+              <option value="long_break">长时休息</option>
+            </select>
+          </div>
+          <div class="focus-batch-bar">
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+              <input type="checkbox" id="ft-batch-sel-all" /> 全选 (<span id="ft-batch-sel-cnt">0</span>)
+            </label>
+            <button type="button" class="btn btn-sm btn-danger" id="ft-batch-del-btn" disabled>🗑️ 批量删除</button>
+          </div>
           <div id="ft-history-wrap" class="focus-history-wrap">
             <div class="focus-empty">加载中…</div>
           </div>
@@ -343,6 +358,23 @@ export function register(uiCtx) {
     const saveCheck = container.querySelector("#ft-save-record-check");
     const saveWrap = container.querySelector("#ft-save-record-wrap");
     const historyWrap = container.querySelector("#ft-history-wrap");
+    const filterQEl = container.querySelector("#ft-filter-q");
+    const filterModeEl = container.querySelector("#ft-filter-mode");
+    const batchSelAllEl = container.querySelector("#ft-batch-sel-all");
+    const batchSelCntEl = container.querySelector("#ft-batch-sel-cnt");
+    const batchDelBtn = container.querySelector("#ft-batch-del-btn");
+    const selectedSessionIds = new Set();
+
+    function syncFtBatchUi(visibleItems) {
+      const ids = visibleItems.map((s) => s.session_id);
+      const chkVis = ids.filter((id) => selectedSessionIds.has(id)).length;
+      if (batchSelCntEl) batchSelCntEl.textContent = String(selectedSessionIds.size);
+      if (batchDelBtn) batchDelBtn.disabled = selectedSessionIds.size === 0;
+      if (batchSelAllEl) {
+        batchSelAllEl.checked = ids.length > 0 && chkVis === ids.length;
+        batchSelAllEl.indeterminate = chkVis > 0 && chkVis < ids.length;
+      }
+    }
 
     function renderDropdowns() {
       const curProj = state.form.projectId;
@@ -374,9 +406,19 @@ export function register(uiCtx) {
     }
 
     function renderHistory() {
-      const items = state.sessions || [];
+      const qNorm = (filterQEl?.value || "").trim().toLowerCase();
+      const mNorm = filterModeEl?.value || "";
+      const items = (state.sessions || []).filter((s) => {
+        if (mNorm && s.mode !== mNorm) return false;
+        if (qNorm) {
+          const hay = `${s.summary || ""}\n${s.project_name || ""}\n${s.task_title || ""}\n${(s.tags || []).join(" ")}`.toLowerCase();
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
+      });
       if (!items.length) {
-        historyWrap.innerHTML = `<div class="focus-empty">暂无专注会话，点击「▶ 开始专注」开启第一颗番茄吧。</div>`;
+        historyWrap.innerHTML = `<div class="focus-empty">${(state.sessions || []).length ? "无匹配专注记录" : "暂无专注会话，点击「▶ 开始专注」开启第一颗番茄吧。"}</div>`;
+        syncFtBatchUi([]);
         return;
       }
 
@@ -384,6 +426,7 @@ export function register(uiCtx) {
         <table class="focus-history-table">
           <thead>
             <tr>
+              <th style="width:28px">选</th>
               <th>模式 / 时长</th>
               <th>总结与关联</th>
               <th>时间</th>
@@ -408,6 +451,9 @@ export function register(uiCtx) {
                 return `
                   <tr>
                     <td>
+                      <input type="checkbox" class="ft-sess-cb" data-sid="${uiCtx.escapeHtml(s.session_id)}" ${selectedSessionIds.has(s.session_id) ? "checked" : ""} aria-label="选择会话" />
+                    </td>
+                    <td>
                       <span class="badge ${modeBadgeClass}">${uiCtx.escapeHtml(modeLabel(s.mode))}</span>
                       <div class="focus-duration-cell">${uiCtx.escapeHtml(String(s.duration_minutes))} 分钟</div>
                     </td>
@@ -418,7 +464,10 @@ export function register(uiCtx) {
                     </td>
                     <td class="focus-time-cell">${uiCtx.escapeHtml(uiCtx.formatTimeShort(s.completed_at))}</td>
                     <td>
-                      <button type="button" class="btn btn-sm btn-danger" data-del-session="${uiCtx.escapeHtml(s.session_id)}">删除</button>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap">
+                        <button type="button" class="btn btn-sm" data-edit-session="${uiCtx.escapeHtml(s.session_id)}">✏️</button>
+                        <button type="button" class="btn btn-sm btn-danger" data-del-session="${uiCtx.escapeHtml(s.session_id)}">删除</button>
+                      </div>
                     </td>
                   </tr>
                 `;
@@ -428,11 +477,65 @@ export function register(uiCtx) {
         </table>
       `;
 
+      historyWrap.querySelectorAll(".ft-sess-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedSessionIds.add(cb.dataset.sid);
+          else selectedSessionIds.delete(cb.dataset.sid);
+          syncFtBatchUi(items);
+        };
+      });
+
+      historyWrap.querySelectorAll("[data-edit-session]").forEach((btn) => {
+        btn.onclick = () => {
+          const sid = btn.dataset.editSession;
+          const sess = (state.sessions || []).find((x) => x.session_id === sid);
+          if (!sess) return;
+          uiCtx.openModal({
+            title: "✏️ 编辑专注记录",
+            bodyHtml: `
+              <div class="form-group">
+                <label class="form-label">专注完成总结</label>
+                <textarea id="ft-ed-sum" class="textarea" rows="3">${uiCtx.escapeHtml(sess.summary || "")}</textarea>
+              </div>
+              <div class="form-group">
+                <label class="form-label">标签（逗号分隔）</label>
+                <input id="ft-ed-tags" class="input" value="${uiCtx.escapeHtml((sess.tags || []).join(", "))}" />
+              </div>
+            `,
+            footerHtml: `<button type="button" class="btn" id="ft-ed-cancel">取消</button><button type="button" class="btn btn-primary" id="ft-ed-save">保存</button>`,
+            onMount: (box, close) => {
+              box.querySelector("#ft-ed-cancel").onclick = close;
+              box.querySelector("#ft-ed-save").onclick = async () => {
+                const summary = box.querySelector("#ft-ed-sum").value.trim();
+                const tags = box.querySelector("#ft-ed-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+                try {
+                  const res = await uiCtx.api.patch(`sessions/${encodeURIComponent(sid)}`, { summary, tags });
+                  if (res?.session) Object.assign(sess, res.session);
+                  close();
+                  uiCtx.showToast("已更新专注记录", "success");
+                  syncUi();
+                } catch (err) {
+                  uiCtx.showToast(err.message || "更新失败", "error");
+                }
+              };
+            },
+          });
+        };
+      });
+
       historyWrap.querySelectorAll("[data-del-session]").forEach((btn) => {
         btn.onclick = async () => {
           const sid = btn.dataset.delSession;
+          const ok = await uiCtx.confirmDialog({
+            title: "删除专注会话",
+            message: "确认删除该条专注计时记录？",
+            confirmText: "确认删除",
+            dangerLevel: "medium",
+          });
+          if (!ok) return;
           try {
             const res = await uiCtx.api.del(`sessions/${encodeURIComponent(sid)}`);
+            selectedSessionIds.delete(sid);
             state.sessions = state.sessions.filter((it) => it.session_id !== sid);
             if (res?.stats) state.stats = res.stats;
             uiCtx.showToast("已删除该专注记录", "info");
@@ -442,6 +545,7 @@ export function register(uiCtx) {
           }
         };
       });
+      syncFtBatchUi(items);
     }
 
     function syncUi() {
@@ -540,6 +644,47 @@ export function register(uiCtx) {
     };
     saveCheck.onchange = () => {
       state.form.saveAsRecord = saveCheck.checked;
+    };
+
+    filterQEl.oninput = () => renderHistory();
+    filterModeEl.onchange = () => renderHistory();
+    batchSelAllEl.onchange = () => {
+      const qNorm = (filterQEl?.value || "").trim().toLowerCase();
+      const mNorm = filterModeEl?.value || "";
+      const visible = (state.sessions || []).filter((s) => {
+        if (mNorm && s.mode !== mNorm) return false;
+        if (qNorm) {
+          const hay = `${s.summary || ""}\n${s.project_name || ""}\n${s.task_title || ""}\n${(s.tags || []).join(" ")}`.toLowerCase();
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
+      });
+      visible.forEach((s) => {
+        if (batchSelAllEl.checked) selectedSessionIds.add(s.session_id);
+        else selectedSessionIds.delete(s.session_id);
+      });
+      renderHistory();
+    };
+    batchDelBtn.onclick = async () => {
+      const ids = Array.from(selectedSessionIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除专注记录",
+        message: `确认永久删除选中的 ${ids.length} 条专注会话记录？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        const res = await uiCtx.api.post("sessions/batch", { action: "delete", session_ids: ids });
+        state.sessions = (state.sessions || []).filter((s) => !selectedSessionIds.has(s.session_id));
+        selectedSessionIds.clear();
+        if (res?.stats) state.stats = res.stats;
+        uiCtx.showToast(res.message || "批量删除完成", "info");
+        syncUi();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+      }
     };
 
     container.querySelector("#ft-clear-btn").onclick = async () => {
@@ -646,7 +791,11 @@ export function register(uiCtx) {
       state.listeners.add(widgetListener);
 
       syncWidget();
-      loadBackendData().catch(() => {});
+      loadBackendData().catch((err) => {
+        if (el.isConnected) {
+          modeEl.textContent = `加载异常: ${err?.message || "请重试"}`;
+        }
+      });
     },
   });
 

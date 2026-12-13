@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import fcntl
+import os
 import sqlite3
 import threading
+import time
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from fastapi import Request
+
+from app.exceptions import AppError
 
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
@@ -375,25 +382,664 @@ CREATE INDEX IF NOT EXISTS idx_share_links_entity ON share_links(entity_type, en
 """
 
 
-class Database:
-    """Thread-safe SQLite connection manager and schema initializer."""
+_RAW_HANDLES: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+_CURSOR_OWNERS: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+
+
+def _get_raw_handle(proxy: Any) -> Any:
+    raw = _RAW_HANDLES.get(proxy)
+    if raw is None:
+        raise sqlite3.ProgrammingError("Cannot operate on a closed or unregistered SQLite handle.")
+    return raw
+
+
+class DatabaseMaintenanceBarrierError(AppError):
+    """Raised when DB operations are blocked by active maintenance/recovery barrier."""
+
+    def __init__(self, message: str = "数据库处于维护恢复屏障状态，暂停访问", detail: str = "") -> None:
+        super().__init__("E-5003", message, status_code=503, detail=detail)
+
+
+def _read_authorizer(action, arg1, arg2, _database, _source):
+    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and arg1.lower() == "query_only" and arg2 is not None:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def _owner():
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        task = None
+    return os.getpid(), threading.current_thread(), task
+
+
+class _ManagedCursorProxy:
+    """Tracked SQLite cursor proxy enforcing maintenance barrier and cursor lifecycle."""
+
+    def __init__(self, parent_conn: _ManagedConnectionProxy, raw_cursor: sqlite3.Cursor, cursor_id: int) -> None:
+        _RAW_HANDLES[self] = raw_cursor
+        _CURSOR_OWNERS[self] = parent_conn
+        object.__setattr__(self, "_cursor_id", cursor_id)
+        object.__setattr__(self, "_closed", False)
+
+    @property
+    def connection(self) -> _ManagedConnectionProxy:
+        return _CURSOR_OWNERS[self]
+
+    @property
+    def lastrowid(self) -> int | None:
+        return _get_raw_handle(self).lastrowid
+
+    @property
+    def rowcount(self) -> int:
+        return _get_raw_handle(self).rowcount
+
+    @property
+    def description(self) -> Any:
+        return _get_raw_handle(self).description
+
+    @property
+    def arraysize(self) -> int:
+        return _get_raw_handle(self).arraysize
+
+    @arraysize.setter
+    def arraysize(self, value: int) -> None:
+        _get_raw_handle(self).arraysize = value
+
+    def _run_guarded(self, fn_name: str, *args: Any) -> Any:
+        parent = _CURSOR_OWNERS[self]
+        db = _RAW_HANDLES_DB[parent]
+        if fn_name not in {"execute", "executemany", "executescript", "fetchone", "fetchmany", "fetchall", "__next__"}:
+            raise AttributeError(fn_name)
+        raw_cur = _get_raw_handle(self)
+        db._begin_query(parent, self)
+        try:
+            res = getattr(raw_cur, fn_name)(*args)
+            db._sync_conn_tx_state(parent)
+            return self if res is raw_cur else res
+        finally:
+            db._end_query(parent)
+
+    def execute(self, sql: str, parameters: Any = ()) -> _ManagedCursorProxy:
+        self._run_guarded("execute", sql, parameters)
+        return self
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> _ManagedCursorProxy:
+        self._run_guarded("executemany", sql, seq_of_parameters)
+        return self
+
+    def executescript(self, sql_script: str) -> _ManagedCursorProxy:
+        self._run_guarded("executescript", sql_script)
+        return self
+
+    def fetchone(self) -> Any:
+        return self._run_guarded("fetchone")
+
+    def fetchmany(self, size: int | None = None) -> list[Any]:
+        return self._run_guarded("fetchmany", *(() if size is None else (size,)))
+
+    def fetchall(self) -> list[Any]:
+        return self._run_guarded("fetchall")
+
+    def __iter__(self) -> Iterator[Any]:
+        parent = self.connection
+        db = _RAW_HANDLES_DB[parent]
+        db._begin_query(parent, self)
+        db._end_query(parent)
+        return self
+
+    def __next__(self) -> Any:
+        return self._run_guarded("__next__")
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self.connection._check_owner()
+        _get_raw_handle(self).close()
+        object.__setattr__(self, "_closed", True)
+        parent = _CURSOR_OWNERS.get(self)
+        if parent is not None:
+            parent._unregister_cursor(self._cursor_id)
+
+    def __del__(self) -> None:
+        try:
+            if not getattr(self, "_closed", True):
+                self.close()
+        except Exception:
+            pass
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(f"_ManagedCursorProxy 禁止直接透传未授权属性: {name}")
+
+
+_RAW_HANDLES_DB: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+
+
+class _ManagedConnectionProxy:
+    """Tracked SQLite connection proxy blocking unguarded raw queries and cross-thread closes."""
+
+    def __init__(
+        self,
+        db: Database,
+        raw_conn: sqlite3.Connection,
+        conn_id: int,
+        owner_thread_id: int,
+        owner_thread_name: str,
+        purpose: str,
+    ) -> None:
+        self._owner = _owner()
+        _RAW_HANDLES[self] = raw_conn
+        _RAW_HANDLES_DB[self] = db
+        object.__setattr__(self, "_conn_id", conn_id)
+        object.__setattr__(self, "_owner_thread_id", owner_thread_id)
+        object.__setattr__(self, "_owner_thread_name", owner_thread_name)
+        object.__setattr__(self, "_purpose", purpose)
+        object.__setattr__(self, "_closed", False)
+        object.__setattr__(self, "_cursor_refs", {})
+
+    @property
+    def row_factory(self) -> Any:
+        return _get_raw_handle(self).row_factory
+
+    @row_factory.setter
+    def row_factory(self, factory: Any) -> None:
+        if factory is not None and factory is not sqlite3.Row:
+            raise TypeError("Only built-in row factories are supported")
+        self._check_owner()
+        _get_raw_handle(self).row_factory = factory
+
+    @property
+    def in_transaction(self) -> bool:
+        return bool(_get_raw_handle(self).in_transaction)
+
+    @property
+    def total_changes(self) -> int:
+        return int(_get_raw_handle(self).total_changes)
+
+    @property
+    def isolation_level(self) -> Any:
+        return _get_raw_handle(self).isolation_level
+
+    @isolation_level.setter
+    def isolation_level(self, level: Any) -> None:
+        with self._operation():
+            _get_raw_handle(self).isolation_level = level
+
+    @property
+    def closed(self) -> bool:
+        return bool(self._closed)
+
+    def _check_owner(self) -> None:
+        if self._owner != _owner():
+            raise sqlite3.ProgrammingError("SQLite handle belongs to a different execution context")
+
+    @contextmanager
+    def _operation(self, *, cleanup: bool = False):
+        db = _RAW_HANDLES_DB[self]
+        db._begin_query(self, None, cleanup=cleanup)
+        try:
+            yield
+        finally:
+            db._end_query(self)
+
+    def _register_cursor(self, cur: _ManagedCursorProxy) -> None:
+        self._cursor_refs[cur._cursor_id] = weakref.ref(cur)
+
+    def _unregister_cursor(self, cursor_id: int) -> None:
+        self._cursor_refs.pop(cursor_id, None)
+        _RAW_HANDLES_DB[self]._unregister_cursor_record(cursor_id)
+
+    def cursor(self, factory: Any = None) -> _ManagedCursorProxy:
+        return _RAW_HANDLES_DB[self]._create_managed_cursor(self, factory=factory)
+
+    def execute(self, sql: str, parameters: Any = ()) -> _ManagedCursorProxy:
+        cur = self.cursor()
+        try:
+            cur.execute(sql, parameters)
+            return cur
+        except Exception:
+            try:
+                cur.close()
+            except Exception:
+                pass
+            raise
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> _ManagedCursorProxy:
+        cur = self.cursor()
+        try:
+            cur.executemany(sql, seq_of_parameters)
+            return cur
+        except Exception:
+            try:
+                cur.close()
+            except Exception:
+                pass
+            raise
+
+    def executescript(self, sql_script: str) -> _ManagedCursorProxy:
+        cur = self.cursor()
+        try:
+            cur.executescript(sql_script)
+            return cur
+        except Exception:
+            try:
+                cur.close()
+            except Exception:
+                pass
+            raise
+
+    def commit(self) -> None:
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+        with self._operation():
+            _get_raw_handle(self).commit()
+
+    def rollback(self) -> None:
+        # Owners may still unwind existing transactions while admission is closed.
+        with self._operation(cleanup=True):
+            _get_raw_handle(self).rollback()
+
+    def interrupt(self) -> None:
+        with _RAW_HANDLES_DB[self]._registry_cond:
+            if not self._closed:
+                _get_raw_handle(self).interrupt()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._check_owner()
+        db = _RAW_HANDLES_DB[self]
+        with db._registry_cond:
+            if db._conn_records[self._conn_id]["in_flight_queries"]:
+                raise sqlite3.ProgrammingError("SQLite operation still active")
+            for ref in list(self._cursor_refs.values()):
+                cur = ref()
+                if cur is not None:
+                    cur.close()
+            _get_raw_handle(self).close()
+            self._closed = True
+            db._unregister_connection(self._conn_id)
+
+    def __enter__(self) -> _ManagedConnectionProxy:
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+        return self
+
+    def __exit__(self, exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
+        if self._closed:
+            return
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(f"_ManagedConnectionProxy 禁止直接访问未受控原生连接属性: {name}")
+
+
+class _DatabaseRegistry(type):
+    """One lifecycle per canonical live path within the supported worker."""
+    _lock = threading.Lock()
+    _instances = weakref.WeakValueDictionary()
+
+    def __call__(cls, db_path: Path):
+        path = Path(db_path).resolve()
+        key = (cls, os.getpid(), path)
+        with cls._lock:
+            db = cls._instances.get(key)
+            if db is None:
+                db = super().__call__(path)
+                cls._instances[key] = db
+            return db
+
+
+class Database(metaclass=_DatabaseRegistry):
+    """Thread-safe SQLite connection manager, lifecycle registry, and schema initializer."""
 
     def __init__(self, db_path: Path) -> None:
+        from app.utils.maintenance_gate import get_maintenance_gate
+
         self.db_path = db_path
         self.write_lock = threading.RLock()
         self.rebuilding = False
+        self.maintenance_gate = get_maintenance_gate(self.db_path.resolve().parent)
 
-    def connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
+        self._registry_cond = threading.Condition()
+        self._maintenance_barrier = False
+        self._barrier_holder = ""
+        self._barrier_owner = None
+        self._verifying = False
+        self._exclusive = None
+        self._next_conn_id = 1
+        self._next_cursor_id = 1
+        self._conn_records: dict[int, dict[str, Any]] = {}
+        self._cursor_records: dict[int, int] = {}
+
+    def _barrier_allows_current_thread(self) -> bool:
+        if not self._maintenance_barrier:
+            return True
+        if self._verifying and self._barrier_owner == _owner():
+            return True
+        return False
+
+    def _assert_barrier_locked(self, action: str) -> None:
+        if not self._barrier_allows_current_thread():
+            raise DatabaseMaintenanceBarrierError(
+                f"数据库维护屏障已激活（holder={self._barrier_holder}），拒绝 {action}",
+                detail=action,
+            )
+
+    def _begin_query(self, conn_proxy: _ManagedConnectionProxy, cur_proxy: _ManagedCursorProxy | None, *, cleanup=False) -> None:
+        with self._registry_cond:
+            conn_proxy._check_owner()
+            if conn_proxy._closed or (cur_proxy is not None and cur_proxy._closed):
+                raise sqlite3.ProgrammingError("Cannot operate on a closed database or cursor.")
+            if not cleanup:
+                self._assert_barrier_locked("执行查询/事务")
+            rec = self._conn_records.get(conn_proxy._conn_id)
+            if rec is not None:
+                rec["in_flight_queries"] += 1
+
+    def _end_query(self, conn_proxy: _ManagedConnectionProxy) -> None:
+        with self._registry_cond:
+            rec = self._conn_records.get(conn_proxy._conn_id)
+            if rec is not None:
+                rec["in_flight_queries"] = max(0, rec["in_flight_queries"] - 1)
+                if not conn_proxy._closed:
+                    try:
+                        rec["in_transaction"] = bool(_get_raw_handle(conn_proxy).in_transaction)
+                    except sqlite3.Error:
+                        pass
+            self._registry_cond.notify_all()
+
+    def _sync_conn_tx_state(self, conn_proxy: _ManagedConnectionProxy) -> None:
+        with self._registry_cond:
+            rec = self._conn_records.get(conn_proxy._conn_id)
+            if rec is not None and not conn_proxy._closed:
+                try:
+                    rec["in_transaction"] = bool(_get_raw_handle(conn_proxy).in_transaction)
+                except sqlite3.Error:
+                    pass
+            self._registry_cond.notify_all()
+
+    def _create_managed_cursor(
+        self,
+        conn_proxy: _ManagedConnectionProxy,
+        *,
+        factory: Any = None,
+    ) -> _ManagedCursorProxy:
+        with self._registry_cond:
+            if conn_proxy._closed:
+                raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+            conn_proxy._check_owner()
+            if factory is not None:
+                raise TypeError("Custom cursor factories are not supported")
+            self._assert_barrier_locked("创建游标")
+            raw_conn = _get_raw_handle(conn_proxy)
+            raw_cur = raw_conn.cursor()
+            cid = self._next_cursor_id
+            self._next_cursor_id += 1
+            cur_proxy = _ManagedCursorProxy(conn_proxy, raw_cur, cid)
+            self._cursor_records[cid] = conn_proxy._conn_id
+            conn_proxy._register_cursor(cur_proxy)
+            return cur_proxy
+
+    def _unregister_cursor_record(self, cursor_id: int) -> None:
+        with self._registry_cond:
+            self._cursor_records.pop(cursor_id, None)
+            self._registry_cond.notify_all()
+
+    def _unregister_connection(self, conn_id: int) -> None:
+        with self._registry_cond:
+            stale_cids = [cid for cid, owner_cid in self._cursor_records.items() if owner_cid == conn_id]
+            for cid in stale_cids:
+                self._cursor_records.pop(cid, None)
+            lock = self._conn_records[conn_id]["lock"]
+            if lock is not None:
+                lock.close()
+            self._conn_records.pop(conn_id)
+            self._registry_cond.notify_all()
+
+    def connection_stats(self) -> dict[str, Any]:
+        with self._registry_cond:
+            conns = []
+            active_tx = 0
+            in_flight = 0
+            for cid, rec in sorted(self._conn_records.items()):
+                proxy: _ManagedConnectionProxy = rec["proxy"]
+                is_tx = bool(rec["in_transaction"])
+                if is_tx:
+                    active_tx += 1
+                in_flight += int(rec["in_flight_queries"])
+                conns.append(
+                    {
+                        "conn_id": cid,
+                        "owner_thread_id": rec["owner_thread_id"],
+                        "owner_thread_name": rec["owner_thread_name"],
+                        "purpose": rec["purpose"],
+                        "opened_at": rec["opened_at"],
+                        "in_transaction": is_tx,
+                        "in_flight_queries": rec["in_flight_queries"],
+                        "open_cursors": sum(1 for v in self._cursor_records.values() if v == cid),
+                    }
+                )
+            return {
+                "maintenance_barrier": self._maintenance_barrier,
+                "barrier_holder": self._barrier_holder,
+                "active_connections": len(self._conn_records),
+                "active_transactions": active_tx,
+                "open_cursors": len(self._cursor_records),
+                "in_flight_queries": in_flight,
+                "connections": conns,
+            }
+
+    def begin_maintenance_barrier(self, holder: str = "maintenance") -> None:
+        with self._registry_cond:
+            if self._maintenance_barrier:
+                raise DatabaseMaintenanceBarrierError("已有维护屏障")
+            self._barrier_owner = _owner()
+            self._maintenance_barrier = True
+            self._barrier_holder = holder
+            self._registry_cond.notify_all()
+
+    def _check_barrier_owner(self):
+        if not self._maintenance_barrier or self._barrier_owner != _owner():
+            raise DatabaseMaintenanceBarrierError("未持有数据库维护屏障")
+
+    def assert_drained(self) -> None:
+        with self._registry_cond:
+            self._check_barrier_owner()
+            if self._conn_records or self._cursor_records or not self._exclusive or self._verifying:
+                raise DatabaseMaintenanceBarrierError("数据库未安全排空")
+
+    def set_barrier_verification_owner(self, enabled: bool) -> None:
+        with self._registry_cond:
+            self._check_barrier_owner()
+            if enabled:
+                self.assert_drained()
+            self._verifying = enabled
+
+    def end_maintenance_barrier(self) -> None:
+        with self._registry_cond:
+            self._check_barrier_owner()
+            if self._exclusive is not None:
+                self._exclusive.close()
+                self._exclusive = None
+            self._verifying = self._maintenance_barrier = False
+            self._barrier_owner = None
+            self._barrier_holder = ""
+            self._registry_cond.notify_all()
+
+    def _access_lock(self, mode):
+        # Separate from the writer gate: readers also pin the live DB inode.
+        fh = self.db_path.with_name("." + self.db_path.name + ".access.lock").open("a+b")
+        try:
+            fcntl.flock(fh, mode | fcntl.LOCK_NB)
+            return fh
+        except BaseException:
+            fh.close()
+            raise
+
+    def wait_and_drain_connections(
+        self,
+        *,
+        grace_timeout: float = 1.5,
+        total_timeout: float = 5.0,
+    ) -> dict[str, Any]:
+        """Wait for connection owners to finish and close connections; interrupt on grace timeout."""
+        def _is_fully_drained_locked() -> bool:
+            if self._conn_records or self._cursor_records:
+                return False
+            return True
+
+        with self._registry_cond:
+            if not self._maintenance_barrier:
+                raise DatabaseMaintenanceBarrierError("调用排空前必须先启用数据库维护屏障")
+            grace_deadline = time.monotonic() + max(0.0, float(grace_timeout))
+            while not _is_fully_drained_locked():
+                rem = grace_deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._registry_cond.wait(timeout=rem)
+
+            if not _is_fully_drained_locked():
+                proxies_to_interrupt = [rec["proxy"] for rec in self._conn_records.values()]
+            else:
+                proxies_to_interrupt = []
+
+        # Request SQLite interrupt ONLY; owners must exit and close connections themselves.
+        for proxy in proxies_to_interrupt:
+            try:
+                proxy.interrupt()
+            except Exception:
+                pass
+
+        with self._registry_cond:
+            final_deadline = time.monotonic() + max(0.0, float(total_timeout) - max(0.0, float(grace_timeout)))
+            while not _is_fully_drained_locked():
+                rem = final_deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._registry_cond.wait(timeout=rem)
+
+        with self._registry_cond:
+            self._check_barrier_owner()
+            if _is_fully_drained_locked() and self._exclusive is None:
+                while True:
+                    try:
+                        self._exclusive = self._access_lock(fcntl.LOCK_EX)
+                        break
+                    except BlockingIOError as exc:
+                        if time.monotonic() >= final_deadline:
+                            raise DatabaseMaintenanceBarrierError("其他进程数据库连接排空超时") from exc
+                        self._registry_cond.wait(0.01)
+        stats = self.connection_stats()
+        if (
+            stats["active_connections"] != 0
+            or stats["active_transactions"] != 0
+            or stats["open_cursors"] != 0
+            or stats["in_flight_queries"] != 0
+        ):
+            raise DatabaseMaintenanceBarrierError(
+                "数据库连接排空超时，仍有未关闭连接、事务或游标，已中止操作",
+                detail=(
+                    f"active_connections={stats['active_connections']}, "
+                    f"active_transactions={stats['active_transactions']}, "
+                    f"open_cursors={stats['open_cursors']}"
+                ),
+            )
+        self.assert_drained()
+        return {"drained": True, **stats}
+
+    def connect(self, *, purpose: str = "general") -> _ManagedConnectionProxy:
+        with self._registry_cond:
+            self._assert_barrier_locked(f"新建数据库连接 ({purpose})")
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                lock = None if self._verifying else self._access_lock(fcntl.LOCK_SH)
+            except BlockingIOError as exc:
+                raise DatabaseMaintenanceBarrierError() from exc
+            try:
+                frozen = self.maintenance_gate.is_recovery_locked()
+                read_only = purpose in ("read_conn", "system_backup_snapshot") or frozen
+                if read_only:
+                    # Ordinary readers let SQLite clean up its WAL on last close.
+                    # Frozen diagnostics must never open a writable handle.
+                    mode = "ro" if frozen else "rw"
+                    raw_conn = sqlite3.connect(self.db_path.as_uri() + "?mode=" + mode, uri=True)
+                else:
+                    raw_conn = sqlite3.connect(str(self.db_path))
+            except BaseException:
+                if lock:
+                    lock.close()
+                raise
+            try:
+                if read_only:
+                    raw_conn.execute("PRAGMA query_only = ON")
+                    raw_conn.set_authorizer(_read_authorizer)
+                raw_conn.row_factory = sqlite3.Row
+                raw_conn.execute("PRAGMA foreign_keys = ON;")
+                raw_conn.execute("PRAGMA busy_timeout = 5000;")
+            except Exception:
+                raw_conn.close()
+                if lock:
+                    lock.close()
+                raise
+            conn_id = self._next_conn_id
+            self._next_conn_id += 1
+            tid = threading.get_ident()
+            tname = threading.current_thread().name
+            proxy = _ManagedConnectionProxy(self, raw_conn, conn_id, tid, tname, purpose)
+            self._conn_records[conn_id] = {
+                "proxy": proxy,
+                "lock": lock,
+                "owner_thread_id": tid,
+                "owner_thread_name": tname,
+                "purpose": purpose,
+                "opened_at": time.time(),
+                "in_transaction": bool(raw_conn.in_transaction),
+                "in_flight_queries": 0,
+            }
+            return proxy
+
+    def managed_backup_to(self, staging_db_path: Path) -> None:
+        """Execute online SQLite backup from managed source connection to isolated staging file."""
+        if staging_db_path.resolve() == self.db_path or staging_db_path.is_symlink():
+            raise AppError("E-4003", "快照目标必须独立", status_code=403)
+        from contextlib import closing
+        with closing(self.connect(purpose="system_backup_snapshot")) as src:
+            # Claim a fresh file, never overwrite an existing database or hard link.
+            with staging_db_path.open("xb"):
+                pass
+            with closing(sqlite3.connect(str(staging_db_path), timeout=30.0)) as dst:
+                with src._operation():
+                    _get_raw_handle(src).backup(dst)
 
     def init_schema(self) -> None:
+        from app.config import (
+            get_protected_production_paths,
+            is_test_runtime,
+            paths_overlap,
+            validate_safe_directory_path,
+        )
+
+        data_dir = self.db_path.resolve().parent
+        validate_safe_directory_path(str(data_dir), "DB_DATA_DIR")
+        in_test, signals = is_test_runtime()
+        if in_test:
+            for prot in get_protected_production_paths():
+                if paths_overlap(data_dir, prot):
+                    raise AppError(
+                        "E-4003",
+                        f"安全护栏拦截：测试环境 ({', '.join(signals)}) 禁止初始化受保护生产数据库: {self.db_path}",
+                        status_code=403,
+                    )
+
         with self.write_lock:
-            conn = self.connect()
+            conn = self.connect(purpose="init_schema")
             try:
                 conn.executescript(SCHEMA_SQL)
                 ms_cols = {
@@ -411,26 +1057,30 @@ class Database:
                 conn.close()
 
     @contextmanager
-    def read_conn(self) -> Iterator[sqlite3.Connection]:
-        conn = self.connect()
+    def read_conn(self) -> Iterator[_ManagedConnectionProxy]:
+        conn = self.connect(purpose="read_conn")
         try:
             yield conn
         finally:
             conn.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
-        with self.write_lock:
-            conn = self.connect()
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                yield conn
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
+    def transaction(self) -> Iterator[_ManagedConnectionProxy]:
+        with self.maintenance_gate.writer_guard("db.transaction"):
+            with self.write_lock:
+                conn = self.connect(purpose="transaction")
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    yield conn
+                    conn.commit()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    raise
+                finally:
+                    conn.close()
 
 
 def get_db(request: Request) -> Database:

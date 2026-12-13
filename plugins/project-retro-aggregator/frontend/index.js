@@ -115,6 +115,13 @@ export function register(uiCtx) {
           <span>🗂 已保存复盘白皮书历史</span>
           <span class="badge" id="pra-history-count">0</span>
         </h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+          <input id="pra-hist-q" class="input" placeholder="按白皮书标题或项目筛选…" style="flex:1;min-width:160px" />
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="pra-hist-sel-all" /> 全选
+          </label>
+          <button type="button" class="btn btn-sm btn-danger hidden" id="pra-hist-batch-del">🗑 批量移除 (<span id="pra-hist-sel-count">0</span>)</button>
+        </div>
         <div id="pra-history-list"><div class="pra-hint">加载中…</div></div>
       </div>
     `;
@@ -270,36 +277,125 @@ export function register(uiCtx) {
       }
     }
 
+    const selectedRetroIds = new Set();
+    let historyItems = [];
+    const praHistQ = container.querySelector("#pra-hist-q");
+    const praSelAll = container.querySelector("#pra-hist-sel-all");
+    const praBatchDel = container.querySelector("#pra-hist-batch-del");
+    const praSelCount = container.querySelector("#pra-hist-sel-count");
+
+    function updatePraBatchBar() {
+      const visibleIds = historyItems.map((it) => it.retro_id).filter(Boolean);
+      for (const id of Array.from(selectedRetroIds)) {
+        if (!visibleIds.includes(id)) selectedRetroIds.delete(id);
+      }
+      const n = selectedRetroIds.size;
+      if (praSelCount) praSelCount.textContent = String(n);
+      if (praBatchDel) praBatchDel.classList.toggle("hidden", n === 0);
+      if (praSelAll) praSelAll.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedRetroIds.has(id));
+    }
+
     async function loadHistory() {
       const listEl = container.querySelector("#pra-history-list");
       const countEl = container.querySelector("#pra-history-count");
       try {
-        const res = await uiCtx.api.get("history");
+        const q = (praHistQ?.value || "").trim();
+        const res = await uiCtx.api.get(q ? `history?q=${encodeURIComponent(q)}` : "history");
         const items = res.items || [];
+        historyItems = items;
+        updatePraBatchBar();
         countEl.textContent = String(items.length);
         if (!items.length) {
-          listEl.innerHTML = `<div class="pra-empty-mini">暂无已保存的复盘白皮书</div>`;
+          listEl.innerHTML = `<div class="pra-empty-mini">暂无匹配的复盘白皮书</div>`;
           return;
         }
         listEl.innerHTML = items
           .map(
             (it) => `
             <div class="pra-history-item">
-              <div style="min-width:0;flex:1">
-                <a href="${esc(it.href || "#/knowledge")}" style="font-weight:600;word-break:break-word">${esc(it.title)}</a>
-                <div class="pra-item-meta">
-                  <span class="badge">${it.target === "knowledge" ? "知识库·长期记忆" : "工作记录·笔记"}</span>
-                  <span>项目：${esc(it.project_name || "")}</span> ·
-                  <span>${esc(uiCtx.formatTimeShort(it.created_at))}</span>
+              <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1">
+                ${it.retro_id ? `<input type="checkbox" class="pra-hist-cb" data-id="${esc(it.retro_id)}" ${selectedRetroIds.has(it.retro_id) ? "checked" : ""} style="margin-top:3px" />` : ""}
+                <div style="min-width:0;flex:1">
+                  <a href="${esc(it.href || "#/knowledge")}" style="font-weight:600;word-break:break-word">${esc(it.title)}</a>
+                  <div class="pra-item-meta">
+                    <span class="badge">${it.target === "knowledge" ? "知识库·长期记忆" : "工作记录·笔记"}</span>
+                    <span>项目：${esc(it.project_name || "")}</span> ·
+                    <span>${esc(uiCtx.formatTimeShort(it.created_at))}</span>
+                  </div>
                 </div>
               </div>
-              <a class="btn btn-sm" href="${esc(it.href || "#/knowledge")}">查看文档</a>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <a class="btn btn-sm" href="${esc(it.href || "#/knowledge")}">查看文档</a>
+                ${it.retro_id ? `<button type="button" class="btn btn-sm btn-danger" data-del-retro="${esc(it.retro_id)}">移除</button>` : ""}
+              </div>
             </div>`
           )
           .join("");
+        listEl.querySelectorAll(".pra-hist-cb").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedRetroIds.add(cb.dataset.id);
+            else selectedRetroIds.delete(cb.dataset.id);
+            updatePraBatchBar();
+          };
+        });
+        listEl.querySelectorAll("[data-del-retro]").forEach((btn) => {
+          btn.onclick = async () => {
+            const ok = await uiCtx.confirmDialog({
+              title: "移除复盘历史",
+              message: "确定从复盘历史列表中移除此记录？（不会删除已保存到知识库或工作记录的正文）",
+              confirmText: "移除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.delRetro)}`);
+              selectedRetroIds.delete(btn.dataset.delRetro);
+              uiCtx.showToast("已移除复盘历史记录", "info");
+              await loadHistory();
+            } catch (err) {
+              uiCtx.showToast(err.message || "移除失败", "error");
+            }
+          };
+        });
       } catch (err) {
         listEl.innerHTML = `<div style="color:var(--color-danger);font-size:12px">${esc(err.message)}</div>`;
       }
+    }
+
+    if (praHistQ) {
+      let praTimer = null;
+      praHistQ.oninput = () => {
+        clearTimeout(praTimer);
+        praTimer = setTimeout(() => loadHistory(), 220);
+      };
+    }
+    if (praSelAll) {
+      praSelAll.onchange = () => {
+        if (praSelAll.checked) historyItems.forEach((it) => it.retro_id && selectedRetroIds.add(it.retro_id));
+        else selectedRetroIds.clear();
+        loadHistory();
+      };
+    }
+    if (praBatchDel) {
+      praBatchDel.onclick = async () => {
+        const ids = Array.from(selectedRetroIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量移除复盘历史",
+          message: `确定移除选中的 ${ids.length} 条复盘历史记录？`,
+          confirmText: "移除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", retro_ids: ids });
+          selectedRetroIds.clear();
+          uiCtx.showToast(`已移除 ${ids.length} 条记录`, "success");
+          await loadHistory();
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量移除失败", "error");
+        }
+      };
     }
 
     async function loadProjects() {

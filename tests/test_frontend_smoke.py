@@ -138,9 +138,16 @@ def test_frontend_settings_integrations_served(client: TestClient):
         "share-batch-delete",
         "/shares/batch",
         'requireWord: "INIT"',
-        'requireWord: "RESTORE"',
+        'from "../import-recovery.js"',
+        "bindImports(container",
     ):
         assert expected in settings_js.text
+
+    recovery_js = client.get("/js/import-recovery.js")
+    assert recovery_js.status_code == 200
+    for expected in ('requireWord: "RESTORE"', "/restore", "/system/recovery/status",
+                     "confirm_replace", "ROLLED_BACK", "FAILED_NEEDS_MANUAL_RECOVERY"):
+        assert expected in recovery_js.text
 
     loader_js = client.get("/js/plugin-loader.js")
     assert loader_js.status_code == 200
@@ -483,8 +490,12 @@ def test_frontend_delete_and_cleanup_controls_served(client: TestClient):
             "workflow-pipelines",
             "registerDashboardWidget",
             "wp-trig-btn",
+            "wp-filter-q",
+            "wp-batch-bar",
+            "wp-edit-btn",
+            "wp-select-all",
         ],
-        "/plugins/workflow-pipelines/frontend/style.css": [".wp-grid", ".wp-card"],
+        "/plugins/workflow-pipelines/frontend/style.css": [".wp-grid", ".wp-card", ".wp-pipe-summary", ".wp-filter-bar", ".wp-batch-bar"],
         "/js/components/command-palette.js": [
             "openCommandPalette",
             "getRegisteredRoutes",

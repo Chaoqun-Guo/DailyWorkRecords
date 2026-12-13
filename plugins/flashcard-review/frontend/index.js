@@ -11,9 +11,19 @@ export function register(uiCtx) {
       <div class="page-header">
         <h1 class="page-title">📇 知识闪卡间隔回顾</h1>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn btn-sm" id="fc-reload-btn">🔄 刷新待复习队列</button>
+          <button type="button" class="btn btn-sm" id="fc-progress-btn">🗂️ 进度管理</button>
+          <button type="button" class="btn btn-sm" id="fc-reload-btn">🔄 刷新待复习队列</button>
           <span class="badge badge-primary">SM-2 记忆曲线</span>
         </div>
+      </div>
+
+      <div class="fc-filter-bar">
+        <input id="fc-filter-q" type="search" class="input" placeholder="按标题、项目或标签过滤复习队列…" />
+        <select id="fc-filter-type" class="select select-sm">
+          <option value="">全部知识类型</option>
+          <option value="article">技术文章 (article)</option>
+          <option value="memory">长期记忆 (memory)</option>
+        </select>
       </div>
 
       <div class="fc-stats-grid" id="fc-stats-grid">
@@ -139,7 +149,7 @@ export function register(uiCtx) {
           <div class="fc-question-box">
             <div class="fc-question-head">
               <span>❓ 主动回忆自测题</span>
-              <div style="display:flex;gap:6px;align-items:center">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 ${currentQuiz ? `<span class="badge">${currentQuiz.used_ai ? "DeepSeek 出题" : "本地提炼"}</span>` : ""}
                 <button type="button" class="btn btn-sm" id="fc-hint-btn" ${loadingQuiz ? "disabled" : ""}>💡 ${showHint ? "隐藏提示" : "看点提示"}</button>
                 <button type="button" class="btn btn-sm" id="fc-requiz-btn" ${loadingQuiz ? "disabled" : ""}>🎲 换一题</button>
@@ -228,9 +238,16 @@ export function register(uiCtx) {
       });
     }
 
+    const filterQEl = container.querySelector("#fc-filter-q");
+    const filterTypeEl = container.querySelector("#fc-filter-type");
+
     async function loadDueCards() {
+      const qs = new URLSearchParams();
+      if (filterQEl?.value.trim()) qs.set("q", filterQEl.value.trim());
+      if (filterTypeEl?.value) qs.set("art_type", filterTypeEl.value);
+      const qStr = qs.toString();
       try {
-        const res = await uiCtx.api.get("due");
+        const res = await uiCtx.api.get(qStr ? `due?${qStr}` : "due");
         cards = res.cards || [];
         stats = res.stats || stats;
         currentIndex = 0;
@@ -247,6 +264,77 @@ export function register(uiCtx) {
         stageEl.innerHTML = `<div class="card" style="color:var(--color-danger)">${uiCtx.escapeHtml(err.message || "加载闪卡队列失败")}</div>`;
       }
     }
+
+    filterQEl.oninput = () => loadDueCards();
+    filterTypeEl.onchange = () => loadDueCards();
+
+    container.querySelector("#fc-progress-btn").onclick = async () => {
+      try {
+        const res = await uiCtx.api.get("progress");
+        const pItems = res.items || [];
+        const sel = new Set();
+        uiCtx.openModal({
+          title: `🗂️ SM-2 复习进度管理 (${pItems.length})`,
+          bodyHtml: pItems.length
+            ? `
+              <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px">勾选卡片可批量重置间隔记忆状态，使其立即重新进入待复习队列。</div>
+              <div style="max-height:280px;overflow-y:auto">
+                ${pItems
+                  .map(
+                    (p) => `
+                  <label style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--color-border);font-size:12.5px;cursor:pointer">
+                    <span style="display:inline-flex;align-items:center;gap:6px">
+                      <input type="checkbox" class="fc-prog-cb" data-aid="${uiCtx.escapeHtml(p.article_id)}" />
+                      <code>${uiCtx.escapeHtml(String(p.article_id).slice(0, 8))}</code>
+                    </span>
+                    <span style="color:var(--color-text-secondary)">复习 ${p.repetitions || 0} 次 · 下次 ${uiCtx.escapeHtml(p.due_date || "-")}</span>
+                  </label>`
+                  )
+                  .join("")}
+              </div>
+            `
+            : `<div style="font-size:13px;color:var(--color-text-muted)">暂无已记录的 SM-2 复习进度。</div>`,
+          footerHtml: `
+            <button type="button" class="btn" id="fc-prog-close">关闭</button>
+            ${pItems.length ? `<button type="button" class="btn btn-sm" id="fc-prog-reset-sel">重置选中</button><button type="button" class="btn btn-sm btn-danger" id="fc-prog-reset-all">全部重置</button>` : ""}
+          `,
+          onMount: (box, close) => {
+            box.querySelector("#fc-prog-close").onclick = close;
+            box.querySelectorAll(".fc-prog-cb").forEach((cb) => {
+              cb.onchange = () => {
+                if (cb.checked) sel.add(cb.dataset.aid);
+                else sel.delete(cb.dataset.aid);
+              };
+            });
+            box.querySelector("#fc-prog-reset-sel")?.addEventListener("click", async () => {
+              if (!sel.size) {
+                uiCtx.showToast("请先勾选需要重置的卡片", "warning");
+                return;
+              }
+              await uiCtx.api.post("progress/reset", { article_ids: Array.from(sel), reset_all: false });
+              uiCtx.showToast("已重置选中卡片进度", "success");
+              close();
+              await loadDueCards();
+            });
+            box.querySelector("#fc-prog-reset-all")?.addEventListener("click", async () => {
+              const ok = await uiCtx.confirmDialog({
+                title: "重置全部闪卡进度",
+                message: "确认清空所有卡片的 SM-2 间隔重复记忆状态？",
+                confirmText: "确认重置",
+                dangerLevel: "medium",
+              });
+              if (!ok) return;
+              await uiCtx.api.post("progress/reset", { reset_all: true });
+              uiCtx.showToast("已重置全部闪卡进度", "info");
+              close();
+              await loadDueCards();
+            });
+          },
+        });
+      } catch (err) {
+        uiCtx.showToast(err.message || "加载复习进度失败", "error");
+      }
+    };
 
     container.querySelector("#fc-reload-btn").onclick = loadDueCards;
     await loadDueCards();
@@ -276,7 +364,7 @@ export function register(uiCtx) {
           )
           .join("");
         el.innerHTML = `
-          <div style="display:flex;gap:12px;font-size:12px;margin-bottom:8px">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">
             <span>今日待复习 <strong>${cards.length}</strong></span>
             <span>今日已完成 <strong>${st.reviewed_today || 0}</strong></span>
             <span>已掌握 <strong>${st.mastered_count || 0}</strong></span>

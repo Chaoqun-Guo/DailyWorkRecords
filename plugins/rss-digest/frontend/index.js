@@ -4,13 +4,15 @@ export function register(uiCtx) {
     let items = [];
     let selectedFeedId = "";
     let lastDigest = null;
+    const selFeedIds = new Set();
+    const selItemIds = new Set();
 
     container.innerHTML = `
       <div class="page-header">
         <h1 class="page-title">📰 RSS 订阅与每日简报</h1>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn btn-sm" id="rss-fetch-all-btn">🔄 拉取全部订阅</button>
-          <button class="btn btn-sm btn-primary" id="rss-digest-btn">✨ 生成 AI 精选简报</button>
+          <button type="button" class="btn btn-sm" id="rss-fetch-all-btn">🔄 拉取全部订阅</button>
+          <button type="button" class="btn btn-sm btn-primary" id="rss-digest-btn">✨ 生成 AI 精选简报</button>
           <span class="badge badge-primary">插件扩展</span>
         </div>
       </div>
@@ -37,10 +39,16 @@ export function register(uiCtx) {
           </div>
 
           <div class="card">
-            <h3 class="card-title">
+            <h3 class="card-title" style="flex-wrap:wrap;gap:8px">
               <span>📡 已订阅源</span>
-              <button class="btn btn-sm" id="rss-show-all-feeds">全部显示</button>
+              <button type="button" class="btn btn-sm" id="rss-show-all-feeds">全部显示</button>
             </h3>
+            <div class="rss-batch-bar">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" id="rss-feed-sel-all" /> 全选 (<span id="rss-feed-sel-cnt">0</span>)
+              </label>
+              <button type="button" class="btn btn-sm btn-danger" id="rss-feed-batch-del" disabled>🗑️ 批量删除</button>
+            </div>
             <div id="rss-feeds-list">
               <div style="color:var(--color-text-muted);font-size:13px">加载中…</div>
             </div>
@@ -49,21 +57,33 @@ export function register(uiCtx) {
 
         <div class="rss-main-col">
           <div class="card hidden" id="rss-digest-card" style="margin-bottom:16px">
-            <h3 class="card-title">
+            <h3 class="card-title" style="flex-wrap:wrap;gap:8px">
               <span>✨ 每日技术精选简报</span>
-              <div style="display:flex;gap:6px;align-items:center">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 <span class="badge" id="rss-digest-mode">本地规则</span>
-                <button class="btn btn-sm" id="rss-save-digest-btn">存入知识库</button>
+                <button type="button" class="btn btn-sm" id="rss-save-digest-btn">存入知识库</button>
               </div>
             </h3>
             <div class="rss-digest-body markdown-body" id="rss-digest-body"></div>
           </div>
 
           <div class="card">
-            <h3 class="card-title">
+            <h3 class="card-title" style="flex-wrap:wrap;gap:8px">
               <span id="rss-items-heading">🗂 近期订阅文章</span>
               <span class="badge" id="rss-items-count">0 篇</span>
             </h3>
+            <div class="rss-filter-bar">
+              <input id="rss-search-q" type="search" class="input" style="flex:1 1 200px" placeholder="搜索文章标题、摘要、订阅源或标签…" />
+            </div>
+            <div class="rss-batch-bar">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" id="rss-item-sel-all" /> 全选 (<span id="rss-item-sel-cnt">0</span>)
+              </label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm btn-primary" id="rss-item-batch-save" disabled>🧠 批量存入知识库</button>
+                <button type="button" class="btn btn-sm btn-danger" id="rss-item-batch-del" disabled>🗑️ 批量移除</button>
+              </div>
+            </div>
             <div id="rss-items-list">
               <div style="color:var(--color-text-muted);font-size:13px">暂无订阅文章</div>
             </div>
@@ -80,6 +100,15 @@ export function register(uiCtx) {
     const digestBodyEl = container.querySelector("#rss-digest-body");
     const digestModeEl = container.querySelector("#rss-digest-mode");
 
+    const feedSelAllEl = container.querySelector("#rss-feed-sel-all");
+    const feedSelCntEl = container.querySelector("#rss-feed-sel-cnt");
+    const feedBatchDelBtn = container.querySelector("#rss-feed-batch-del");
+    const searchQEl = container.querySelector("#rss-search-q");
+    const itemSelAllEl = container.querySelector("#rss-item-sel-all");
+    const itemSelCntEl = container.querySelector("#rss-item-sel-cnt");
+    const itemBatchSaveBtn = container.querySelector("#rss-item-batch-save");
+    const itemBatchDelBtn = container.querySelector("#rss-item-batch-del");
+
     function parseTags(raw) {
       return (raw || "")
         .split(/[,，]/)
@@ -87,9 +116,74 @@ export function register(uiCtx) {
         .filter(Boolean);
     }
 
+    function syncBatchUi() {
+      const fIds = feeds.map((f) => f.id);
+      const fChk = fIds.filter((id) => selFeedIds.has(id)).length;
+      feedSelCntEl.textContent = String(selFeedIds.size);
+      feedBatchDelBtn.disabled = selFeedIds.size === 0;
+      feedSelAllEl.checked = fIds.length > 0 && fChk === fIds.length;
+      feedSelAllEl.indeterminate = fChk > 0 && fChk < fIds.length;
+
+      const iIds = items.map((it) => it.id);
+      const iChk = iIds.filter((id) => selItemIds.has(id)).length;
+      itemSelCntEl.textContent = String(selItemIds.size);
+      itemBatchSaveBtn.disabled = selItemIds.size === 0;
+      itemBatchDelBtn.disabled = selItemIds.size === 0;
+      itemSelAllEl.checked = iIds.length > 0 && iChk === iIds.length;
+      itemSelAllEl.indeterminate = iChk > 0 && iChk < iIds.length;
+    }
+
+    function openEditFeedModal(feed) {
+      uiCtx.openModal({
+        title: `✏️ 编辑订阅源：${feed.name || feed.url}`,
+        bodyHtml: `
+          <div class="form-group">
+            <label class="form-label">订阅源名称</label>
+            <input id="rss-ef-name" class="input" value="${uiCtx.escapeHtml(feed.name || "")}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Feed URL *</label>
+            <input id="rss-ef-url" class="input" value="${uiCtx.escapeHtml(feed.url || "")}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">默认标签（逗号分隔）</label>
+            <input id="rss-ef-tags" class="input" value="${uiCtx.escapeHtml((feed.tags || []).join(", "))}" />
+          </div>
+        `,
+        footerHtml: `<button type="button" class="btn" id="rss-ef-cancel">取消</button><button type="button" class="btn btn-primary" id="rss-ef-save">保存修改</button>`,
+        onMount: (box, close) => {
+          box.querySelector("#rss-ef-cancel").onclick = close;
+          const saveBtn = box.querySelector("#rss-ef-save");
+          saveBtn.onclick = async () => {
+            const url = box.querySelector("#rss-ef-url").value.trim();
+            if (!url) {
+              uiCtx.showToast("Feed URL 不能为空", "warning");
+              return;
+            }
+            saveBtn.disabled = true;
+            try {
+              await uiCtx.api.patch(`feeds/${encodeURIComponent(feed.id)}`, {
+                name: box.querySelector("#rss-ef-name").value.trim(),
+                url,
+                tags: parseTags(box.querySelector("#rss-ef-tags").value),
+              });
+              close();
+              uiCtx.showToast("订阅源已更新", "success");
+              await refreshAll();
+            } catch (err) {
+              uiCtx.showToast(err.message || "更新订阅源失败", "error");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+        },
+      });
+    }
+
     function renderFeeds() {
       if (!feeds.length) {
         feedsListEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">还没有添加订阅源，请在上方表单添加。</div>`;
+        syncBatchUi();
         return;
       }
       feedsListEl.innerHTML = feeds
@@ -107,10 +201,11 @@ export function register(uiCtx) {
           return `
             <div class="rss-feed-item ${isActive ? "active" : ""}">
               <div class="rss-feed-head">
+                <input type="checkbox" class="rss-feed-cb" data-fid="${uiCtx.escapeHtml(f.id)}" ${selFeedIds.has(f.id) ? "checked" : ""} aria-label="选择 ${uiCtx.escapeHtml(f.name || f.url)}" />
                 <button type="button" class="rss-feed-name-btn" data-select-feed="${uiCtx.escapeHtml(f.id)}">
                   ${uiCtx.escapeHtml(f.name || f.url)}
                 </button>
-                <span class="badge">${Number(f.item_count || 0)} 篇</span>
+                <span class="badge" style="flex-shrink:0">${Number(f.item_count || 0)} 篇</span>
               </div>
               <div class="rss-feed-url">${uiCtx.escapeHtml(f.url)}</div>
               <div class="rss-feed-meta">
@@ -120,6 +215,7 @@ export function register(uiCtx) {
               ${errHtml}
               <div class="rss-feed-actions">
                 <button type="button" class="btn btn-sm" data-fetch-feed="${uiCtx.escapeHtml(f.id)}">🔄 拉取</button>
+                <button type="button" class="btn btn-sm" data-edit-feed="${uiCtx.escapeHtml(f.id)}">✏️ 编辑</button>
                 <button type="button" class="btn btn-sm btn-danger" data-del-feed="${uiCtx.escapeHtml(f.id)}">删除</button>
               </div>
             </div>
@@ -127,12 +223,27 @@ export function register(uiCtx) {
         })
         .join("");
 
+      feedsListEl.querySelectorAll(".rss-feed-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selFeedIds.add(cb.dataset.fid);
+          else selFeedIds.delete(cb.dataset.fid);
+          syncBatchUi();
+        };
+      });
+
       feedsListEl.querySelectorAll("[data-select-feed]").forEach((btn) => {
         btn.onclick = async () => {
           const fid = btn.dataset.selectFeed;
           selectedFeedId = selectedFeedId === fid ? "" : fid;
           renderFeeds();
           await loadItems();
+        };
+      });
+
+      feedsListEl.querySelectorAll("[data-edit-feed]").forEach((btn) => {
+        btn.onclick = () => {
+          const target = feeds.find((f) => f.id === btn.dataset.editFeed);
+          if (target) openEditFeedModal(target);
         };
       });
 
@@ -171,6 +282,7 @@ export function register(uiCtx) {
           if (!ok) return;
           try {
             await uiCtx.api.del(`feeds/${encodeURIComponent(fid)}`);
+            selFeedIds.delete(fid);
             if (selectedFeedId === fid) selectedFeedId = "";
             uiCtx.showToast("订阅源已删除", "info");
             await refreshAll();
@@ -179,6 +291,7 @@ export function register(uiCtx) {
           }
         };
       });
+      syncBatchUi();
     }
 
     function renderItems() {
@@ -189,7 +302,8 @@ export function register(uiCtx) {
       itemsCountEl.textContent = `${items.length} 篇`;
 
       if (!items.length) {
-        itemsListEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无缓存文章，点击「拉取全部订阅」获取最新更新。</div>`;
+        itemsListEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">${searchQEl.value.trim() ? "无匹配订阅文章" : "暂无缓存文章，点击「拉取全部订阅」获取最新更新。"}</div>`;
+        syncBatchUi();
         return;
       }
 
@@ -209,8 +323,11 @@ export function register(uiCtx) {
           return `
             <article class="rss-article-item">
               <div class="rss-article-header">
-                ${titleNode}
-                <span class="badge badge-primary">${uiCtx.escapeHtml(it.feed_name || "")}</span>
+                <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1">
+                  <input type="checkbox" class="rss-item-cb" data-iid="${uiCtx.escapeHtml(it.id)}" ${selItemIds.has(it.id) ? "checked" : ""} aria-label="选择 ${uiCtx.escapeHtml(it.title)}" />
+                  ${titleNode}
+                </div>
+                <span class="badge badge-primary" style="flex-shrink:0">${uiCtx.escapeHtml(it.feed_name || "")}</span>
               </div>
               <div class="rss-article-meta">
                 <span>${uiCtx.escapeHtml(pubText)}</span>
@@ -225,6 +342,14 @@ export function register(uiCtx) {
           `;
         })
         .join("");
+
+      itemsListEl.querySelectorAll(".rss-item-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selItemIds.add(cb.dataset.iid);
+          else selItemIds.delete(cb.dataset.iid);
+          syncBatchUi();
+        };
+      });
 
       itemsListEl.querySelectorAll("[data-save-item]").forEach((btn) => {
         btn.onclick = async () => {
@@ -260,25 +385,111 @@ export function register(uiCtx) {
           window.location.hash = `#/clipper?url=${encodeURIComponent(url)}`;
         };
       });
+      syncBatchUi();
     }
 
     async function loadFeeds() {
-      const res = await uiCtx.api.get("feeds");
-      feeds = res.items || [];
-      renderFeeds();
+      try {
+        const res = await uiCtx.api.get("feeds");
+        feeds = res.items || [];
+        renderFeeds();
+      } catch (err) {
+        uiCtx.showToast(err.message || "加载订阅源失败", "error");
+        feedsListEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">加载失败：${uiCtx.escapeHtml(err.message || "未知错误")}</div>`;
+      }
     }
 
     async function loadItems() {
-      const q = selectedFeedId ? `?feed_id=${encodeURIComponent(selectedFeedId)}&limit=0` : "?limit=0";
-      const res = await uiCtx.api.get(`items${q}`);
-      items = res.items || [];
-      renderItems();
+      const qs = new URLSearchParams();
+      if (selectedFeedId) qs.set("feed_id", selectedFeedId);
+      if (searchQEl.value.trim()) qs.set("q", searchQEl.value.trim());
+      try {
+        const extra = qs.toString();
+        const res = await uiCtx.api.get(`items?limit=0${extra ? "&" + extra : ""}`);
+        items = res.items || [];
+        renderItems();
+      } catch (err) {
+        uiCtx.showToast(err.message || "加载订阅文章失败", "error");
+        itemsListEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">加载失败：${uiCtx.escapeHtml(err.message || "未知错误")}</div>`;
+      }
     }
 
     async function refreshAll() {
       await loadFeeds();
       await loadItems();
     }
+
+    searchQEl.oninput = () => loadItems();
+
+    feedSelAllEl.onchange = () => {
+      feeds.forEach((f) => {
+        if (feedSelAllEl.checked) selFeedIds.add(f.id);
+        else selFeedIds.delete(f.id);
+      });
+      renderFeeds();
+    };
+    feedBatchDelBtn.onclick = async () => {
+      const ids = Array.from(selFeedIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除订阅源",
+        message: `确认永久删除选中的 ${ids.length} 个订阅源及其缓存文章？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        const res = await uiCtx.api.post("feeds/batch", { ids, action: "delete" });
+        if (selectedFeedId && selFeedIds.has(selectedFeedId)) selectedFeedId = "";
+        selFeedIds.clear();
+        uiCtx.showToast(`已删除 ${res.deleted || 0} 个订阅源`, "success");
+        await refreshAll();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+      }
+    };
+
+    itemSelAllEl.onchange = () => {
+      items.forEach((it) => {
+        if (itemSelAllEl.checked) selItemIds.add(it.id);
+        else selItemIds.delete(it.id);
+      });
+      renderItems();
+    };
+    itemBatchSaveBtn.onclick = async () => {
+      const ids = Array.from(selItemIds);
+      if (!ids.length) return;
+      itemBatchSaveBtn.disabled = true;
+      try {
+        const res = await uiCtx.api.post("items/batch", { ids, action: "save_knowledge" });
+        selItemIds.clear();
+        uiCtx.showToast(`已批量存入 ${res.affected || 0} 篇到知识库`, "success");
+        await uiCtx.refreshLookups?.();
+        renderItems();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量存库失败", "error");
+        syncBatchUi();
+      }
+    };
+    itemBatchDelBtn.onclick = async () => {
+      const ids = Array.from(selItemIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量移除订阅文章",
+        message: `确认从缓存列表移除选中的 ${ids.length} 篇文章？`,
+        confirmText: `确认移除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        const res = await uiCtx.api.post("items/batch", { ids, action: "delete" });
+        selItemIds.clear();
+        uiCtx.showToast(`已移除 ${res.affected || 0} 篇文章`, "success");
+        await refreshAll();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量移除失败", "error");
+      }
+    };
 
     container.querySelector("#rss-add-form").onsubmit = async (e) => {
       e.preventDefault();

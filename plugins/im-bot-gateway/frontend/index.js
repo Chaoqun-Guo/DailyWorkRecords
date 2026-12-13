@@ -35,14 +35,27 @@ export function register(uiCtx) {
             <button type="button" class="btn btn-sm bot-quick-cmd" data-cmd="/ask 总结最近工作重点">/ask</button>
             <button type="button" class="btn btn-primary btn-sm" id="bot-sim-send" style="margin-left:auto">▶ 发送测试</button>
           </div>
-          <pre id="bot-sim-reply" style="padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-subtle);font-size:12px;white-space:pre-wrap;min-height:90px">点击「▶ 发送测试」查看机器人响应…</pre>
+          <pre id="bot-sim-reply" style="padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-secondary);font-size:12px;white-space:pre-wrap;min-height:90px">点击「▶ 发送测试」查看机器人响应…</pre>
         </div>
 
         <div class="card">
           <h3 class="card-title">
             <span>2. 入站指令审计日志</span>
-            <button type="button" class="btn btn-sm" id="bot-clear-logs">🗑️ 清空日志</button>
+            <button type="button" class="btn btn-sm btn-danger" id="bot-clear-logs">🗑️ 清空日志</button>
           </h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">
+            <input id="bot-log-q" class="input" placeholder="筛选指令、输入或响应…" style="flex:1;min-width:140px" />
+            <select id="bot-log-plat" class="select" style="width:110px">
+              <option value="">全部平台</option>
+              <option value="webhook">webhook</option>
+              <option value="feishu">feishu</option>
+              <option value="telegram">telegram</option>
+            </select>
+            <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+              <input type="checkbox" id="bot-log-sel-all" /> 全选
+            </label>
+            <button type="button" class="btn btn-sm btn-danger hidden" id="bot-log-batch-del">🗑 批量删 (<span id="bot-log-sel-count">0</span>)</button>
+          </div>
           <div id="bot-logs-list"><div style="font-size:13px;color:var(--color-text-muted)">加载中…</div></div>
         </div>
       </div>
@@ -52,30 +65,107 @@ export function register(uiCtx) {
       window.location.hash = "#/settings";
     };
 
+    const selectedLogIds = new Set();
+    const botLogQ = container.querySelector("#bot-log-q");
+    const botLogPlat = container.querySelector("#bot-log-plat");
+    const botSelAll = container.querySelector("#bot-log-sel-all");
+    const botBatchDel = container.querySelector("#bot-log-batch-del");
+    const botSelCount = container.querySelector("#bot-log-sel-count");
+
+    function updateBotBatchBar() {
+      const visibleIds = logs.map((l) => l.id).filter(Boolean);
+      for (const id of Array.from(selectedLogIds)) {
+        if (!visibleIds.includes(id)) selectedLogIds.delete(id);
+      }
+      const n = selectedLogIds.size;
+      if (botSelCount) botSelCount.textContent = String(n);
+      if (botBatchDel) botBatchDel.classList.toggle("hidden", n === 0);
+      if (botSelAll) botSelAll.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedLogIds.has(id));
+    }
+
     function renderLogs() {
+      updateBotBatchBar();
       const el = container.querySelector("#bot-logs-list");
       el.innerHTML = logs.length
         ? logs
             .map(
               (l) => `
                 <div class="bot-log-item">
-                  <div style="display:flex;justify-content:space-between">
-                    <b>[${esc(l.platform)}] ${esc(l.command)}</b>
+                  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                      ${l.id ? `<input type="checkbox" class="bot-log-cb" data-id="${esc(l.id)}" ${selectedLogIds.has(l.id) ? "checked" : ""} />` : ""}
+                      <b>[${esc(l.platform)}] ${esc(l.command)}</b>
+                    </label>
                     <span style="color:var(--color-text-muted)">${esc(l.created_at)}</span>
                   </div>
-                  <div style="margin:4px 0">输入：<code>${esc(l.input)}</code></div>
-                  <div style="color:var(--color-primary);white-space:pre-wrap">${esc(l.reply)}</div>
+                  <div style="margin:4px 0;word-break:break-word">输入：<code>${esc(l.input)}</code></div>
+                  <div style="color:var(--color-primary);white-space:pre-wrap;word-break:break-word">${esc(l.reply)}</div>
                 </div>
               `
             )
             .join("")
-        : `<div style="font-size:13px;color:var(--color-text-muted)">暂无机器人调用日志</div>`;
+        : `<div style="font-size:13px;color:var(--color-text-muted)">暂无匹配的机器人调用日志</div>`;
+      el.querySelectorAll(".bot-log-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedLogIds.add(cb.dataset.id);
+          else selectedLogIds.delete(cb.dataset.id);
+          updateBotBatchBar();
+        };
+      });
     }
 
     async function loadLogs() {
-      const res = await uiCtx.api.get("logs");
-      logs = res?.items || [];
-      renderLogs();
+      const el = container.querySelector("#bot-logs-list");
+      try {
+        const params = new URLSearchParams();
+        const q = (botLogQ?.value || "").trim();
+        const plat = (botLogPlat?.value || "").trim();
+        if (q) params.set("q", q);
+        if (plat) params.set("platform", plat);
+        const qs = params.toString();
+        const res = await uiCtx.api.get(qs ? `logs?${qs}` : "logs");
+        logs = res?.items || [];
+        renderLogs();
+      } catch (err) {
+        if (el) el.innerHTML = `<div style="font-size:12px;color:var(--color-danger)">加载失败：${esc(err.message)}</div>`;
+      }
+    }
+
+    if (botLogQ) {
+      let botTimer = null;
+      botLogQ.oninput = () => {
+        clearTimeout(botTimer);
+        botTimer = setTimeout(() => loadLogs(), 220);
+      };
+    }
+    if (botLogPlat) botLogPlat.onchange = () => loadLogs();
+    if (botSelAll) {
+      botSelAll.onchange = () => {
+        if (botSelAll.checked) logs.forEach((l) => l.id && selectedLogIds.add(l.id));
+        else selectedLogIds.clear();
+        renderLogs();
+      };
+    }
+    if (botBatchDel) {
+      botBatchDel.onclick = async () => {
+        const ids = Array.from(selectedLogIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量删除日志",
+          message: `确定删除选中的 ${ids.length} 条机器人审计日志？`,
+          confirmText: "删除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("logs/batch", { action: "delete", log_ids: ids });
+          selectedLogIds.clear();
+          await loadLogs();
+          uiCtx.showToast(`已删除 ${ids.length} 条日志`, "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量删除失败", "error");
+        }
+      };
     }
 
     container.querySelectorAll(".bot-quick-cmd").forEach((b) => {
@@ -94,16 +184,32 @@ export function register(uiCtx) {
       } else if (plat === "telegram") {
         payload = { message: { text: txt, chat: { id: 1001 } } };
       }
-      const res = await uiCtx.api.post("simulate", { payload });
-      container.querySelector("#bot-sim-reply").textContent = res.reply || JSON.stringify(res, null, 2);
-      await loadLogs();
-      await uiCtx.refreshLookups?.();
+      try {
+        const res = await uiCtx.api.post("simulate", { payload });
+        container.querySelector("#bot-sim-reply").textContent = res.reply || JSON.stringify(res, null, 2);
+        await loadLogs();
+        await uiCtx.refreshLookups?.();
+      } catch (err) {
+        uiCtx.showToast(err.message || "指令模拟发送失败", "error");
+      }
     };
 
     container.querySelector("#bot-clear-logs").onclick = async () => {
-      await uiCtx.api.del("logs");
-      await loadLogs();
-      uiCtx.showToast("已清空机器人审计日志", "success");
+      const ok = await uiCtx.confirmDialog({
+        title: "清空审计日志",
+        message: "确定清空全部机器人入站审计日志？",
+        confirmText: "清空",
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        await uiCtx.api.del("logs");
+        selectedLogIds.clear();
+        await loadLogs();
+        uiCtx.showToast("已清空机器人审计日志", "success");
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空失败", "error");
+      }
     };
 
     await loadLogs();

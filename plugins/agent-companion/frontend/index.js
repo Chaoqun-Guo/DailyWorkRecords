@@ -87,7 +87,7 @@ export function register(uiCtx) {
 
       <div class="card" style="margin-top:16px">
         <h3 class="card-title">3. 在线 MCP Tool 调试台</h3>
-        <div style="display:grid;grid-template-columns:240px 1fr auto;gap:8px;align-items:end;margin-bottom:10px">
+        <div class="ac-probe-row">
           <div class="form-group" style="margin:0">
             <label class="form-label">选择 MCP 工具</label>
             <select id="ac-tool-sel" class="select"></select>
@@ -146,14 +146,20 @@ export function register(uiCtx) {
     };
 
     container.querySelector("#ac-dl-bridge-btn").onclick = async () => {
-      await downloadWithAuth("/api/v1/plugins/agent-companion/download-bridge", "worklog_mcp_bridge.py");
+      try {
+        await downloadWithAuth("/api/v1/plugins/agent-companion/download-bridge", "worklog_mcp_bridge.py");
+      } catch (err) {
+        uiCtx.showToast(err.message || "下载桥接脚本失败", "error");
+      }
     };
 
     container.querySelector("#ac-copy-mcp-btn").onclick = async () => {
       try {
         await navigator.clipboard.writeText(container.querySelector("#ac-mcp-json").textContent || "");
         uiCtx.showToast("已复制 MCP 客户端配置", "success");
-      } catch (_) {}
+      } catch (err) {
+        uiCtx.showToast(err?.message || "复制失败，请手动复制", "error");
+      }
     };
 
     container.querySelector("#ac-probe-btn").onclick = async () => {
@@ -174,7 +180,7 @@ export function register(uiCtx) {
     try {
       const p = await uiCtx.api.get("config-preview");
       bodyEl.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <span class="badge">MCP 工具 ${(p.tools || []).length} 个 · MV3 扩展就绪</span>
           <a href="#/agent-companion" class="btn btn-sm btn-primary">打开伴侣工坊</a>
         </div>

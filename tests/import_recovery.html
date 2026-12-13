@@ -1,0 +1,103 @@
+<!doctype html><meta charset="utf-8"><body>
+<main></main><div id="modal-root"></div><div id="toast-container"></div>
+<script type="module">
+import { bindImports, recoveryReady } from "/js/import-recovery.js";
+import { api } from "/js/api.js";
+const $ = selector => document.querySelector(selector);
+const host = $("main");
+const check = (condition, label) => { if (!condition) throw new Error(label); };
+const reload = () => {};
+const blank = () => ({recovery_locked:false, active_tx:null, gate:{maintenance_active:false}, transaction:null});
+function render() {
+  host.innerHTML = '<input id="set-zip-import" type="file"><select id="set-zip-import-mode"><option>replace</option><option>merge</option></select><button data-restore-archive="local.zip"></button><div id="set-zip-import-status"></div><button id="btn-recovery-refresh"></button>';
+  bindImports(host, reload);
+  check($("#set-zip-import-mode").value === "merge", "default merge");
+}
+function confirm() {
+  const ok = $("#confirm-ok-btn");
+  check(ok.disabled, "confirmation required");
+  for (const [id,value] of [["word","RESTORE"],["pw","test-pass-123"]]) {
+    const node = $("#confirm-" + id + "-input");
+    node.value = value;
+    node.dispatchEvent(new Event("input"));
+  }
+  check(!ok.disabled, "confirmation enabled");
+  ok.click();
+}
+try {
+  render();
+  const restore = $("[data-restore-archive]");
+  $("#set-zip-import-mode").value = "replace";
+  const canceled = restore.onclick();
+  $("#modal-close-x").click();
+  await canceled;
+  check(!restore.disabled && $("#set-zip-import-mode").value === "merge", "cancel/reset");
+  const files = new DataTransfer();
+  files.items.add(new File([await (await fetch("/sample.zip")).blob()], "sample.zip"));
+  const input = $("#set-zip-import");
+  input.files = files.files;
+  const first = input.onchange();
+  check(restore.disabled && input.disabled, "busy");
+  await restore.onclick();
+  confirm();
+  await first;
+  check($(".toast-success") && !sessionStorage.length, "real import");
+  for (const kind of ["rollback", "409", "503", "timeout", "network", "missing", "unknown", "failed", "wrong", "key"]) {
+    sessionStorage.clear();
+    $("#toast-container").innerHTML = "";
+    render();
+    let calls = 0;
+    api.post = async url => {
+      if (url.includes("verify-password")) return {};
+      if (url.includes("unlock")) throw new Error("proof rejected");
+      check(url.includes("/restore?") && url.includes("mode=replace&confirm_replace=true"), "replace consent");
+      calls++;
+      if (kind === "timeout") throw new DOMException("aborted", "AbortError");
+      if (kind === "network") throw new TypeError("offline");
+      if (kind === "409" || kind === "503" || kind === "key") {
+        throw Object.assign(new Error("backend error"), { status:kind === "key" ? 400 : Number(kind),
+          code:kind === "key" ? "E-4006" : kind === "409" ? "E-4007" : "E-5003" });
+      }
+      throw new Error("validation failed");
+    };
+    api.get = async url => {
+      const tx_id = new URL(url, location.href).searchParams.get("tx_id");
+      check(tx_id && sessionStorage.getItem("worklog.pendingImport") === tx_id, "correlated");
+      if (kind === "missing") throw new Error("query failed");
+      const state = blank();
+      if (kind === "rollback") state.transaction = {tx_id, state:"ROLLED_BACK"};
+      if (kind === "failed") state.transaction = {tx_id, state:"FAILED_NEEDS_MANUAL_RECOVERY"};
+      if (kind === "wrong") state.transaction = {tx_id:"other", state:"COMMITTED"};
+      state.recovery_locked = ["503","failed"].includes(kind);
+      return state;
+    };
+    $("#set-zip-import-mode").value = "replace";
+    const btn = $("[data-restore-archive]");
+    const work = btn.onclick();
+    await btn.onclick();
+    confirm();
+    await work;
+    check(calls === 1 && !$(".toast-success"), kind);
+    const text = document.body.innerText;
+    check(text.includes("已回滚") === (kind === "rollback"), "rollback " + kind);
+    if (kind === "409") check(text.includes("维护繁忙"), kind);
+    else if (kind === "key") check(text.includes("E-4006"), kind);
+    else if (["failed","503"].includes(kind)) {
+      check(text.includes("写入已冻结") && !$("#set-zip-import"), kind);
+      await $("#btn-recovery-unlock").onclick();
+      check(host.innerText.includes("proof rejected") && !$("#btn-recovery-refresh").disabled, "unlock");
+    } else if (kind !== "rollback") {
+      check(text.includes("未知") && !$("#set-zip-import") && sessionStorage.length, kind);
+      if (kind === "timeout") check(text.includes("请求超时"), kind);
+      if (kind === "network") check(text.includes("网络中断"), kind);
+    }
+  }
+  sessionStorage.clear();
+  api.get = async () => ({});
+  check(!await recoveryReady(host, reload) && host.innerText.includes("查询失败"), "malformed initial status");
+  document.body.dataset.result = "passed";
+} catch (error) {
+  document.body.dataset.result = "failed";
+  document.body.textContent = error.message + " " + error.stack;
+}
+</script>

@@ -29,6 +29,11 @@ class GradeRequest(BaseModel):
     quality: int
 
 
+class ProgressResetRequest(BaseModel):
+    article_ids: list[str] = Field(default_factory=list)
+    reset_all: bool = False
+
+
 def _load_progress(path: Path) -> dict[str, dict[str, Any]]:
     if not path.is_file():
         return {}
@@ -166,7 +171,7 @@ def register(ctx: PluginContext) -> None:
     progress_path = ctx.data_dir / "progress.json"
 
     @router.get("/due")
-    def get_due_cards():
+    def get_due_cards(q: str = "", art_type: str = ""):
         today = today_str(ctx.settings.tz)
         raw_dl = ctx.config.get("daily_limit", 10)
         try:
@@ -204,6 +209,8 @@ def register(ctx: PluginContext) -> None:
         due_count = 0
         reviewed_today = 0
         mastered_count = 0
+        qk = q.strip().lower()
+        tk = art_type.strip().lower()
 
         for r in rows:
             aid = r["id"]
@@ -221,6 +228,13 @@ def register(ctx: PluginContext) -> None:
 
             if is_due:
                 due_count += 1
+                tags = tags_by_article.get(aid, [])
+                if tk and str(r["type"] or "").lower() != tk:
+                    continue
+                if qk:
+                    hay = f"{r['title'] or ''} {r['project_name'] or ''} {' '.join(tags)}".lower()
+                    if qk not in hay:
+                        continue
                 due_candidates.append(
                     {
                         "article_id": aid,
@@ -230,7 +244,7 @@ def register(ctx: PluginContext) -> None:
                         "project_name": r["project_name"],
                         "reading_status": r["reading_status"],
                         "source_url": r["source_url"] or "",
-                        "tags": tags_by_article.get(aid, []),
+                        "tags": tags,
                         "created_at": r["created_at"],
                         "updated_at": r["updated_at"],
                         "is_new": is_new,
@@ -365,5 +379,31 @@ def register(ctx: PluginContext) -> None:
         _save_progress(progress_path, progress)
 
         return {"code": 0, "message": "复习进度已更新", "data": updated}
+
+    @router.get("/progress")
+    def list_progress():
+        progress = _load_progress(progress_path)
+        items = list(progress.values())
+        items.sort(key=lambda x: str(x.get("due_date") or ""))
+        return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+
+    @router.post("/progress/reset")
+    def reset_progress(req: ProgressResetRequest):
+        progress = _load_progress(progress_path)
+        if req.reset_all:
+            cleared = len(progress)
+            _save_progress(progress_path, {})
+            return {"code": 0, "message": f"已重置全部 {cleared} 条复习进度", "data": {"reset_count": cleared}}
+        id_set = {x.strip() for x in req.article_ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择要重置的卡片或勾选全部重置", status_code=400)
+        removed = 0
+        for aid in id_set:
+            if aid in progress:
+                del progress[aid]
+                removed += 1
+        if removed > 0:
+            _save_progress(progress_path, progress)
+        return {"code": 0, "message": f"已重置 {removed} 张卡片的复习进度", "data": {"reset_count": removed}}
 
     ctx.include_router(router)

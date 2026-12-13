@@ -49,6 +49,10 @@ class ApplyLinkRequest(BaseModel):
     target_title: str = Field(..., min_length=1)
 
 
+class ApplyLinksBatchRequest(BaseModel):
+    items: list[ApplyLinkRequest] = Field(..., min_length=1)
+
+
 def _tokenize(text: str) -> list[str]:
     """Extract CJK 2-char bigrams and alphanumeric tokens >= 2 chars, excluding stopwords."""
     cleaned = _URL_RE.sub(" ", text or "")
@@ -305,6 +309,7 @@ def register(ctx: PluginContext) -> None:
     def get_suggestions(
         min_score: int | None = Query(default=None, ge=1, le=100),
         limit: int | None = Query(default=None, ge=0),
+        q: str = Query(default=""),
     ) -> dict[str, Any]:
         eff_min_score = int(ctx.config.get("min_score", 18)) if min_score is None else int(min_score)
         raw_limit = ctx.config.get("max_results", 30)
@@ -372,6 +377,16 @@ def register(ctx: PluginContext) -> None:
             key=lambda it: (it["score_pct"], len(it["shared_tags"]), len(it["shared_terms"])),
             reverse=True,
         )
+        kw = q.strip().lower()
+        if kw:
+            candidates = [
+                it
+                for it in candidates
+                if kw in str(it.get("source_title") or "").lower()
+                or kw in str(it.get("target_display_title") or it.get("target_title") or "").lower()
+                or any(kw in str(t).lower() for t in (it.get("shared_terms") or []))
+                or any(kw in str(t).lower() for t in (it.get("shared_tags") or []))
+            ]
         return ok_response(
             {
                 "total_docs": total_docs,
@@ -424,6 +439,43 @@ def register(ctx: PluginContext) -> None:
                 "already_linked": False,
             },
             message="已写入双向链接",
+        )
+
+    @router.post("/apply-links-batch")
+    def apply_links_batch(body: ApplyLinksBatchRequest) -> dict[str, Any]:
+        applied = 0
+        already = 0
+        errors: list[str] = []
+        for item in body.items:
+            t_title = item.target_title.strip()
+            if not t_title:
+                continue
+            try:
+                if item.source_type == "record":
+                    entity = ctx.records.get_record(item.source_id)
+                else:
+                    entity = ctx.knowledge.get_article(item.source_id)
+                content = entity.get("content") or ""
+                link_pattern = re.compile(r"\[\[" + re.escape(t_title) + r"(?:\|[^\]]+)?\]\]")
+                if f"[[{t_title}]]" in content or link_pattern.search(content):
+                    already += 1
+                    continue
+                new_content = (content.rstrip() + f"\n\n相关关联：[[{t_title}]]") if content.strip() else f"相关关联：[[{t_title}]]"
+                if item.source_type == "record":
+                    ctx.records.update_record(item.source_id, RecordUpdate(content=new_content))
+                else:
+                    ctx.knowledge.update_article(item.source_id, KnowledgeUpdate(content=new_content))
+                applied += 1
+            except Exception as exc:
+                errors.append(f"{item.source_id}: {exc}")
+        return ok_response(
+            {
+                "applied_count": applied,
+                "already_linked_count": already,
+                "error_count": len(errors),
+                "errors": errors,
+            },
+            message=f"已批量写入 {applied} 条双向链接",
         )
 
     ctx.include_router(router)

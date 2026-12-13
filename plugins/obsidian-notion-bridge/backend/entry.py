@@ -526,6 +526,11 @@ def _unique_zip_path(folder: str, stem: str, used_lower: set[str]) -> str:
         idx += 1
 
 
+class OnbHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    entry_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     """Register obsidian-notion-bridge API routes."""
     router = ctx.create_router()
@@ -790,10 +795,18 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/history")
     def get_history(
+        q: str = Query(default=""),
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=20, ge=1, le=200),
     ) -> dict[str, Any]:
         active = _load_active_history(ctx)
+        kw = q.strip().lower()
+        if kw:
+            active = [
+                it for it in active
+                if kw in str(it.get("title") or "").lower()
+                or any(kw in str(t).lower() for t in (it.get("tags") or []))
+            ]
         total = len(active)
         start = (page - 1) * page_size
         paged = active[start : start + page_size]
@@ -807,6 +820,28 @@ def register(ctx: PluginContext) -> None:
                 "page_size": page_size,
             },
         }
+
+    @router.post("/history/batch")
+    def batch_history(payload: OnbHistoryBatchReq) -> dict[str, Any]:
+        ids = {str(x).strip() for x in payload.entry_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条历史记录", status_code=400)
+        with _LOCK:
+            current = _load_history_unlocked(ctx)
+            kept = [it for it in current if str(it.get("entry_id") or "") not in ids]
+            removed = len(current) - len(kept)
+            _save_history_unlocked(ctx, kept)
+        return {"code": 0, "message": "批量移除成功", "data": {"deleted": removed}}
+
+    @router.delete("/history/{entry_id}")
+    def delete_history_item(entry_id: str) -> dict[str, Any]:
+        with _LOCK:
+            current = _load_history_unlocked(ctx)
+            kept = [it for it in current if str(it.get("entry_id") or "") != entry_id]
+            if len(kept) == len(current):
+                raise AppError("E-2001", "历史记录不存在", status_code=404)
+            _save_history_unlocked(ctx, kept)
+        return {"code": 0, "message": "已移除记录", "data": {"deleted": entry_id}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:

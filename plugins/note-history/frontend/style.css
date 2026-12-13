@@ -1,8 +1,103 @@
 .nh-layout {
   display: grid;
-  grid-template-columns: minmax(280px, 0.85fr) minmax(380px, 1.35fr);
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
   gap: 16px;
   align-items: start;
+}
+
+.nh-layout > * {
+  min-width: 0;
+}
+
+.nh-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.nh-search-row > * {
+  min-width: 0;
+}
+
+.nh-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.nh-controls.hidden {
+  display: none;
+}
+
+.nh-controls > * {
+  min-width: 0;
+}
+
+.nh-ctrl-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nh-snap-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.nh-snap-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.nh-snap-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.nh-snap-toolbar-left .input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.nh-snap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.nh-snap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: 12px;
+}
+
+.nh-snap-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 @media (max-width: 960px) {
@@ -11,11 +106,18 @@
   }
 }
 
+@media (max-width: 640px) {
+  .nh-search-row,
+  .nh-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
 .nh-entity-item {
   padding: 9px 11px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
   cursor: pointer;
   margin-bottom: 8px;
 }
@@ -36,7 +138,7 @@
   overflow: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
 }
 
 .nh-diff-ln {

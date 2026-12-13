@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import uuid
 from pathlib import Path
+from typing import Any
 
 from app.exceptions import AppError
 
@@ -48,8 +50,17 @@ def safe_join(base_dir: Path, *parts: str) -> Path:
     return target
 
 
-def atomic_write_bytes(target: Path, data: bytes) -> None:
-    """Write bytes atomically using temp file + fsync + os.replace."""
+def fsync_dir(dir_path: Path) -> None:
+    """Flush directory entry updates to disk for crash-safe atomic renames."""
+    fd = os.open(str(dir_path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write_bytes(target: Path, data: bytes, *, sync_dir: bool = True) -> None:
+    """Write bytes atomically using temp file + fsync + os.replace + parent dir fsync."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_name = f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
     tmp_path = target.parent / tmp_name
@@ -59,15 +70,23 @@ def atomic_write_bytes(target: Path, data: bytes) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, target)
+        if sync_dir:
+            fsync_dir(target.parent)
     except Exception as exc:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise AppError("E-5001", "文件原子写入失败", status_code=500, detail=str(exc)) from exc
 
 
-def atomic_write_text(target: Path, content: str) -> None:
-    """Write UTF-8 text atomically using temp file + fsync + os.replace."""
-    atomic_write_bytes(target, content.encode("utf-8"))
+def atomic_write_text(target: Path, content: str, *, sync_dir: bool = True) -> None:
+    """Write UTF-8 text atomically using temp file + fsync + os.replace + parent dir fsync."""
+    atomic_write_bytes(target, content.encode("utf-8"), sync_dir=sync_dir)
+
+
+def atomic_write_json(target: Path, payload: Any) -> None:
+    """Persist JSON object atomically with file and directory fsync."""
+    raw = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    atomic_write_text(target, raw, sync_dir=True)
 
 
 def atomic_move(src: Path, dst: Path) -> None:

@@ -84,6 +84,25 @@
   margin-bottom: 8px;
 }
 
+.fc-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.fc-filter-bar .input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.fc-filter-bar .select {
+  flex: 0 1 135px;
+  min-width: 110px;
+  width: auto;
+}
+
 .fc-question-text {
   font-size: 15.5px;
   font-weight: 600;

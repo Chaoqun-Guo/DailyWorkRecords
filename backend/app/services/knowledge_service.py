@@ -34,7 +34,7 @@ class KnowledgeService:
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db = db
         self.settings = settings
-        self.md = MarkdownRepo(settings.root_path)
+        self.md = MarkdownRepo(settings.root_path, db.maintenance_gate)
 
     def _article_path(self, art_type: str, art_id: str) -> str:
         folder = "memory" if art_type == "memory" else "articles"

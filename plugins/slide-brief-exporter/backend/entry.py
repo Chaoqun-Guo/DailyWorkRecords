@@ -713,6 +713,11 @@ def _render_html_deck(req: ExportHtmlRequest) -> str:
 </html>"""
 
 
+class SlideHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    deck_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     """Mount slide-brief-exporter endpoints under /api/v1/plugins/slide-brief-exporter."""
     router = ctx.create_router()
@@ -834,9 +839,26 @@ def register(ctx: PluginContext) -> None:
         )
 
     @router.get("/history")
-    def get_history() -> dict[str, Any]:
+    def get_history(q: str = "") -> dict[str, Any]:
         items = _load_history(ctx)
+        kw = q.strip().lower()
+        if kw:
+            items = [
+                it for it in items
+                if kw in str(it.get("title") or "").lower() or kw in str(it.get("theme") or "").lower()
+            ]
         return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+
+    @router.post("/history/batch")
+    def batch_history(payload: SlideHistoryBatchReq) -> dict[str, Any]:
+        ids = {str(x).strip() for x in payload.deck_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条历史记录", status_code=400)
+        items = _load_history(ctx)
+        remaining = [it for it in items if str(it.get("deck_id") or "") not in ids]
+        removed = len(items) - len(remaining)
+        _save_history(ctx, remaining)
+        return {"code": 0, "message": "批量删除成功", "data": {"deleted": removed}}
 
     @router.delete("/history/{deck_id}")
     def delete_history_item(deck_id: str) -> dict[str, Any]:

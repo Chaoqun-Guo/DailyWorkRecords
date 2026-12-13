@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import re
 from pathlib import Path
 from typing import Any
 
 from app.config import Settings
 from app.database import Database
 from app.utils.markdown_utils import parse_markdown
+
+_ATT_PATH_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(attachments/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,16})")
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class IntegrityService:
@@ -83,4 +99,276 @@ class IntegrityService:
             "unindexed_files_in_disk": unindexed,
             "broken_relations": broken_relations,
             "corrupted_frontmatter": corrupted_frontmatter,
+        }
+
+    def check_strict(
+        self,
+        *,
+        expected_manifest: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Strict multi-layer integrity verification without mutating or inferring historical data."""
+        root = self.settings.root_path
+        sqlite_integrity = "unknown"
+        foreign_key_violations: list[dict[str, Any]] = []
+        missing_files: list[dict[str, str]] = []
+        indexed_paths: set[str] = set()
+        broken_relations: list[dict[str, str]] = []
+        corrupted_frontmatter: list[dict[str, str]] = []
+        duplicate_ids: list[dict[str, Any]] = []
+        missing_attachment_files: list[dict[str, Any]] = []
+        unindexed_attachment_files: list[str] = []
+        broken_attachment_refs: list[dict[str, str]] = []
+        fts5_mismatches: list[dict[str, Any]] = []
+        manifest_mismatches: list[dict[str, Any]] = []
+
+        att_id_to_path: dict[str, str] = {}
+        att_indexed_paths: set[str] = set()
+
+        with self.db.read_conn() as conn:
+            ic_rows = [row[0] for row in conn.execute("PRAGMA integrity_check").fetchall()]
+            sqlite_integrity = "ok" if ic_rows == ["ok"] else "; ".join(str(x) for x in ic_rows)
+
+            for fk_row in conn.execute("PRAGMA foreign_key_check").fetchall():
+                foreign_key_violations.append(
+                    {
+                        "table": fk_row[0],
+                        "rowid": fk_row[1],
+                        "parent": fk_row[2],
+                        "fkid": fk_row[3],
+                    }
+                )
+
+            for tbl, etype in (
+                ("records", "record"),
+                ("tasks", "task"),
+                ("projects", "project"),
+                ("problems", "problem"),
+                ("knowledge_articles", "knowledge"),
+                ("report_metadata", "report"),
+            ):
+                rows = conn.execute(f"SELECT id, file_path FROM {tbl}").fetchall()
+                for r in rows:
+                    fp = r["file_path"]
+                    indexed_paths.add(fp)
+                    full = (root / fp).resolve()
+                    if not full.is_relative_to(root) or not full.is_file() or os.path.islink(root / fp):
+                        missing_files.append({"entity_type": etype, "id": r["id"], "file_path": fp})
+
+            # Semantic nullable-FK consistency
+            for tbl, fk_col, ref_tbl, reason in (
+                ("records", "project_id", "projects", "missing_project"),
+                ("records", "task_id", "tasks", "missing_task"),
+                ("records", "problem_id", "problems", "missing_problem"),
+                ("tasks", "project_id", "projects", "task_missing_project"),
+                ("problems", "project_id", "projects", "problem_missing_project"),
+                ("knowledge_articles", "project_id", "projects", "knowledge_missing_project"),
+            ):
+                bad_rows = conn.execute(
+                    f"SELECT id, {fk_col} AS ref_id FROM {tbl} "
+                    f"WHERE is_deleted = 0 AND {fk_col} IS NOT NULL "
+                    f"AND {fk_col} NOT IN (SELECT id FROM {ref_tbl} WHERE is_deleted = 0)"
+                ).fetchall()
+                for r in bad_rows:
+                    broken_relations.append({"entity_table": tbl, "id": r["id"], "ref_id": r["ref_id"], "reason": reason})
+
+            # Attachment DB rows <-> physical files (never touch/repair original_name or created_at)
+            att_rows = conn.execute(
+                "SELECT id, record_id, file_path, size_bytes FROM attachments"
+            ).fetchall()
+            for r in att_rows:
+                att_id = str(r["id"])
+                rel_fp = str(r["file_path"])
+                att_id_to_path[att_id] = rel_fp
+                att_indexed_paths.add(rel_fp)
+                full_att = (root / rel_fp).resolve()
+                if (
+                    not full_att.is_relative_to(root)
+                    or os.path.islink(root / rel_fp)
+                    or not full_att.is_file()
+                    or full_att.stat().st_size <= 0
+                ):
+                    missing_attachment_files.append(
+                        {"id": att_id, "record_id": r["record_id"], "file_path": rel_fp}
+                    )
+
+            # FTS5 active-record consistency
+            fts_specs = (
+                ("records", "records_fts", "WHERE is_deleted = 0"),
+                ("knowledge_articles", "knowledge_fts", "WHERE is_deleted = 0"),
+                ("problems", "problems_fts", "WHERE is_deleted = 0"),
+                ("tasks", "tasks_fts", "WHERE is_deleted = 0"),
+                ("report_metadata", "reports_fts", ""),
+            )
+            for base_tbl, fts_tbl, where_sql in fts_specs:
+                base_ids = {
+                    str(r[0]) for r in conn.execute(f"SELECT id FROM {base_tbl} {where_sql}").fetchall()
+                }
+                fts_ids = {
+                    str(r[0]) for r in conn.execute(f"SELECT id FROM {fts_tbl}").fetchall()
+                }
+                missing_fts = sorted(base_ids - fts_ids)
+                orphan_fts = sorted(fts_ids - base_ids)
+                if missing_fts or orphan_fts:
+                    fts5_mismatches.append(
+                        {
+                            "table": base_tbl,
+                            "fts_table": fts_tbl,
+                            "base_count": len(base_ids),
+                            "fts_count": len(fts_ids),
+                            "missing_in_fts": missing_fts[:20],
+                            "orphan_in_fts": orphan_fts[:20],
+                        }
+                    )
+
+        # Scan attachment files on disk
+        att_dir = root / "attachments"
+        disk_attachment_paths: set[str] = set()
+        if att_dir.is_dir():
+            for af in sorted(att_dir.rglob("*")):
+                if not af.is_file() or os.path.islink(af):
+                    continue
+                if ".tmp" in af.name or af.name == ".DS_Store":
+                    continue
+                rel = af.relative_to(root).as_posix()
+                disk_attachment_paths.add(rel)
+        unindexed_attachment_files = sorted(disk_attachment_paths - att_indexed_paths)
+
+        # Scan Markdown files: parse frontmatter, required metadata, duplicate IDs, and attachment refs
+        disk_md_files: list[str] = []
+        seen_ids: dict[tuple[str, str], str] = {}
+        for sub in ("records", "inbox", "tasks", "projects", "problems", "reports", "knowledge", "trash"):
+            sub_dir = root / sub
+            if not sub_dir.is_dir():
+                continue
+            for p in sorted(sub_dir.rglob("*.md")):
+                if ".tmp" in p.name or ".conflict-" in p.name or os.path.islink(p):
+                    continue
+                if p.name == "milestones.md" and sub == "projects":
+                    continue
+                rel = p.relative_to(root).as_posix()
+                try:
+                    fm, body = parse_markdown(p.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    disk_md_files.append(rel)
+                    corrupted_frontmatter.append({"file_path": rel, "error": str(exc)})
+                    continue
+
+                if sub == "projects" and p.parent.name == "summaries" and fm.get("type") == "summary":
+                    continue
+
+                disk_md_files.append(rel)
+                ent_id = str(fm.get("id") or "").strip()
+                if not ent_id:
+                    corrupted_frontmatter.append({"file_path": rel, "error": "frontmatter 缺少有效 id 字段"})
+                else:
+                    if sub == "projects" and p.name == "README.md":
+                        group = "project"
+                    elif sub in ("records", "inbox"):
+                        group = "record"
+                    elif sub == "trash" and len(p.relative_to(sub_dir).parts) >= 2:
+                        group = f"trash:{p.relative_to(sub_dir).parts[0]}"
+                    else:
+                        group = sub
+                    if (group, ent_id) in seen_ids:
+                        duplicate_ids.append(
+                            {
+                                "group": group,
+                                "id": ent_id,
+                                "first_file": seen_ids[(group, ent_id)],
+                                "duplicate_file": rel,
+                            }
+                        )
+                    else:
+                        seen_ids[(group, ent_id)] = rel
+
+                if not str(fm.get("created_at") or "").strip() and not str(fm.get("updated_at") or "").strip():
+                    corrupted_frontmatter.append(
+                        {"file_path": rel, "error": "frontmatter 缺少 created_at/updated_at 时间字段"}
+                    )
+
+                # Attachment ID refs in frontmatter + attachments/... URL refs in Markdown body
+                fm_atts = fm.get("attachments") or []
+                if isinstance(fm_atts, list):
+                    for aid in fm_atts:
+                        aid_s = str(aid).strip()
+                        if not aid_s:
+                            continue
+                        mapped_rel = att_id_to_path.get(aid_s)
+                        if not mapped_rel or not (root / mapped_rel).is_file():
+                            broken_attachment_refs.append(
+                                {"file_path": rel, "ref": aid_s, "reason": "missing_attachment_id"}
+                            )
+
+                for match in _ATT_PATH_REF_RE.findall(body):
+                    ref_full = (root / match).resolve()
+                    if not ref_full.is_relative_to(root) or not ref_full.is_file():
+                        broken_attachment_refs.append(
+                            {"file_path": rel, "ref": match, "reason": "missing_attachment_file"}
+                        )
+
+        unindexed = sorted(set(disk_md_files) - indexed_paths)
+
+        if expected_manifest:
+            for rel_p, meta in expected_manifest.items():
+                full_p = (root / rel_p).resolve()
+                if not full_p.is_relative_to(root) or not full_p.is_file():
+                    manifest_mismatches.append({"file_path": rel_p, "reason": "missing_on_disk"})
+                    continue
+                actual_size = full_p.stat().st_size
+                exp_size = meta.get("size") or meta.get("size_bytes")
+                if exp_size is not None and actual_size != int(exp_size):
+                    manifest_mismatches.append(
+                        {"file_path": rel_p, "reason": "size_mismatch", "expected": exp_size, "actual": actual_size}
+                    )
+                    continue
+                exp_sha = meta.get("sha256")
+                if exp_sha:
+                    actual_sha = _sha256_file(full_p)
+                    if actual_sha != exp_sha:
+                        manifest_mismatches.append(
+                            {"file_path": rel_p, "reason": "sha256_mismatch", "expected": exp_sha, "actual": actual_sha}
+                        )
+
+        error_categories: list[str] = []
+        if sqlite_integrity != "ok":
+            error_categories.append("sqlite_integrity_error")
+        if foreign_key_violations:
+            error_categories.append("foreign_key_violation")
+        if missing_files:
+            error_categories.append("missing_files_in_disk")
+        if unindexed:
+            error_categories.append("unindexed_files_in_disk")
+        if broken_relations:
+            error_categories.append("broken_relations")
+        if corrupted_frontmatter:
+            error_categories.append("frontmatter_invalid")
+        if duplicate_ids:
+            error_categories.append("duplicate_entity_id")
+        if missing_attachment_files:
+            error_categories.append("attachment_missing")
+        if unindexed_attachment_files:
+            error_categories.append("attachment_unindexed")
+        if broken_attachment_refs:
+            error_categories.append("broken_attachment_ref")
+        if fts5_mismatches:
+            error_categories.append("fts5_mismatch")
+        if manifest_mismatches:
+            error_categories.append("manifest_mismatch")
+
+        return {
+            "is_consistent": len(error_categories) == 0,
+            "error_categories": error_categories,
+            "sqlite_integrity": sqlite_integrity,
+            "foreign_key_violations": foreign_key_violations,
+            "total_md_files": len(disk_md_files),
+            "missing_files_in_disk": missing_files,
+            "unindexed_files_in_disk": unindexed,
+            "broken_relations": broken_relations,
+            "corrupted_frontmatter": corrupted_frontmatter,
+            "duplicate_ids": duplicate_ids,
+            "missing_attachment_files": missing_attachment_files,
+            "unindexed_attachment_files": unindexed_attachment_files,
+            "broken_attachment_refs": broken_attachment_refs,
+            "fts5_mismatches": fts5_mismatches,
+            "manifest_mismatches": manifest_mismatches,
         }

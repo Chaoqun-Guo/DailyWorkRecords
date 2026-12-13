@@ -195,7 +195,7 @@ export function register(uiCtx) {
           <div class="card" id="hs-items-card">
             <h3 class="card-title">
               <span id="hs-items-heading">🔥 今日热点资讯</span>
-              <span style="display:flex;gap:8px;align-items:center">
+              <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <select id="hs-page-size" class="select select-sm" style="width:auto;min-width:104px" title="每页展示条数">
                   <option value="10" selected>10 条/页</option>
                   <option value="20">20 条/页</option>

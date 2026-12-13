@@ -1,15 +1,19 @@
 .bot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px;
   align-items: start;
+}
+
+.bot-grid > .card {
+  min-width: 0;
 }
 
 .bot-log-item {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   margin-bottom: 8px;
   font-size: 12px;
 }

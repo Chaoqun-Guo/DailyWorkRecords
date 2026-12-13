@@ -5,6 +5,11 @@
   align-items: start;
 }
 
+.ocr-layout > div,
+.ocr-layout > .card {
+  min-width: 0;
+}
+
 .ocr-dropzone {
   border: 2px dashed var(--color-border);
   border-radius: var(--radius-md);
@@ -75,6 +80,7 @@
   padding: 10px 0;
   border-bottom: 1px solid var(--color-border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;

@@ -46,6 +46,7 @@ export function register(uiCtx) {
     let books = [];
     let knowledgeOptions = [];
     let searchTimer = null;
+    const selectedBookIds = new Set();
 
     container.innerHTML = `
       <div class="page-header">
@@ -90,6 +91,22 @@ export function register(uiCtx) {
         </div>
       </div>
 
+      <div class="rt-batch-bar" id="rt-batch-bar">
+        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="rt-batch-sel-all" /> 全选本页 (<span id="rt-batch-sel-cnt">0</span>)
+        </label>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <select id="rt-batch-status-sel" class="select select-sm" style="width:auto">
+            <option value="reading">设为在读</option>
+            <option value="finished">设为已读完</option>
+            <option value="want">设为想读</option>
+            <option value="paused">设为已搁置</option>
+          </select>
+          <button type="button" class="btn btn-sm" id="rt-batch-status-btn" disabled>批量改状态</button>
+          <button type="button" class="btn btn-sm btn-danger" id="rt-batch-del-btn" disabled>🗑️ 批量删除</button>
+        </div>
+      </div>
+
       <div id="rt-list-host">
         <div class="card" style="color:var(--color-text-muted);font-size:13px">正在加载书单…</div>
       </div>
@@ -107,6 +124,23 @@ export function register(uiCtx) {
     const searchClearBtn = container.querySelector("#rt-search-clear");
     const listHost = container.querySelector("#rt-list-host");
     const pagHost = container.querySelector("#rt-pagination-host");
+    const batchSelAllEl = container.querySelector("#rt-batch-sel-all");
+    const batchSelCntEl = container.querySelector("#rt-batch-sel-cnt");
+    const batchStatusSel = container.querySelector("#rt-batch-status-sel");
+    const batchStatusBtn = container.querySelector("#rt-batch-status-btn");
+    const batchDelBtn = container.querySelector("#rt-batch-del-btn");
+
+    function syncBatchUi() {
+      const visibleIds = books.map((b) => b.id);
+      const checkedVis = visibleIds.filter((id) => selectedBookIds.has(id)).length;
+      if (batchSelCntEl) batchSelCntEl.textContent = String(selectedBookIds.size);
+      if (batchStatusBtn) batchStatusBtn.disabled = selectedBookIds.size === 0;
+      if (batchDelBtn) batchDelBtn.disabled = selectedBookIds.size === 0;
+      if (batchSelAllEl) {
+        batchSelAllEl.checked = visibleIds.length > 0 && checkedVis === visibleIds.length;
+        batchSelAllEl.indeterminate = checkedVis > 0 && checkedVis < visibleIds.length;
+      }
+    }
 
     function renderStatsAndChips() {
       goalPillEl.textContent = `今日阅读 ${todayUnits} / ${dailyGoalUnits} 单位`;
@@ -143,8 +177,9 @@ export function register(uiCtx) {
       try {
         const res = await uiCtx.api.get("knowledge-options");
         knowledgeOptions = res.items || [];
-      } catch (_) {
+      } catch (err) {
         knowledgeOptions = [];
+        uiCtx.showToast(err.message || "加载关联知识文章列表失败", "warning");
       }
     }
 
@@ -218,6 +253,7 @@ export function register(uiCtx) {
                   <div class="rt-book-head">
                     <div style="min-width:0;flex:1">
                       <div class="rt-book-badges">
+                        <input type="checkbox" class="rt-book-cb" data-rt-cb="${esc(b.id)}" ${selectedBookIds.has(b.id) ? "checked" : ""} aria-label="选择 ${esc(b.title)}" />
                         <span class="badge">${esc(b.category || "技术书籍")}</span>
                         ${renderStatusBadge(b.status)}
                         ${linkedHtml}
@@ -274,6 +310,7 @@ export function register(uiCtx) {
       `;
 
       bindCardEvents();
+      syncBatchUi();
       uiCtx.renderPagination(pagHost, {
         page: currentPage,
         pageSize: PAGE_SIZE,
@@ -300,6 +337,14 @@ export function register(uiCtx) {
     }
 
     function bindCardEvents() {
+      listHost.querySelectorAll(".rt-book-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedBookIds.add(cb.dataset.rtCb);
+          else selectedBookIds.delete(cb.dataset.rtCb);
+          syncBatchUi();
+        };
+      });
+
       listHost.querySelectorAll("[data-rt-rate]").forEach((btn) => {
         btn.onclick = () => {
           const id = btn.dataset.rtRate;
@@ -564,6 +609,7 @@ export function register(uiCtx) {
 
     function openExcerptsModal(initialBook) {
       let currentBook = initialBook;
+      let editingExcerptId = null;
 
       function renderExcerptsHtml(book) {
         const list = book.excerpts || [];
@@ -587,7 +633,10 @@ export function register(uiCtx) {
                     ${saveBadge}
                     <span>${esc(uiCtx.formatTimeShort(ex.created_at))}</span>
                   </div>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--color-danger)" data-rt-del-ex="${esc(ex.id)}">删除</button>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" data-rt-edit-ex="${esc(ex.id)}">✏️ 编辑</button>
+                    <button type="button" class="btn btn-sm btn-ghost" style="color:var(--color-danger)" data-rt-del-ex="${esc(ex.id)}">删除</button>
+                  </div>
                 </div>
                 ${ex.quote ? `<blockquote class="rt-excerpt-quote">${esc(ex.quote)}</blockquote>` : ""}
                 ${ex.thought ? `<div class="rt-excerpt-thought">${esc(ex.thought)}</div>` : ""}
@@ -620,7 +669,7 @@ export function register(uiCtx) {
               <label class="form-label">个人思考与启发</label>
               <textarea id="rt-ex-thought" class="textarea" rows="3" placeholder="结合自身项目或理解写下思考…"></textarea>
             </div>
-            <div class="form-group" style="margin-bottom:0">
+            <div class="form-group" id="rt-ex-saveto-wrap" style="margin-bottom:0">
               <label class="form-label">同步归档方式</label>
               <select id="rt-ex-saveto" class="select">
                 <option value="none">仅保存在本书书摘中</option>
@@ -631,23 +680,62 @@ export function register(uiCtx) {
           </div>
         `,
         footerHtml: `
+          <button type="button" class="btn hidden" id="rt-ex-cancel-edit">取消编辑</button>
           <button type="button" class="btn" id="rt-ex-close">关闭</button>
           <button type="button" class="btn btn-primary" id="rt-ex-add">添加摘录</button>
         `,
         onMount: (box, close) => {
           const listEl = box.querySelector("#rt-ex-list");
+          const addBtn = box.querySelector("#rt-ex-add");
+          const cancelEditBtn = box.querySelector("#rt-ex-cancel-edit");
+          const saveToWrap = box.querySelector("#rt-ex-saveto-wrap");
 
-          function bindDeleteButtons() {
+          const resetExcerptForm = () => {
+            editingExcerptId = null;
+            box.querySelector("#rt-ex-chapter").value = "";
+            box.querySelector("#rt-ex-page").value = "";
+            box.querySelector("#rt-ex-quote").value = "";
+            box.querySelector("#rt-ex-thought").value = "";
+            addBtn.textContent = "添加摘录";
+            cancelEditBtn.classList.add("hidden");
+            saveToWrap.classList.remove("hidden");
+          };
+          cancelEditBtn.onclick = resetExcerptForm;
+
+          function bindExcerptButtons() {
+            listEl.querySelectorAll("[data-rt-edit-ex]").forEach((btn) => {
+              btn.onclick = () => {
+                const ex = (currentBook.excerpts || []).find((x) => x.id === btn.dataset.rtEditEx);
+                if (!ex) return;
+                editingExcerptId = ex.id;
+                box.querySelector("#rt-ex-chapter").value = ex.chapter || "";
+                box.querySelector("#rt-ex-page").value = ex.page_ref || "";
+                box.querySelector("#rt-ex-quote").value = ex.quote || "";
+                box.querySelector("#rt-ex-thought").value = ex.thought || "";
+                addBtn.textContent = "保存摘录修改";
+                cancelEditBtn.classList.remove("hidden");
+                saveToWrap.classList.add("hidden");
+              };
+            });
+
             listEl.querySelectorAll("[data-rt-del-ex]").forEach((btn) => {
               btn.onclick = async () => {
                 const eid = btn.dataset.rtDelEx;
+                const ok = await uiCtx.confirmDialog({
+                  title: "删除书摘",
+                  message: "确认删除这条书摘记录？",
+                  confirmText: "确认删除",
+                  dangerLevel: "medium",
+                });
+                if (!ok) return;
                 try {
                   const res = await uiCtx.api.del(
                     `books/${encodeURIComponent(currentBook.id)}/excerpts/${encodeURIComponent(eid)}`
                   );
+                  if (editingExcerptId === eid) resetExcerptForm();
                   currentBook = res.item || currentBook;
                   listEl.innerHTML = renderExcerptsHtml(currentBook);
-                  bindDeleteButtons();
+                  bindExcerptButtons();
                   uiCtx.showToast("书摘已删除", "success");
                   await loadBooks();
                 } catch (err) {
@@ -657,9 +745,9 @@ export function register(uiCtx) {
             });
           }
 
-          bindDeleteButtons();
+          bindExcerptButtons();
           box.querySelector("#rt-ex-close").onclick = close;
-          box.querySelector("#rt-ex-add").onclick = async () => {
+          addBtn.onclick = async () => {
             const chapter = box.querySelector("#rt-ex-chapter").value.trim();
             const page_ref = box.querySelector("#rt-ex-page").value.trim();
             const quote = box.querySelector("#rt-ex-quote").value.trim();
@@ -669,27 +757,32 @@ export function register(uiCtx) {
               uiCtx.showToast("请至少填写原文摘录或个人思考", "error");
               return;
             }
-            const addBtn = box.querySelector("#rt-ex-add");
             addBtn.disabled = true;
             try {
-              const res = await uiCtx.api.post(`books/${encodeURIComponent(currentBook.id)}/excerpts`, {
-                chapter,
-                page_ref,
-                quote,
-                thought,
-                save_to,
-              });
+              let res;
+              if (editingExcerptId) {
+                res = await uiCtx.api.patch(
+                  `books/${encodeURIComponent(currentBook.id)}/excerpts/${encodeURIComponent(editingExcerptId)}`,
+                  { chapter, page_ref, quote, thought }
+                );
+                uiCtx.showToast("书摘已更新", "success");
+              } else {
+                res = await uiCtx.api.post(`books/${encodeURIComponent(currentBook.id)}/excerpts`, {
+                  chapter,
+                  page_ref,
+                  quote,
+                  thought,
+                  save_to,
+                });
+                uiCtx.showToast("书摘已保存", "success");
+              }
               currentBook = res.item || currentBook;
               listEl.innerHTML = renderExcerptsHtml(currentBook);
-              bindDeleteButtons();
-              box.querySelector("#rt-ex-chapter").value = "";
-              box.querySelector("#rt-ex-page").value = "";
-              box.querySelector("#rt-ex-quote").value = "";
-              box.querySelector("#rt-ex-thought").value = "";
-              uiCtx.showToast("书摘已保存", "success");
+              bindExcerptButtons();
+              resetExcerptForm();
               await loadBooks();
             } catch (err) {
-              uiCtx.showToast(err.message || "添加书摘失败", "error");
+              uiCtx.showToast(err.message || "保存书摘失败", "error");
             } finally {
               addBtn.disabled = false;
             }
@@ -768,6 +861,45 @@ export function register(uiCtx) {
 
     container.querySelector("#rt-add-btn").onclick = () => openBookModal(null);
     container.querySelector("#rt-refresh-btn").onclick = loadBooks;
+
+    batchSelAllEl.onchange = () => {
+      books.forEach((b) => {
+        if (batchSelAllEl.checked) selectedBookIds.add(b.id);
+        else selectedBookIds.delete(b.id);
+      });
+      renderBookList();
+    };
+    batchStatusBtn.onclick = async () => {
+      const ids = Array.from(selectedBookIds);
+      if (!ids.length) return;
+      try {
+        const res = await uiCtx.api.post("books/batch", { action: "status", book_ids: ids, status: batchStatusSel.value });
+        selectedBookIds.clear();
+        uiCtx.showToast(res.message || "批量状态更新完成", "success");
+        await loadBooks();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量改状态失败", "error");
+      }
+    };
+    batchDelBtn.onclick = async () => {
+      const ids = Array.from(selectedBookIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除书目",
+        message: `确认永久删除选中的 ${ids.length} 本书目及其摘录笔记？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        const res = await uiCtx.api.post("books/batch", { action: "delete", book_ids: ids });
+        selectedBookIds.clear();
+        uiCtx.showToast(res.message || "批量删除完成", "success");
+        await loadBooks();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+      }
+    };
 
     searchInput.oninput = () => {
       searchQuery = searchInput.value;

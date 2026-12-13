@@ -53,6 +53,11 @@ class VaultRekeyRequest(BaseModel):
     notes: list[RekeyNoteEntry] = Field(default_factory=list)
 
 
+class NoteBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: str = Field(default="delete")
+
+
 def _vault_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "vault.json"
 
@@ -152,6 +157,20 @@ def register(ctx: PluginContext) -> None:
             note["updated_at"] = ts
             _save_vault(ctx, v)
             return ok_response(note)
+
+    @router.post("/vault/notes/batch")
+    def batch_notes(body: NoteBatchRequest):
+        id_set = {x.strip() for x in body.ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一条密文条目", status_code=400)
+        with _LOCK:
+            v = _load_vault(ctx)
+            before = len(v["notes"])
+            v["notes"] = [n for n in v["notes"] if n["id"] not in id_set]
+            deleted = before - len(v["notes"])
+            if deleted > 0:
+                _save_vault(ctx, v)
+        return ok_response({"deleted": deleted})
 
     @router.delete("/vault/notes/{nid}")
     def delete_note(nid: str):

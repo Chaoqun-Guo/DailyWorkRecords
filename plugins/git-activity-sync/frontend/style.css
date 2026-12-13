@@ -53,9 +53,13 @@
 
 .gas-main-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(300px, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.gas-main-grid > .card {
+  min-width: 0;
 }
 
 @media (max-width: 960px) {
@@ -79,6 +83,7 @@
 
 .gas-day-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -102,6 +107,7 @@
 
 .gas-commit-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   padding: 7px 12px;
@@ -172,6 +178,12 @@
   grid-template-columns: 160px minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 10px;
+}
+
+@media (max-width: 640px) {
+  .gas-draft-meta {
+    grid-template-columns: 1fr;
+  }
 }
 
 .gas-ai-banner {

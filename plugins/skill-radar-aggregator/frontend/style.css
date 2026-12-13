@@ -87,6 +87,8 @@
 
 .sr-axis-chip {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
@@ -237,6 +239,7 @@
 
 .sr-proj-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
@@ -255,6 +258,8 @@
 
 .sr-proj-name {
   font-weight: 600;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .sr-proj-nums {

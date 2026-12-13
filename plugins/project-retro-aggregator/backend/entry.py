@@ -32,6 +32,11 @@ class RetroSaveRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class RetroHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    retro_ids: list[str] = Field(default_factory=list)
+
+
 def _retros_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "retros.json"
 
@@ -686,11 +691,37 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "复盘白皮书已保存", "data": entry}
 
     @router.get("/history")
-    def list_retro_history() -> dict[str, Any]:
+    def list_retro_history(q: str = "") -> dict[str, Any]:
         raw_items = _load_retros(ctx)
         active_items, persist_kept = ctx.filter_active_history(raw_items)
         if len(persist_kept) != len(raw_items):
             _save_retros(ctx, persist_kept)
+        kw = q.strip().lower()
+        if kw:
+            active_items = [
+                it for it in active_items
+                if kw in str(it.get("title") or "").lower() or kw in str(it.get("project_name") or "").lower()
+            ]
         return {"code": 0, "message": "ok", "data": {"items": active_items, "total": len(active_items)}}
+
+    @router.post("/history/batch")
+    def batch_retro_history(payload: RetroHistoryBatchReq) -> dict[str, Any]:
+        ids = {str(x).strip() for x in payload.retro_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条复盘记录", status_code=400)
+        items = _load_retros(ctx)
+        kept = [it for it in items if str(it.get("retro_id") or "") not in ids]
+        removed = len(items) - len(kept)
+        _save_retros(ctx, kept)
+        return {"code": 0, "message": "批量移除成功", "data": {"deleted": removed}}
+
+    @router.delete("/history/{retro_id}")
+    def delete_retro_history_item(retro_id: str) -> dict[str, Any]:
+        items = _load_retros(ctx)
+        kept = [it for it in items if str(it.get("retro_id") or "") != retro_id]
+        if len(kept) == len(items):
+            raise AppError("E-2001", "复盘历史记录不存在", status_code=404)
+        _save_retros(ctx, kept)
+        return {"code": 0, "message": "已移除复盘历史", "data": {"deleted": retro_id}}
 
     ctx.include_router(router)

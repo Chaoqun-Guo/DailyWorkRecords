@@ -45,6 +45,22 @@ class FeedCreateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class FeedUpdateRequest(BaseModel):
+    name: str | None = None
+    url: str | None = Field(default=None, min_length=1)
+    tags: list[str] | None = None
+
+
+class FeedBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: str = Field(default="delete")
+
+
+class ItemsBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: str = Field(default="save_knowledge")
+
+
 class FetchRequest(BaseModel):
     feed_id: str | None = None
 
@@ -593,6 +609,57 @@ def register(ctx: PluginContext) -> None:
         _write_json_list(feeds_path, feeds)
         return {"code": 0, "message": "订阅源已添加", "data": feed_entry}
 
+    @router.patch("/feeds/{feed_id}")
+    def update_feed(feed_id: str, req: FeedUpdateRequest):
+        feeds = _read_json_list(feeds_path)
+        target = next((f for f in feeds if f.get("id") == feed_id), None)
+        if not target:
+            raise AppError("E-2001", f"订阅源不存在: {feed_id}", status_code=404)
+        if req.url is not None:
+            raw_url = req.url.strip()
+            try:
+                validated_url = validate_public_http_url(raw_url)
+            except AppError as exc:
+                if exc.code != "E-5001":
+                    raise
+                validated_url = raw_url
+            if any(f.get("id") != feed_id and str(f.get("url") or "").strip() == validated_url for f in feeds):
+                raise AppError("E-3001", "该订阅源 URL 已存在", status_code=400)
+            target["url"] = validated_url
+        old_name = target.get("name")
+        if req.name is not None:
+            parsed = urllib.parse.urlparse(target["url"])
+            target["name"] = req.name.strip() or (parsed.hostname or target["url"])
+        if req.tags is not None:
+            target["tags"] = _normalize_tags(req.tags)
+        _write_json_list(feeds_path, feeds)
+        if target.get("name") != old_name:
+            items = _read_json_list(items_path)
+            changed_items = False
+            for it in items:
+                if it.get("feed_id") == feed_id:
+                    it["feed_name"] = target["name"]
+                    changed_items = True
+            if changed_items:
+                _write_json_list(items_path, items)
+        return {"code": 0, "message": "订阅源已更新", "data": target}
+
+    @router.post("/feeds/batch")
+    def batch_feeds(req: FeedBatchRequest):
+        id_set = {x.strip() for x in req.ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一个订阅源", status_code=400)
+        feeds = _read_json_list(feeds_path)
+        kept = [f for f in feeds if f.get("id") not in id_set]
+        deleted = len(feeds) - len(kept)
+        if deleted > 0:
+            _write_json_list(feeds_path, kept)
+            items = _read_json_list(items_path)
+            kept_items = [it for it in items if it.get("feed_id") not in id_set]
+            if len(kept_items) != len(items):
+                _write_json_list(items_path, kept_items)
+        return {"code": 0, "message": "批量操作完成", "data": {"deleted": deleted}}
+
     @router.delete("/feeds/{feed_id}")
     def delete_feed(feed_id: str):
         feeds = _read_json_list(feeds_path)
@@ -617,15 +684,68 @@ def register(ctx: PluginContext) -> None:
     @router.get("/items")
     def list_items(
         feed_id: str = Query(default=""),
+        q: str = Query(default=""),
         limit: int = Query(default=0, ge=0),
     ):
         items = _read_json_list(items_path)
         fid = feed_id.strip()
         if fid:
             items = [it for it in items if it.get("feed_id") == fid]
+        qk = q.strip().lower()
+        if qk:
+            items = [
+                it
+                for it in items
+                if qk in str(it.get("title") or "").lower()
+                or qk in str(it.get("summary") or "").lower()
+                or qk in str(it.get("feed_name") or "").lower()
+                or any(qk in str(t).lower() for t in (it.get("tags") or []))
+            ]
         total = len(items)
         shown = items[:limit] if limit > 0 else items
         return {"code": 0, "message": "ok", "data": {"items": shown, "total": total}}
+
+    @router.post("/items/batch")
+    def batch_items(req: ItemsBatchRequest):
+        id_set = {x.strip() for x in req.ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一篇文章", status_code=400)
+        items = _read_json_list(items_path)
+        if req.action == "delete":
+            kept = [it for it in items if it.get("id") not in id_set]
+            deleted = len(items) - len(kept)
+            if deleted > 0:
+                _write_json_list(items_path, kept)
+            return {"code": 0, "message": f"已移除 {deleted} 篇文章", "data": {"affected": deleted}}
+
+        saved_count = 0
+        for it in items:
+            if it.get("id") not in id_set:
+                continue
+            safe_link = _sanitize_http_link(str(it.get("link") or ""))
+            parts: list[str] = []
+            if safe_link:
+                parts.append(f"> 来源：[{safe_link}]({safe_link})")
+            if it.get("feed_name"):
+                parts.append(f"> 订阅源：{it.get('feed_name')}")
+            if it.get("published"):
+                parts.append(f"> 发布时间：{it.get('published')}")
+            if parts:
+                parts.append("")
+            if it.get("summary"):
+                parts.append("## 摘要\n\n" + str(it.get("summary")).strip())
+            ctx.knowledge.create_article(
+                KnowledgeCreate(
+                    type="article",
+                    title=str(it.get("title") or "RSS 订阅文章").strip(),
+                    content="\n".join(parts).strip(),
+                    source_url=safe_link,
+                    reading_status="unread",
+                    tags=_normalize_tags(it.get("tags") or []),
+                )
+            )
+            saved_count += 1
+        return {"code": 0, "message": f"已存入 {saved_count} 篇到知识库", "data": {"affected": saved_count}}
 
     @router.post("/summarize-digest")
     def summarize_digest(req: DigestRequest | None = Body(default=None)):

@@ -155,6 +155,10 @@ export function confirmDialog({
           close();
           resolve(false);
         };
+        box.querySelector("#modal-close-x").onclick = cancelBtn.onclick;
+        box.parentElement.onclick = event => {
+          if (event.target === box.parentElement) cancelBtn.click();
+        };
         bindDualVerify(box, {
           requireWord: effectiveWord,
           requirePassword: effectivePassword,

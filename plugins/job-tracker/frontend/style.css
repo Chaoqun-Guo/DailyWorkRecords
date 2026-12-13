@@ -42,6 +42,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   margin-bottom: 8px;
@@ -59,6 +62,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: 10px;
+  min-width: 0;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
@@ -99,8 +103,58 @@
   border-left-color: var(--color-success);
 }
 
+.jt-list-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.jt-list-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.jt-list-row-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.jt-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.jt-batch-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
 @media (max-width: 960px) {
   .jt-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .jt-kpi-grid {
+    grid-template-columns: 1fr;
   }
 }

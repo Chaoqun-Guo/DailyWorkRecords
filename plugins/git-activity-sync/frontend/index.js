@@ -13,6 +13,7 @@ export function register(uiCtx) {
     let sourceTab = "remote"; // remote | paste
     let groups = [];
     let selectedKeys = new Set();
+    let filterKw = "";
     let activeRepo = "";
     let activeDate = localDateOffset(0);
 
@@ -75,12 +76,15 @@ export function register(uiCtx) {
         <div class="card">
           <h3 class="card-title">
             <span>📌 提交清单（按日期分组）</span>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <span class="badge" id="gas-sel-count">已选 0 条</span>
               <button type="button" class="btn btn-sm" id="gas-sel-all-btn">全选</button>
               <button type="button" class="btn btn-sm" id="gas-sel-none-btn">清空</button>
             </div>
           </h3>
+          <div style="margin-bottom:10px">
+            <input id="gas-filter-q" type="search" class="input" placeholder="按提交信息、分类、SHA 或作者过滤…" />
+          </div>
           <div id="gas-groups-box" class="gas-groups-box">
             <div class="gas-empty">请先拉取远程仓库或粘贴解析 git log 日志</div>
           </div>
@@ -146,6 +150,7 @@ export function register(uiCtx) {
     const rawLogInput = container.querySelector("#gas-raw-log");
     const parseBtn = container.querySelector("#gas-parse-btn");
     const groupsBox = container.querySelector("#gas-groups-box");
+    const filterQInput = container.querySelector("#gas-filter-q");
     const selCountEl = container.querySelector("#gas-sel-count");
     const synthBtn = container.querySelector("#gas-synth-btn");
     const aiBanner = container.querySelector("#gas-ai-banner");
@@ -185,11 +190,32 @@ export function register(uiCtx) {
         updateSelCount();
         return;
       }
-      groupsBox.innerHTML = groups
+      const kw = filterKw.trim().toLowerCase();
+      const filteredGroups = groups
         .map((g) => {
-          const allChecked = g.commits.every((c, idx) => selectedKeys.has(commitKey(g.date, idx, c)));
-          const rows = g.commits
-            .map((c, idx) => {
+          const indexedCommits = g.commits
+            .map((c, idx) => ({ c, idx }))
+            .filter(
+              ({ c }) =>
+                !kw ||
+                String(c.message || "").toLowerCase().includes(kw) ||
+                String(c.category || "").toLowerCase().includes(kw) ||
+                String(c.author || "").toLowerCase().includes(kw) ||
+                String(c.short_sha || "").toLowerCase().includes(kw)
+            );
+          return { date: g.date, indexedCommits };
+        })
+        .filter((g) => g.indexedCommits.length > 0);
+      if (!filteredGroups.length) {
+        groupsBox.innerHTML = `<div class="gas-empty">当前筛选关键词下无匹配提交记录</div>`;
+        updateSelCount();
+        return;
+      }
+      groupsBox.innerHTML = filteredGroups
+        .map((g) => {
+          const allChecked = g.indexedCommits.every(({ c, idx }) => selectedKeys.has(commitKey(g.date, idx, c)));
+          const rows = g.indexedCommits
+            .map(({ c, idx }) => {
               const key = commitKey(g.date, idx, c);
               const checked = selectedKeys.has(key) ? "checked" : "";
               return `
@@ -210,7 +236,7 @@ export function register(uiCtx) {
                 <label class="gas-day-toggle">
                   <input type="checkbox" class="gas-day-chk" data-gdate="${esc(g.date)}" ${allChecked ? "checked" : ""} />
                   <strong>📅 ${esc(g.date)}</strong>
-                  <span class="badge">${g.commits.length} 次提交</span>
+                  <span class="badge">${g.indexedCommits.length} 次提交</span>
                 </label>
                 <button type="button" class="btn btn-sm" data-focus-date="${esc(g.date)}">以此日提炼</button>
               </div>
@@ -258,6 +284,13 @@ export function register(uiCtx) {
       });
 
       updateSelCount();
+    }
+
+    if (filterQInput) {
+      filterQInput.addEventListener("input", () => {
+        filterKw = filterQInput.value || "";
+        if (groups.length) renderGroups();
+      });
     }
 
     function applyParsedGroups(res, repoLabel) {

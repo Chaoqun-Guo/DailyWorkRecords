@@ -663,6 +663,7 @@ def register(ctx: PluginContext) -> None:
     def scan_vault(
         severity: Literal["all", "critical", "high", "medium"] = Query("all"),
         entity_type: Literal["all", "record", "knowledge", "problem"] = Query("all"),
+        q: str = Query(""),
         page: int = Query(1, ge=1),
         page_size: int = Query(15, ge=1, le=200),
         scan_pii: bool | None = Query(None),
@@ -692,6 +693,15 @@ def register(ctx: PluginContext) -> None:
             if severity == "all"
             else [f for f in all_findings if f["severity"] == severity]
         )
+        kw = q.strip().lower()
+        if kw:
+            filtered = [
+                f for f in filtered
+                if kw in str(f.get("entity_title") or "").lower()
+                or kw in str(f.get("rule_name") or "").lower()
+                or kw in str(f.get("masked_value") or "").lower()
+                or kw in str(f.get("snippet") or "").lower()
+            ]
         paged_items, total, total_pages = _paginate_list(filtered, page, page_size)
 
         return ok_response({
@@ -831,10 +841,18 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/history")
     def list_history(
+        q: str = Query(""),
         page: int = Query(1, ge=1),
         page_size: int = Query(15, ge=1, le=100),
     ) -> dict[str, Any]:
         active_items = _get_active_history(ctx)
+        kw = q.strip().lower()
+        if kw:
+            active_items = [
+                it for it in active_items
+                if kw in str(it.get("entity_title") or "").lower()
+                or any(kw in str(r).lower() for r in (it.get("rules_matched") or []))
+            ]
         paged, total, total_pages = _paginate_list(active_items, page, page_size)
         return ok_response({
             "items": paged,
@@ -843,5 +861,13 @@ def register(ctx: PluginContext) -> None:
             "page_size": page_size,
             "total_pages": total_pages,
         })
+
+    @router.delete("/history")
+    def clear_history() -> dict[str, Any]:
+        with _DATA_LOCK:
+            items = _load_history_unlocked(ctx)
+            count = len(items)
+            _save_history_unlocked(ctx, [])
+        return ok_response({"cleared": count})
 
     ctx.include_router(router)

@@ -119,6 +119,18 @@ export function register(uiCtx) {
             <span>🗂 最近剪藏历史</span>
             <button class="btn btn-sm btn-danger" id="wc-clear-history">清空历史</button>
           </h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">
+            <input id="wc-hist-q" class="input" placeholder="筛选标题或链接…" style="flex:1;min-width:130px" />
+            <select id="wc-hist-target" class="select" style="width:105px">
+              <option value="">全部目标</option>
+              <option value="knowledge">知识库</option>
+              <option value="record">工作记录</option>
+            </select>
+            <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+              <input type="checkbox" id="wc-hist-select-all" /> 全选
+            </label>
+            <button type="button" class="btn btn-sm btn-danger hidden" id="wc-hist-batch-del">🗑 批量删 (<span id="wc-hist-sel-count">0</span>)</button>
+          </div>
           <div id="wc-history-list"><div style="color:var(--color-text-muted);font-size:13px">加载中…</div></div>
         </div>
       </div>
@@ -144,24 +156,54 @@ export function register(uiCtx) {
       rstatWrap.classList.toggle("hidden", targetSel.value !== "knowledge");
     };
 
+    const selectedClipIds = new Set();
+    let wcHistoryItems = [];
+    const wcHistQ = container.querySelector("#wc-hist-q");
+    const wcHistTarget = container.querySelector("#wc-hist-target");
+    const wcSelAll = container.querySelector("#wc-hist-select-all");
+    const wcBatchDel = container.querySelector("#wc-hist-batch-del");
+    const wcSelCount = container.querySelector("#wc-hist-sel-count");
+
+    function updateWcBatchBar() {
+      const visibleIds = wcHistoryItems.map((it) => it.clip_id).filter(Boolean);
+      for (const id of Array.from(selectedClipIds)) {
+        if (!visibleIds.includes(id)) selectedClipIds.delete(id);
+      }
+      const n = selectedClipIds.size;
+      if (wcSelCount) wcSelCount.textContent = String(n);
+      if (wcBatchDel) wcBatchDel.classList.toggle("hidden", n === 0);
+      if (wcSelAll) wcSelAll.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedClipIds.has(id));
+    }
+
     async function loadHistory() {
       const box = container.querySelector("#wc-history-list");
       try {
-        const res = await uiCtx.api.get("history");
+        const params = new URLSearchParams();
+        const q = (wcHistQ?.value || "").trim();
+        const target = (wcHistTarget?.value || "").trim();
+        if (q) params.set("q", q);
+        if (target) params.set("target", target);
+        const qs = params.toString();
+        const res = await uiCtx.api.get(qs ? `history?${qs}` : "history");
         const items = res.items || [];
+        wcHistoryItems = items;
+        updateWcBatchBar();
         if (!items.length) {
-          box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无剪藏记录</div>`;
+          box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无匹配的剪藏记录</div>`;
           return;
         }
         box.innerHTML = items
           .map(
             (it) => `
           <div class="clipper-history-item">
-            <div style="min-width:0;flex:1">
-              <a href="${uiCtx.escapeHtml(it.href || "#/knowledge")}" style="font-weight:600;display:block;word-break:break-word">${uiCtx.escapeHtml(it.title)}</a>
-              <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">
-                <span class="badge">${it.target === "knowledge" ? "知识库" : "工作记录"}</span>
-                ${uiCtx.escapeHtml(uiCtx.formatTimeShort(it.created_at))}
+            <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1">
+              <input type="checkbox" class="wc-hist-cb" data-id="${uiCtx.escapeHtml(it.clip_id)}" ${selectedClipIds.has(it.clip_id) ? "checked" : ""} style="margin-top:3px" />
+              <div style="min-width:0;flex:1">
+                <a href="${uiCtx.escapeHtml(it.href || "#/knowledge")}" style="font-weight:600;display:block;word-break:break-word">${uiCtx.escapeHtml(it.title)}</a>
+                <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">
+                  <span class="badge">${it.target === "knowledge" ? "知识库" : "工作记录"}</span>
+                  ${uiCtx.escapeHtml(uiCtx.formatTimeShort(it.created_at))}
+                </div>
               </div>
             </div>
             <button class="btn btn-sm btn-danger" data-del-clip="${uiCtx.escapeHtml(it.clip_id)}">移除</button>
@@ -169,16 +211,73 @@ export function register(uiCtx) {
           )
           .join("");
 
+        box.querySelectorAll(".wc-hist-cb").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedClipIds.add(cb.dataset.id);
+            else selectedClipIds.delete(cb.dataset.id);
+            updateWcBatchBar();
+          };
+        });
+
         box.querySelectorAll("[data-del-clip]").forEach((btn) => {
           btn.onclick = async () => {
-            await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.delClip)}`);
-            uiCtx.showToast("已从剪藏历史移除", "info");
-            loadHistory();
+            const ok = await uiCtx.confirmDialog({
+              title: "移除剪藏记录",
+              message: "确定从剪藏历史中移除该条记录？（不会删除已保存的知识库或工作记录）",
+              confirmText: "移除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.delClip)}`);
+              selectedClipIds.delete(btn.dataset.delClip);
+              uiCtx.showToast("已从剪藏历史移除", "info");
+              await loadHistory();
+            } catch (err) {
+              uiCtx.showToast(err.message || "移除失败", "error");
+            }
           };
         });
       } catch (err) {
         box.innerHTML = `<div style="color:var(--color-danger);font-size:12px">${uiCtx.escapeHtml(err.message)}</div>`;
       }
+    }
+
+    if (wcHistQ) {
+      let wcTimer = null;
+      wcHistQ.oninput = () => {
+        clearTimeout(wcTimer);
+        wcTimer = setTimeout(() => loadHistory(), 220);
+      };
+    }
+    if (wcHistTarget) wcHistTarget.onchange = () => loadHistory();
+    if (wcSelAll) {
+      wcSelAll.onchange = () => {
+        if (wcSelAll.checked) wcHistoryItems.forEach((it) => it.clip_id && selectedClipIds.add(it.clip_id));
+        else selectedClipIds.clear();
+        loadHistory();
+      };
+    }
+    if (wcBatchDel) {
+      wcBatchDel.onclick = async () => {
+        const ids = Array.from(selectedClipIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量移除剪藏历史",
+          message: `确定从剪藏历史中移除选中的 ${ids.length} 条记录？`,
+          confirmText: "移除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", clip_ids: ids });
+          selectedClipIds.clear();
+          uiCtx.showToast(`已移除 ${ids.length} 条剪藏记录`, "success");
+          await loadHistory();
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量移除失败", "error");
+        }
+      };
     }
 
     async function runPreview(payload, triggerBtn, origLabel) {
@@ -289,9 +388,14 @@ export function register(uiCtx) {
         confirmText: "确认清空",
       });
       if (!ok) return;
-      await uiCtx.api.del("history");
-      uiCtx.showToast("剪藏历史已清空", "info");
-      loadHistory();
+      try {
+        await uiCtx.api.del("history");
+        selectedClipIds.clear();
+        uiCtx.showToast("剪藏历史已清空", "info");
+        await loadHistory();
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空历史失败", "error");
+      }
     };
 
     const bookmarkletCode = `javascript:void(window.open('${window.location.origin}/#/clipper?url='+encodeURIComponent(location.href),'_blank'))`;
@@ -332,8 +436,8 @@ export function register(uiCtx) {
         <p style="font-size:12px;color:var(--color-text-secondary);margin:0 0 8px 0">
           粘贴文章网址，一键抓取正文、提取摘要并归档到知识库。
         </p>
-        <div style="display:flex;gap:8px">
-          <input id="dash-clip-url" class="input" style="flex:1" placeholder="https://..." />
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="dash-clip-url" class="input" style="flex:1;min-width:140px" placeholder="https://..." />
           <button class="btn btn-primary btn-sm" id="dash-clip-go">剪藏</button>
         </div>
       `;

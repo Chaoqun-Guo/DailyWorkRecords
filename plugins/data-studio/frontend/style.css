@@ -1,12 +1,40 @@
 .ds-grid {
   display: grid;
-  grid-template-columns: minmax(320px, 0.95fr) minmax(360px, 1.25fr);
+  grid-template-columns: minmax(300px, 0.95fr) minmax(0, 1.25fr);
   gap: 16px;
   align-items: start;
 }
 
+.ds-grid > .card {
+  min-width: 0;
+}
+
+.ds-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ds-form-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 @media (max-width: 1024px) {
   .ds-grid {
+    grid-template-columns: 1fr;
+  }
+  .ds-form-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .ds-form-grid-2,
+  .ds-form-grid-4 {
     grid-template-columns: 1fr;
   }
 }
@@ -16,7 +44,7 @@
   border-radius: var(--radius-md);
   padding: 18px;
   text-align: center;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   cursor: pointer;
   margin-bottom: 10px;
 }
@@ -37,7 +65,7 @@
   padding: 5px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
   color: var(--color-text);
   font-size: 12px;
   cursor: pointer;
@@ -61,7 +89,7 @@
   border-radius: 6px;
   font-size: 12px;
   border: 1px solid var(--color-border);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
 }
 
 .ds-table-wrap {
@@ -89,7 +117,7 @@
 .ds-table th {
   position: sticky;
   top: 0;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   font-weight: 600;
 }
 
@@ -97,7 +125,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: 8px;
-  background: #ffffff;
+  background: var(--color-bg);
   overflow-x: auto;
   margin-bottom: 12px;
 }
@@ -108,6 +136,15 @@
   display: block;
 }
 
+.ds-history-toolbar,
+.ds-history-batch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
 .ds-history-list {
   display: flex;
   flex-direction: column;
@@ -116,13 +153,14 @@
 
 .ds-history-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-card);
+  background: var(--color-bg);
   cursor: pointer;
 }
 

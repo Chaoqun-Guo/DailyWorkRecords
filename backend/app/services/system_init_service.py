@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-from app.config import Settings
+from app.config import Settings, assert_safe_workspace_target
 from app.database import Database
 from app.exceptions import AppError
 from app.repositories.markdown_repo import MarkdownRepo
@@ -263,7 +263,11 @@ class SystemInitService:
         return {"resources": items}
 
     def initialize(
-        self, resources: list[str], plugin_manager: Any | None = None
+        self,
+        resources: list[str],
+        plugin_manager: Any | None = None,
+        *,
+        target_worklog_dir: Path | None = None,
     ) -> dict[str, Any]:
         """Selectively initialize chosen resource categories across SQLite and disk."""
         selected: list[str] = []
@@ -279,7 +283,13 @@ class SystemInitService:
 
         t0 = time.monotonic()
         sel_set = set(selected)
-        root = self.settings.root_path
+        root, _ = assert_safe_workspace_target(
+            self.settings,
+            operation="system_initialize",
+            target_worklog_dir=target_worklog_dir,
+            require_explicit_target=False,
+            require_same_workspace=True,
+        )
         versions_root = root / "versions"
         removed_counts: dict[str, int] = {r: 0 for r in selected}
 

@@ -4,19 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import ensure_auth_initialized
-from app.config import Settings, get_settings, request_id_ctx, setup_logging
+from app.config import (
+    Settings,
+    get_settings,
+    is_test_runtime,
+    request_id_ctx,
+    setup_logging,
+)
 from app.database import Database
-from app.exceptions import register_exception_handlers
+from app.exceptions import AppError, register_exception_handlers
 from app.routers import (
     attachments,
     backup,
@@ -40,6 +49,7 @@ from app.routers import (
 )
 from app.plugins.manager import PluginManager
 from app.services.backup_service import BackupService
+from app.services.import_tx_service import ImportTxService
 from app.services.llm_service import hydrate_llm_settings
 from app.services.notification_service import NotificationService
 from app.utils.file_utils import ensure_worklog_dirs
@@ -58,6 +68,67 @@ def _resolve_frontend_dir() -> Path | None:
     return None
 
 
+def _assert_single_worker_runtime() -> None:
+    """Fail-closed startup guard preventing multi-worker bypass of in-process memory gates."""
+    for env_key in ("WEB_CONCURRENCY", "UVICORN_WORKERS"):
+        raw = str(os.environ.get(env_key, "")).strip()
+        if not raw:
+            continue
+        try:
+            workers = int(raw)
+        except ValueError as exc:
+            raise AppError(
+                "E-5003",
+                f"非法的环境变量配置 {env_key}={raw!r}，系统强制要求单 Worker 运行",
+                status_code=503,
+            ) from exc
+        if workers > 1:
+            raise AppError(
+                "E-5003",
+                f"系统禁止多 Worker 模式启动 ({env_key}={workers})，必须单 Worker 运行以保障维护与调度一致",
+                status_code=503,
+            )
+
+    argv = sys.argv or []
+    for idx, arg in enumerate(argv):
+        if arg == "--workers" and idx + 1 < len(argv):
+            try:
+                if int(argv[idx + 1]) > 1:
+                    raise AppError(
+                        "E-5003",
+                        f"系统禁止多 Worker 模式启动 (--workers {argv[idx + 1]})",
+                        status_code=503,
+                    )
+            except ValueError:
+                pass
+        elif arg.startswith("--workers="):
+            val = arg.split("=", 1)[1].strip()
+            try:
+                if int(val) > 1:
+                    raise AppError(
+                        "E-5003",
+                        f"系统禁止多 Worker 模式启动 (--workers={val})",
+                        status_code=503,
+                    )
+            except ValueError:
+                pass
+
+
+def _is_maintenance_write_route(method: str, path: str) -> bool:
+    """Routes that explicitly enter L0-M maintenance_guard() inside their service layer."""
+    if method != "POST":
+        return False
+    if path in (
+        "/api/v1/backup/import",
+        "/api/v1/backup/system-archives",
+        "/api/v1/system/recovery/unlock",
+    ):
+        return True
+    if re.fullmatch(r"/api/v1/backup/archives/[^/]+/restore", path):
+        return True
+    return False
+
+
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     setup_logging(settings)
@@ -67,50 +138,97 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        ensure_worklog_dirs(settings.root_path)
-        db.init_schema()
-        ensure_auth_initialized(db, settings)
-        hydrate_llm_settings(db, settings)
+        _assert_single_worker_runtime()
+        startup_recovery = ImportTxService(db, settings).recover_on_startup()
+        _app.state.startup_recovery = startup_recovery
+        # Extension hook for Module 4: AttachmentTxService.recover_on_startup() will run here.
+        scheduler_task = None
+
+        def start_business():
+            nonlocal scheduler_task
+            if scheduler_task is not None:
+                return
+            with db.maintenance_gate.writer_guard("startup"):
+                ensure_worklog_dirs(settings.root_path)
+                db.init_schema()
+                ensure_auth_initialized(db, settings)
+                hydrate_llm_settings(db, settings)
+                plugin_manager.mount_plugins(_app)
+            scheduler_task = asyncio.create_task(_scheduler_loop())
 
         async def _scheduler_loop() -> None:
             while True:
                 await asyncio.sleep(30)
                 try:
-                    await asyncio.to_thread(
-                        NotificationService(db, settings).run_pending_schedules
-                    )
+                    def _run_notify_tick() -> None:
+                        with db.maintenance_gate.writer_guard("scheduler.notification"):
+                            NotificationService(db, settings).run_pending_schedules()
+
+                    await asyncio.to_thread(_run_notify_tick)
+                except AppError as exc:
+                    if exc.code in ("E-4007", "E-5003"):
+                        logger.info("Notification scheduler tick deferred due to maintenance gate")
+                    else:
+                        logger.warning(
+                            "Notification scheduler tick failed",
+                            extra={"data": {"error": str(exc)}},
+                        )
                 except Exception as exc:
                     logger.warning(
                         "Notification scheduler tick failed",
                         extra={"data": {"error": str(exc)}},
                     )
                 try:
-                    await asyncio.to_thread(
-                        BackupService(db, settings).run_scheduled_backup
-                    )
+                    def _run_backup_tick() -> None:
+                        with db.maintenance_gate.writer_guard("scheduler.backup"):
+                            BackupService(db, settings).run_scheduled_backup()
+
+                    await asyncio.to_thread(_run_backup_tick)
+                except AppError as exc:
+                    if exc.code in ("E-4007", "E-5003"):
+                        logger.info("Backup scheduler tick deferred due to maintenance gate")
+                    else:
+                        logger.warning(
+                            "Backup scheduler tick failed",
+                            extra={"data": {"error": str(exc)}},
+                        )
                 except Exception as exc:
                     logger.warning(
                         "Backup scheduler tick failed",
                         extra={"data": {"error": str(exc)}},
                     )
                 try:
-                    await asyncio.to_thread(
-                        plugin_manager.run_scheduled_tasks,
-                        time.monotonic(),
-                    )
+                    def _run_plugin_tick() -> None:
+                        with db.maintenance_gate.writer_guard("scheduler.plugins"):
+                            plugin_manager.run_scheduled_tasks(time.monotonic())
+
+                    await asyncio.to_thread(_run_plugin_tick)
+                except AppError as exc:
+                    if exc.code in ("E-4007", "E-5003"):
+                        logger.info("Plugin scheduler tick deferred due to maintenance gate")
+                    else:
+                        logger.warning(
+                            "Plugin scheduler tick failed",
+                            extra={"data": {"error": str(exc)}},
+                        )
                 except Exception as exc:
                     logger.warning(
                         "Plugin scheduler tick failed",
                         extra={"data": {"error": str(exc)}},
                     )
 
-        scheduler_task = asyncio.create_task(_scheduler_loop())
+        _app.state.start_business = start_business
+        if startup_recovery.get("recovery_locked"):
+            logger.critical("Workspace frozen pending verified recovery")
+        else:
+            start_business()
         try:
             yield
         finally:
-            scheduler_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await scheduler_task
+            if scheduler_task is not None:
+                scheduler_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await scheduler_task
 
     app = FastAPI(
         title="Personal Worklog & Knowledge Management System",
@@ -119,6 +237,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = db
+    app.state.maintenance_gate = db.maintenance_gate
     app.state.plugin_manager = plugin_manager
     app.state.started_at = time.monotonic()
 
@@ -127,9 +246,35 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         rid = request.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:8]}"
         token = request_id_ctx.set(rid)
         try:
-            response = await call_next(request)
-            response.headers["X-Request-ID"] = rid
+            method = request.method.upper()
             path = request.url.path
+            if path.startswith("/api/") and request.headers.get("X-Backup-Key") is not None:
+                return JSONResponse({"code": "E-4006", "message": "禁止传递备份密钥", "request_id": rid}, 400)
+            if db.maintenance_gate.is_recovery_locked() and path.startswith("/api/"):
+                allowed = {"/api/v1/auth/login", "/api/v1/system/recovery/unlock"}
+                if (method != "GET" and path not in allowed) or path.startswith("/api/v1/plugins/"):
+                    return JSONResponse({"code": "E-5003", "message": "恢复未完成，写入冻结", "request_id": rid}, 503)
+            exempt_write = (
+                path in ("/api/v1/auth/login", "/api/v1/auth/verify-password")
+                or _is_maintenance_write_route(method, path)
+            )
+            if method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/") and not exempt_write:
+                try:
+                    with db.maintenance_gate.writer_guard(f"http:{method}:{path}"):
+                        response = await call_next(request)
+                except AppError as exc:
+                    response = JSONResponse(
+                        status_code=exc.status_code,
+                        content={
+                            "code": exc.code,
+                            "message": exc.message,
+                            "detail": exc.detail,
+                            "request_id": rid,
+                        },
+                    )
+            else:
+                response = await call_next(request)
+            response.headers["X-Request-ID"] = rid
             if (path == "/" or path.startswith(("/js/", "/css/"))) and "cache-control" not in response.headers:
                 response.headers["Cache-Control"] = "no-cache"
             return response
@@ -157,7 +302,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(shares.admin_router)
     app.include_router(shares.public_router)
     app.include_router(plugins_router.router)
-    plugin_manager.mount_plugins(app)
 
     frontend_dir = _resolve_frontend_dir()
     if frontend_dir is not None:
@@ -195,4 +339,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    global _default_app
+    if name == "app":
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not is_test_runtime()[0]:
+    app = create_app()

@@ -26,6 +26,19 @@ ALGORITHM = "HS256"
 
 def ensure_auth_initialized(db: Database, settings: Settings) -> None:
     """Ensure admin_password_hash and token_version exist in app_config."""
+    try:
+        with db.read_conn() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_config WHERE key = 'admin_password_hash'"
+            ).fetchone()
+            ver_row = conn.execute(
+                "SELECT value FROM app_config WHERE key = 'token_version'"
+            ).fetchone()
+        if row is not None and ver_row is not None:
+            return
+    except sqlite3.OperationalError:
+        pass
+
     with db.transaction() as conn:
         row = conn.execute(
             "SELECT value FROM app_config WHERE key = 'admin_password_hash'"

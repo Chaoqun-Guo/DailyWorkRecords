@@ -40,7 +40,13 @@ class ExpenseCreate(BaseModel):
 
 
 class ExpenseStatusUpdate(BaseModel):
-    status: Literal["pending", "submitted", "reimbursed"]
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    amount: float | None = Field(default=None, gt=0.0, le=10_000_000.0)
+    currency: str | None = Field(default=None, max_length=12)
+    category: str | None = Field(default=None, max_length=40)
+    expense_date: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    status: Literal["pending", "submitted", "reimbursed"] | None = None
+    note: str | None = None
 
 
 class BillableCreate(BaseModel):
@@ -54,7 +60,24 @@ class BillableCreate(BaseModel):
 
 
 class BillableStatusUpdate(BaseModel):
-    status: Literal["unbilled", "billed", "paid"]
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    hours: float | None = Field(default=None, gt=0.0, le=1000.0)
+    hourly_rate: float | None = Field(default=None, ge=0.0, le=100_000.0)
+    work_date: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    client_or_project: str | None = Field(default=None, max_length=120)
+    status: Literal["unbilled", "billed", "paid"] | None = None
+
+
+class ExpenseBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: Literal["status", "delete"]
+    status: Literal["pending", "submitted", "reimbursed"] | None = None
+
+
+class BillableBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: Literal["status", "delete"]
+    status: Literal["unbilled", "billed", "paid"] | None = None
 
 
 class ImportFocusRequest(BaseModel):
@@ -160,8 +183,49 @@ def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/summary")
-    def get_summary():
-        return ok_response(_build_summary(ctx, _load_ledger(ctx)))
+    def get_summary(
+        exp_q: str = "",
+        exp_status: str = "",
+        exp_category: str = "",
+        bill_q: str = "",
+        bill_status: str = "",
+    ):
+        data = _load_ledger(ctx)
+        summary = _build_summary(ctx, data)
+        eq = exp_q.strip().lower()
+        est = exp_status.strip().lower()
+        ecat = exp_category.strip()
+        if eq or est or ecat:
+            exps = summary["expenses"]
+            if eq:
+                exps = [
+                    x
+                    for x in exps
+                    if eq in str(x.get("title") or "").lower()
+                    or eq in str(x.get("category") or "").lower()
+                    or eq in str(x.get("note") or "").lower()
+                ]
+            if est:
+                exps = [x for x in exps if str(x.get("status") or "").lower() == est]
+            if ecat:
+                exps = [x for x in exps if str(x.get("category") or "") == ecat]
+            summary["expenses"] = exps
+
+        bq = bill_q.strip().lower()
+        bst = bill_status.strip().lower()
+        if bq or bst:
+            bills = summary["billables"]
+            if bq:
+                bills = [
+                    b
+                    for b in bills
+                    if bq in str(b.get("title") or "").lower()
+                    or bq in str(b.get("client_or_project") or "").lower()
+                ]
+            if bst:
+                bills = [b for b in bills if str(b.get("status") or "").lower() == bst]
+            summary["billables"] = bills
+        return ok_response(summary)
 
     @router.post("/expenses/upload-receipt")
     async def upload_receipt(file: UploadFile = File(...)):
@@ -197,6 +261,29 @@ def register(ctx: PluginContext) -> None:
             _save_ledger(ctx, data)
         return ok_response(item)
 
+    @router.post("/expenses/batch")
+    def batch_expenses(body: ExpenseBatchRequest):
+        id_set = {x.strip() for x in body.ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一条报销明细", status_code=400)
+        affected = 0
+        with _LOCK:
+            data = _load_ledger(ctx)
+            if body.action == "status":
+                if not body.status:
+                    raise AppError("E-3001", "批量更新需指定状态", status_code=400)
+                for ex in data["expenses"]:
+                    if ex["id"] in id_set:
+                        ex["status"] = body.status
+                        affected += 1
+            else:
+                before = len(data["expenses"])
+                data["expenses"] = [x for x in data["expenses"] if x["id"] not in id_set]
+                affected = before - len(data["expenses"])
+            if affected > 0:
+                _save_ledger(ctx, data)
+        return ok_response({"action": body.action, "affected": affected})
+
     @router.patch("/expenses/{eid}")
     def update_expense_status(eid: str, body: ExpenseStatusUpdate):
         with _LOCK:
@@ -204,7 +291,23 @@ def register(ctx: PluginContext) -> None:
             ex = next((x for x in data["expenses"] if x["id"] == eid), None)
             if not ex:
                 raise AppError("E-2001", "报销条目不存在", status_code=404)
-            ex["status"] = body.status
+            if body.title is not None:
+                clean = body.title.strip()
+                if not clean:
+                    raise AppError("E-3001", "事由不能为空", status_code=400)
+                ex["title"] = clean
+            if body.amount is not None:
+                ex["amount"] = round(body.amount, 2)
+            if body.currency is not None:
+                ex["currency"] = body.currency.strip() or "CNY"
+            if body.category is not None:
+                ex["category"] = body.category.strip() or "其他"
+            if body.expense_date is not None and body.expense_date.strip():
+                ex["expense_date"] = body.expense_date.strip()
+            if body.status is not None:
+                ex["status"] = body.status
+            if body.note is not None:
+                ex["note"] = body.note.strip()
             _save_ledger(ctx, data)
             return ok_response(ex)
 
@@ -241,6 +344,29 @@ def register(ctx: PluginContext) -> None:
             _save_ledger(ctx, data)
         return ok_response(item)
 
+    @router.post("/billables/batch")
+    def batch_billables(body: BillableBatchRequest):
+        id_set = {x.strip() for x in body.ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一条计费工时", status_code=400)
+        affected = 0
+        with _LOCK:
+            data = _load_ledger(ctx)
+            if body.action == "status":
+                if not body.status:
+                    raise AppError("E-3001", "批量更新需指定状态", status_code=400)
+                for b in data["billables"]:
+                    if b["id"] in id_set:
+                        b["status"] = body.status
+                        affected += 1
+            else:
+                before = len(data["billables"])
+                data["billables"] = [x for x in data["billables"] if x["id"] not in id_set]
+                affected = before - len(data["billables"])
+            if affected > 0:
+                _save_ledger(ctx, data)
+        return ok_response({"action": body.action, "affected": affected})
+
     @router.patch("/billables/{bid}")
     def update_billable_status(bid: str, body: BillableStatusUpdate):
         with _LOCK:
@@ -248,7 +374,22 @@ def register(ctx: PluginContext) -> None:
             b = next((x for x in data["billables"] if x["id"] == bid), None)
             if not b:
                 raise AppError("E-2001", "工时账单条目不存在", status_code=404)
-            b["status"] = body.status
+            if body.title is not None:
+                clean = body.title.strip()
+                if not clean:
+                    raise AppError("E-3001", "工作内容不能为空", status_code=400)
+                b["title"] = clean
+            if body.hours is not None:
+                b["hours"] = round(body.hours, 2)
+            if body.hourly_rate is not None:
+                b["hourly_rate"] = round(body.hourly_rate, 2)
+            if body.work_date is not None and body.work_date.strip():
+                b["work_date"] = body.work_date.strip()
+            if body.client_or_project is not None:
+                b["client_or_project"] = body.client_or_project.strip() or "个人服务"
+            if body.status is not None:
+                b["status"] = body.status
+            b["amount"] = round(float(b.get("hours") or 0.0) * float(b.get("hourly_rate") or 0.0), 2)
             _save_ledger(ctx, data)
             return ok_response(b)
 

@@ -61,6 +61,11 @@ class CommitmentToTaskRequest(BaseModel):
     priority: TaskPriority = "P2"
 
 
+class ContactBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: Literal["delete"]
+
+
 def _contacts_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "contacts.json"
 
@@ -175,6 +180,24 @@ def register(ctx: PluginContext) -> None:
             c["updated_at"] = now_iso(ctx.settings.tz)
             _save_contacts(ctx, items)
             return ok_response(_enrich_contact(c, today_d))
+
+    @router.post("/contacts/batch")
+    def batch_contacts(body: ContactBatchRequest):
+        target_ids = {x.strip() for x in body.ids if str(x).strip()}
+        if not target_ids:
+            raise AppError("E-3001", "请选择至少一个联系人", status_code=400)
+        deleted_ids: list[str] = []
+        with _LOCK:
+            items = _load_contacts(ctx)
+            kept = []
+            for x in items:
+                if x["id"] in target_ids:
+                    deleted_ids.append(x["id"])
+                else:
+                    kept.append(x)
+            if deleted_ids:
+                _save_contacts(ctx, kept)
+        return ok_response({"action": body.action, "affected": len(deleted_ids), "ids": deleted_ids})
 
     @router.delete("/contacts/{cid}")
     def delete_contact(cid: str):

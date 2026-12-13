@@ -11,6 +11,11 @@
   margin-bottom: 16px;
 }
 
+.ica-top-grid > .card,
+.ica-agenda-grid > .card {
+  min-width: 0;
+}
+
 @media (max-width: 900px) {
   .ica-top-grid {
     grid-template-columns: 1fr;
@@ -77,6 +82,7 @@
 
 .ica-mode-switch {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-left: 6px;
 }
@@ -149,6 +155,7 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--color-text);
+  word-break: break-word;
 }
 
 .ica-event-desc {
@@ -184,6 +191,7 @@
 
 .ica-saved-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 6px 12px;

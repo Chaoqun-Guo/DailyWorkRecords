@@ -107,10 +107,43 @@
 
 .focus-history-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+}
+
+.focus-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.focus-filter-bar .input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.focus-filter-bar .select {
+  flex: 0 1 120px;
+  min-width: 95px;
+  width: auto;
+}
+
+.focus-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: 12px;
 }
 
 .focus-history-wrap {
@@ -193,6 +226,7 @@
 
 .focus-widget-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

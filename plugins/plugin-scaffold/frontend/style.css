@@ -24,13 +24,13 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: var(--color-text-primary);
+  color: var(--color-text);
   cursor: pointer;
 }
 
 .scaffold-schema-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 100px 1fr auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 100px minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
   margin-bottom: 8px;
@@ -79,5 +79,11 @@
   }
   .scaffold-schema-row {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .scaffold-schema-row {
+    grid-template-columns: 1fr;
   }
 }

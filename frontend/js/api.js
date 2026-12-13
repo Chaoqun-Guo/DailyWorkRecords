@@ -17,6 +17,7 @@ async function request(method, path, body = null, opts = {}) {
     method,
     headers,
     body: fetchBody,
+    signal: opts.signal,
   });
 
   if (resp.status === 401 && !opts.skipAuthRedirect) {
@@ -47,11 +48,11 @@ async function request(method, path, body = null, opts = {}) {
 }
 
 export const api = {
-  get: (path) => request("GET", path),
+  get: (path, opts) => request("GET", path, null, opts),
   post: (path, body, opts) => request("POST", path, body, opts),
   put: (path, body) => request("PUT", path, body),
   patch: (path, body) => request("PATCH", path, body),
   del: (path) => request("DELETE", path),
-  upload: (path, formData) => request("POST", path, formData),
+  upload: (path, formData, opts) => request("POST", path, formData, opts),
   download: (path, method = "GET") => request(method, path, null, { rawBlob: true }),
 };

@@ -42,6 +42,13 @@ class RestoreRequest(BaseModel):
     version_id: str = Field(..., min_length=1)
 
 
+class SnapshotBatchRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+    action: Literal["delete"] = "delete"
+    entity_type: Literal["record", "knowledge"] | None = None
+    entity_id: str | None = None
+
+
 def _snapshots_dir(ctx: PluginContext) -> Path:
     d = ctx.data_dir / "snapshots"
     d.mkdir(parents=True, exist_ok=True)
@@ -238,9 +245,83 @@ def register(ctx: PluginContext) -> None:
         items.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
         return ok_response({"items": items[:40]})
 
+    @router.post("/snapshots/batch")
+    def batch_delete_snapshots(body: SnapshotBatchRequest):
+        raw_ids = [str(i).strip() for i in body.ids if str(i).strip()]
+        target_ids = {i[5:] if i.startswith("snap:") else i for i in raw_ids}
+        if not target_ids:
+            return ok_response({"deleted": 0, "ids": []})
+
+        deleted_ids: list[str] = []
+        with _LOCK:
+            if body.entity_type and body.entity_id:
+                files = [_snap_file(ctx, body.entity_type, body.entity_id)]
+            else:
+                files = sorted(_snapshots_dir(ctx).glob("*.json"))
+
+            for p in files:
+                if not p.is_file():
+                    continue
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(raw, list):
+                    continue
+                kept: list[dict[str, Any]] = []
+                changed = False
+                for item in raw:
+                    sid = str(item.get("id") or "")
+                    if sid and sid in target_ids:
+                        deleted_ids.append(sid)
+                        changed = True
+                    else:
+                        kept.append(item)
+                if changed:
+                    atomic_write_text(p, json.dumps(kept, ensure_ascii=False, indent=2))
+
+        return ok_response({"deleted": len(deleted_ids), "ids": deleted_ids})
+
+    @router.delete("/snapshots/{sid}")
+    def delete_snapshot(sid: str):
+        if sid.startswith("native:"):
+            raise AppError("E-3001", "原生工作记录版本不可删除，仅支持删除手工/自动快照", status_code=400)
+        clean_sid = sid[5:] if sid.startswith("snap:") else sid
+        if not clean_sid:
+            raise AppError("E-3001", "快照 ID 不能为空", status_code=400)
+
+        with _LOCK:
+            for p in sorted(_snapshots_dir(ctx).glob("*.json")):
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(raw, list):
+                    continue
+                kept = [item for item in raw if str(item.get("id") or "") != clean_sid]
+                if len(kept) != len(raw):
+                    atomic_write_text(p, json.dumps(kept, ensure_ascii=False, indent=2))
+                    return ok_response({"deleted": True, "id": clean_sid})
+
+        raise AppError("E-2001", f"未找到指定快照: {sid}", status_code=404)
+
     @router.get("/snapshots/{entity_type}/{entity_id}")
-    def list_snapshots(entity_type: Literal["record", "knowledge"], entity_id: str):
+    def list_snapshots(
+        entity_type: Literal["record", "knowledge"],
+        entity_id: str,
+        q: str = Query(default=""),
+    ):
         cur, vers = _list_all_versions(ctx, entity_type, entity_id)
+        kw = q.strip().lower()
+        if kw:
+            vers = [
+                v
+                for v in vers
+                if kw in str(v.get("label") or "").lower()
+                or kw in str(v.get("note") or "").lower()
+                or kw in str(v.get("title") or "").lower()
+                or kw in str(v.get("version_id") or "").lower()
+            ]
         return ok_response({"current": cur, "items": vers, "total": len(vers)})
 
     @router.post("/snapshots/{entity_type}/{entity_id}")

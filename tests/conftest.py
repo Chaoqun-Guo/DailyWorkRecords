@@ -14,11 +14,17 @@ from app.config import reset_settings_cache
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     worklog_dir = tmp_path / "worklog"
     data_dir = tmp_path / "data"
+    secrets_dir = tmp_path / ".test_secrets"
     worklog_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key_file = secrets_dir / "system-backup.key"
+    key_file.write_text("Test-Isolated-Backup-Key-2026-AtLeast32Chars!", encoding="utf-8")
+    os.chmod(key_file, 0o600)
 
     monkeypatch.setenv("WORKLOG_ROOT", str(worklog_dir))
     monkeypatch.setenv("WORKLOG_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WORKLOG_BACKUP_KEY_FILE", str(key_file))
     monkeypatch.setenv("WORKLOG_SECRET_KEY", "test-secret-key-at-least-32-characters-long")
     monkeypatch.setenv("WORKLOG_ADMIN_PASSWORD", "test-pass-123")
     monkeypatch.setenv("TZ", "Asia/Shanghai")
@@ -69,7 +75,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         "test_knowledge_graph.py": ("api", "integration", "regression"),
         "test_trash_all_entities.py": ("integration",),
         "test_backup_rebuild.py": ("integration",),
+        "test_batch2a_foundation.py": ("unit", "api", "integration", "regression"),
+        "test_config_and_path_safety.py": ("unit", "integration", "regression"),
+        "test_system_backup.py": ("unit", "api", "integration", "regression"),
         "test_integrity_sync.py": ("integration", "regression"),
+        "test_sync_safety.py": ("unit", "integration", "regression"),
         "test_sync_and_milestones.py": ("integration", "regression"),
         "test_ai_subproject_a.py": ("unit", "api", "integration"),
         "test_subproject_c.py": ("unit", "api", "integration"),

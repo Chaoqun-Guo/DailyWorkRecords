@@ -412,6 +412,15 @@ export function register(uiCtx) {
     container.querySelector("#sc-install-btn").onclick = async () => {
       try {
         const payload = collectPayload();
+        if (existingSet.has(payload.plugin_id)) {
+          const ok = await uiCtx.confirmDialog({
+            title: "覆盖热安装插件",
+            message: `插件 ID「${payload.plugin_id}」已存在，确定覆盖安装吗？`,
+            confirmText: "覆盖安装",
+            dangerLevel: "medium",
+          });
+          if (!ok) return;
+        }
         const { blob } = await uiCtx.api.post("download-zip", payload, { rawBlob: true });
         const fd = new FormData();
         fd.append("file", blob, `${payload.plugin_id}-plugin-scaffold.zip`);

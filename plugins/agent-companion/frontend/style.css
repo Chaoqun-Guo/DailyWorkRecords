@@ -1,15 +1,33 @@
 .ac-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px;
   align-items: start;
+}
+
+.ac-grid > .card {
+  min-width: 0;
+}
+
+.ac-probe-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 760px) {
+  .ac-probe-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ac-code-box {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-secondary);
   font-family: monospace;
   font-size: 12px;
   white-space: pre-wrap;

@@ -62,6 +62,7 @@ export function register(uiCtx) {
       scanData: null,
       historyData: null,
       textCheckData: null,
+      searchQuery: "",
       scanning: false,
       checkingText: false,
     };
@@ -112,6 +113,8 @@ export function register(uiCtx) {
           <div class="sr-tabs">
             <button type="button" class="btn btn-sm btn-primary" data-sr-tab="findings">🚨 隐患清单</button>
             <button type="button" class="btn btn-sm" data-sr-tab="history">📜 脱敏审计日志</button>
+            <input id="sr-search-q" type="search" class="input" placeholder="筛选文档标题、规则或片段…" style="width:200px;max-width:100%" />
+            <button type="button" class="btn btn-sm btn-danger hidden" id="sr-clear-history-btn">🗑️ 清空审计日志</button>
           </div>
           <div class="sr-filters" id="sr-filters-bar">
             <select id="sr-severity-filter" class="select sr-select" aria-label="严重等级筛选">
@@ -192,6 +195,8 @@ export function register(uiCtx) {
     const optPii = container.querySelector("#sr-opt-pii");
     const optNet = container.querySelector("#sr-opt-net");
     const filtersBar = container.querySelector("#sr-filters-bar");
+    const searchInput = container.querySelector("#sr-search-q");
+    const clearHistoryBtn = container.querySelector("#sr-clear-history-btn");
     const panelBody = container.querySelector("#sr-panel-body");
     const paginationEl = container.querySelector("#sr-pagination");
 
@@ -221,6 +226,9 @@ export function register(uiCtx) {
         btn.classList.toggle("btn-primary", btn.dataset.srTab === state.activeTab);
       });
       filtersBar.classList.toggle("sr-hidden", state.activeTab !== "findings");
+      if (clearHistoryBtn) {
+        clearHistoryBtn.classList.toggle("hidden", state.activeTab !== "history");
+      }
     }
 
     function renderFindingsPanel() {
@@ -392,6 +400,7 @@ export function register(uiCtx) {
         page: String(state.page),
         page_size: String(state.pageSize),
       });
+      if (state.searchQuery) params.set("q", state.searchQuery);
       if (state.scanPii !== null) params.set("scan_pii", String(state.scanPii));
       if (state.scanInternalNet !== null) params.set("scan_internal_net", String(state.scanInternalNet));
 
@@ -425,9 +434,12 @@ export function register(uiCtx) {
     async function loadHistory(targetPage = 1) {
       state.historyPage = Math.max(1, targetPage);
       try {
-        state.historyData = await uiCtx.api.get(
-          `history?page=${state.historyPage}&page_size=${state.historyPageSize}`
-        );
+        const params = new URLSearchParams({
+          page: String(state.historyPage),
+          page_size: String(state.historyPageSize),
+        });
+        if (state.searchQuery) params.set("q", state.searchQuery);
+        state.historyData = await uiCtx.api.get(`history?${params.toString()}`);
         if (state.activeTab === "history") {
           renderHistoryPanel();
         }
@@ -533,6 +545,37 @@ export function register(uiCtx) {
       state.scanInternalNet = optNet.checked;
       runScan(1);
     });
+
+    if (searchInput) {
+      let srTimer = null;
+      searchInput.addEventListener("input", () => {
+        clearTimeout(srTimer);
+        srTimer = setTimeout(() => {
+          state.searchQuery = searchInput.value.trim();
+          if (state.activeTab === "findings") runScan(1);
+          else loadHistory(1);
+        }, 220);
+      });
+    }
+
+    if (clearHistoryBtn) {
+      clearHistoryBtn.addEventListener("click", async () => {
+        const ok = await uiCtx.confirmDialog({
+          title: "清空脱敏审计日志",
+          message: "确定清空全部脱敏历史审计日志？（不会还原已脱敏的文档内容）",
+          confirmText: "清空日志",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.del("history");
+          await loadHistory(1);
+          uiCtx.showToast("脱敏审计日志已清空", "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "清空审计日志失败", "error");
+        }
+      });
+    }
 
     container.querySelectorAll(".sr-stat-card.is-clickable").forEach((card) => {
       card.addEventListener("click", () => {
@@ -660,6 +703,13 @@ export function register(uiCtx) {
           const actBtn = box.querySelector("#sr-ent-redact");
           if (actBtn) {
             actBtn.onclick = async () => {
+              const ok = await uiCtx.confirmDialog({
+                title: "确认就地脱敏保存",
+                message: `确定将当前条目中检测到的 ${list.length} 处敏感信息替换为占位符？系统会自动保留旧版本快照。`,
+                confirmText: "脱敏保存",
+                dangerLevel: "high",
+              });
+              if (!ok) return;
               actBtn.disabled = true;
               try {
                 const r = await uiCtx.api.post("redact-entity", {

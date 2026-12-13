@@ -37,6 +37,7 @@ export function register(uiCtx) {
     let inspectedInfo = null;
     let currentResult = null;
     let historyItems = [];
+    const selectedHistIds = new Set();
 
     const getMode = () => MODES.find((m) => m.id === activeMode) || MODES[0];
 
@@ -87,10 +88,19 @@ export function register(uiCtx) {
           </div>
 
           <div class="card" id="img-history-card">
-            <h3 class="card-title">
+            <h3 class="card-title" style="flex-wrap:wrap;gap:8px">
               <span>🕘 最近处理记录</span>
               <button type="button" class="btn btn-sm btn-danger" id="img-clear-history" disabled>清空历史</button>
             </h3>
+            <div class="img-history-toolbar">
+              <input id="img-hist-q" type="search" class="input" style="flex:1 1 160px;min-width:0" placeholder="搜索图片标题或文件名…" />
+            </div>
+            <div class="img-history-batch">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" id="img-hist-sel-all" /> 全选 (<span id="img-hist-sel-cnt">0</span>)
+              </label>
+              <button type="button" class="btn btn-sm btn-danger" id="img-hist-batch-del" disabled>🗑️ 批量删除</button>
+            </div>
             <div id="img-history-list">
               <div style="font-size:12px;color:var(--color-text-muted)">暂无处理记录</div>
             </div>
@@ -113,6 +123,10 @@ export function register(uiCtx) {
     const resultPanelEl = container.querySelector("#img-result-panel");
     const historyListEl = container.querySelector("#img-history-list");
     const clearHistBtn = container.querySelector("#img-clear-history");
+    const histQEl = container.querySelector("#img-hist-q");
+    const histSelAllEl = container.querySelector("#img-hist-sel-all");
+    const histSelCntEl = container.querySelector("#img-hist-sel-cnt");
+    const histBatchDelBtn = container.querySelector("#img-hist-batch-del");
 
     function paintTabs() {
       tabsEl.innerHTML = MODES.map(
@@ -145,7 +159,7 @@ export function register(uiCtx) {
         .map(
           (f, idx) => `
           <div class="img-file-row">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${idx + 1}. ${esc(f.name)} (${fmtBytes(f.size)})</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0">${idx + 1}. ${esc(f.name)} (${fmtBytes(f.size)})</span>
             <div style="display:flex;gap:4px">
               ${m.multi && idx > 0 ? `<button type="button" class="btn btn-sm" data-iup="${idx}">↑</button>` : ""}
               ${m.multi && idx < selectedFiles.length - 1 ? `<button type="button" class="btn btn-sm" data-idown="${idx}">↓</button>` : ""}
@@ -282,7 +296,7 @@ export function register(uiCtx) {
         inspectedInfo = info;
         const entries = Object.entries(info.exif || {});
         inspectHostEl.innerHTML = `
-          <div style="margin-top:12px;padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface)">
+          <div style="margin-top:12px;padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg-secondary)">
             <div style="font-size:12.5px;font-weight:600">
               ${esc(info.filename)} · ${info.oriented_width}×${info.oriented_height} · ${esc(info.format || info.mode)} · ${fmtBytes(info.size_bytes)}
               ${info.has_gps ? `<span class="badge badge-danger" style="margin-left:6px">⚠️ 含 GPS 定位隐私</span>` : info.has_exif ? `<span class="badge" style="margin-left:6px">含 ${entries.length} 项 EXIF</span>` : `<span class="badge badge-success" style="margin-left:6px">无 EXIF 隐私</span>`}
@@ -352,30 +366,49 @@ export function register(uiCtx) {
       resultPanelEl.querySelector("#img-res-save-know")?.addEventListener("click", () => doArchive("knowledge"));
     }
 
+    function syncHistBatchUi() {
+      const ids = historyItems.map((h) => h.job_id);
+      const chkVis = ids.filter((id) => selectedHistIds.has(id)).length;
+      histSelCntEl.textContent = String(selectedHistIds.size);
+      histBatchDelBtn.disabled = selectedHistIds.size === 0;
+      histSelAllEl.checked = ids.length > 0 && chkVis === ids.length;
+      histSelAllEl.indeterminate = chkVis > 0 && chkVis < ids.length;
+    }
+
     async function refreshHistory() {
+      const q = histQEl.value.trim();
       try {
-        const res = await uiCtx.api.get("history");
+        const res = await uiCtx.api.get(q ? `history?q=${encodeURIComponent(q)}` : "history");
         historyItems = res.items || [];
-        clearHistBtn.disabled = historyItems.length === 0;
+        clearHistBtn.disabled = historyItems.length === 0 && !q;
         if (!historyItems.length) {
-          historyListEl.innerHTML = `<div style="font-size:12px;color:var(--color-text-muted)">暂无处理记录</div>`;
+          historyListEl.innerHTML = `<div style="font-size:12px;color:var(--color-text-muted)">${q ? "无匹配处理记录" : "暂无处理记录"}</div>`;
+          syncHistBatchUi();
           return;
         }
         historyListEl.innerHTML = historyItems
           .map(
             (h) => `
             <div class="img-history-item ${currentResult?.job_id === h.job_id ? "active" : ""}">
+              <input type="checkbox" class="img-hist-cb" data-ihcb="${esc(h.job_id)}" ${selectedHistIds.has(h.job_id) ? "checked" : ""} aria-label="选择 ${esc(h.title || h.filename)}" />
               <div style="min-width:0;flex:1">
                 <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.title || h.filename)}</div>
                 <div style="font-size:11px;color:var(--color-text-muted)">${fmtBytes(h.size_bytes)} · ${esc(uiCtx.formatTimeShort(h.created_at))}</div>
               </div>
-              <div style="display:flex;gap:4px">
+              <div style="display:flex;gap:4px;flex-shrink:0">
                 <button type="button" class="btn btn-sm" data-ihdl="${esc(h.job_id)}">⬇️</button>
                 <button type="button" class="btn btn-sm btn-danger" data-ihdel="${esc(h.job_id)}">✕</button>
               </div>
             </div>`
           )
           .join("");
+        historyListEl.querySelectorAll(".img-hist-cb").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedHistIds.add(cb.dataset.ihcb);
+            else selectedHistIds.delete(cb.dataset.ihcb);
+            syncHistBatchUi();
+          };
+        });
         historyListEl.querySelectorAll("[data-ihdl]").forEach((b) => {
           b.onclick = () => {
             const it = historyItems.find((x) => x.job_id === b.dataset.ihdl);
@@ -385,13 +418,58 @@ export function register(uiCtx) {
         historyListEl.querySelectorAll("[data-ihdel]").forEach((b) => {
           b.onclick = async () => {
             const jid = b.dataset.ihdel;
-            await uiCtx.api.del(`history/${encodeURIComponent(jid)}`);
-            if (currentResult?.job_id === jid) paintResult(null);
-            await refreshHistory();
+            const ok = await uiCtx.confirmDialog({
+              title: "删除图片记录",
+              message: "确认删除该条图片处理记录及输出文件？",
+              confirmText: "确认删除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(jid)}`);
+              selectedHistIds.delete(jid);
+              if (currentResult?.job_id === jid) paintResult(null);
+              await refreshHistory();
+              uiCtx.showToast("已删除处理记录", "success");
+            } catch (err) {
+              uiCtx.showToast(err.message || "删除失败", "error");
+            }
           };
         });
-      } catch (_) {}
+        syncHistBatchUi();
+      } catch (err) {
+        uiCtx.showToast(err.message || "加载处理历史失败", "error");
+      }
     }
+
+    histQEl.oninput = () => refreshHistory();
+    histSelAllEl.onchange = () => {
+      historyItems.forEach((h) => {
+        if (histSelAllEl.checked) selectedHistIds.add(h.job_id);
+        else selectedHistIds.delete(h.job_id);
+      });
+      refreshHistory();
+    };
+    histBatchDelBtn.onclick = async () => {
+      const ids = Array.from(selectedHistIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除图片记录",
+        message: `确认永久删除选中的 ${ids.length} 条图片记录？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        await uiCtx.api.post("history/batch", { action: "delete", job_ids: ids });
+        if (currentResult && ids.includes(currentResult.job_id)) paintResult(null);
+        ids.forEach((id) => selectedHistIds.delete(id));
+        uiCtx.showToast("已批量删除选中记录", "success");
+        await refreshHistory();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+      }
+    };
 
     runBtn.onclick = async () => {
       if (!selectedFiles.length) return uiCtx.showToast("请先选择或粘贴图片", "warning");
@@ -503,10 +581,15 @@ export function register(uiCtx) {
         confirmText: "确认清空",
       });
       if (!ok) return;
-      await uiCtx.api.del("history");
-      paintResult(null);
-      await refreshHistory();
-      uiCtx.showToast("已清空历史记录", "info");
+      try {
+        await uiCtx.api.del("history");
+        selectedHistIds.clear();
+        paintResult(null);
+        await refreshHistory();
+        uiCtx.showToast("已清空历史记录", "info");
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空失败", "error");
+      }
     };
 
     container.querySelector("#img-settings-btn").onclick = () => {

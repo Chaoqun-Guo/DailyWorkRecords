@@ -156,11 +156,76 @@ def _leading_sql_verb(sql: str) -> str:
     return first.group(1).upper() if first else ""
 
 
+import weakref as _weakref
+
+_PLUGIN_PROXY_CONNS: _weakref.WeakKeyDictionary[Any, Any] = _weakref.WeakKeyDictionary()
+
+
+class _ReadOnlyCursorProxy:
+    """SQLite cursor wrapper blocking writes while preserving managed cursor barrier checks."""
+
+    def __init__(self, parent_conn: _ReadOnlyConnectionProxy, raw_cur: Any) -> None:
+        _PLUGIN_PROXY_CONNS[self] = raw_cur
+        object.__setattr__(self, "_parent_conn", parent_conn)
+
+    @property
+    def connection(self) -> _ReadOnlyConnectionProxy:
+        return self._parent_conn
+
+    @property
+    def description(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].description
+
+    @property
+    def rowcount(self) -> int:
+        return _PLUGIN_PROXY_CONNS[self].rowcount
+
+    @property
+    def lastrowid(self) -> int | None:
+        return _PLUGIN_PROXY_CONNS[self].lastrowid
+
+    def execute(self, sql: str, parameters: Any = ()) -> _ReadOnlyCursorProxy:
+        self._parent_conn._assert_read_only(sql)
+        _PLUGIN_PROXY_CONNS[self].execute(sql, parameters)
+        return self
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> _ReadOnlyCursorProxy:
+        self._parent_conn._assert_read_only(sql)
+        _PLUGIN_PROXY_CONNS[self].executemany(sql, seq_of_parameters)
+        return self
+
+    def executescript(self, _sql_script: str) -> Any:
+        raise AppError("E-1003", f"插件 {self._parent_conn._plugin_id} 禁止调用 executescript", status_code=403)
+
+    def fetchone(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].fetchone()
+
+    def fetchmany(self, size: int | None = None) -> list[Any]:
+        cur = _PLUGIN_PROXY_CONNS[self]
+        return cur.fetchmany() if size is None else cur.fetchmany(size)
+
+    def fetchall(self) -> list[Any]:
+        return _PLUGIN_PROXY_CONNS[self].fetchall()
+
+    def close(self) -> None:
+        _PLUGIN_PROXY_CONNS[self].close()
+
+    def __iter__(self) -> Iterator[Any]:
+        iter(_PLUGIN_PROXY_CONNS[self])  # enforce the underlying barrier
+        return self
+
+    def __next__(self) -> Any:
+        return next(_PLUGIN_PROXY_CONNS[self])
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(f"_ReadOnlyCursorProxy 禁止访问未授权属性: {name}")
+
+
 class _ReadOnlyConnectionProxy:
-    """SQLite connection wrapper permitting only read-only queries."""
+    """SQLite connection wrapper permitting only read-only queries without raw escapes."""
 
     def __init__(self, conn: Any, plugin_id: str) -> None:
-        self._conn = conn
+        _PLUGIN_PROXY_CONNS[self] = conn
         self._plugin_id = plugin_id
 
     def _assert_read_only(self, sql: str) -> None:
@@ -182,26 +247,97 @@ class _ReadOnlyConnectionProxy:
                         status_code=403,
                     )
 
+    @property
+    def row_factory(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].row_factory
+
+    @property
+    def in_transaction(self) -> bool:
+        return bool(_PLUGIN_PROXY_CONNS[self].in_transaction)
+
+    def cursor(self) -> _ReadOnlyCursorProxy:
+        return _ReadOnlyCursorProxy(self, _PLUGIN_PROXY_CONNS[self].cursor())
+
     def execute(self, sql: str, parameters: Any = ()) -> Any:
         self._assert_read_only(sql)
-        return self._conn.execute(sql, parameters)
+        return self.cursor().execute(sql, parameters)
 
     def executemany(self, sql: str, seq_of_parameters: Any) -> Any:
         self._assert_read_only(sql)
-        return self._conn.executemany(sql, seq_of_parameters)
+        return self.cursor().executemany(sql, seq_of_parameters)
 
     def executescript(self, _sql_script: str) -> Any:
         raise AppError("E-1003", f"插件 {self._plugin_id} 禁止调用 executescript", status_code=403)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._conn, name)
+        raise AttributeError(f"_ReadOnlyConnectionProxy 禁止访问未授权属性: {name}")
+
+
+class _SafeWriteCursorProxy:
+    """SQLite write cursor wrapper enforcing safe DML/DDL and barrier checks."""
+
+    def __init__(self, parent_conn: _SafeWriteConnectionProxy, raw_cur: Any) -> None:
+        _PLUGIN_PROXY_CONNS[self] = raw_cur
+        object.__setattr__(self, "_parent_conn", parent_conn)
+
+    @property
+    def connection(self) -> _SafeWriteConnectionProxy:
+        return self._parent_conn
+
+    @property
+    def description(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].description
+
+    @property
+    def rowcount(self) -> int:
+        return _PLUGIN_PROXY_CONNS[self].rowcount
+
+    @property
+    def lastrowid(self) -> int | None:
+        return _PLUGIN_PROXY_CONNS[self].lastrowid
+
+    def execute(self, sql: str, parameters: Any = ()) -> _SafeWriteCursorProxy:
+        self._parent_conn._assert_safe_dml(sql)
+        _PLUGIN_PROXY_CONNS[self].execute(sql, parameters)
+        return self
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> _SafeWriteCursorProxy:
+        self._parent_conn._assert_safe_dml(sql)
+        _PLUGIN_PROXY_CONNS[self].executemany(sql, seq_of_parameters)
+        return self
+
+    def executescript(self, _sql_script: str) -> Any:
+        raise AppError("E-1003", f"插件 {self._parent_conn._plugin_id} 禁止调用 executescript", status_code=403)
+
+    def fetchone(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].fetchone()
+
+    def fetchmany(self, size: int | None = None) -> list[Any]:
+        cur = _PLUGIN_PROXY_CONNS[self]
+        return cur.fetchmany() if size is None else cur.fetchmany(size)
+
+    def fetchall(self) -> list[Any]:
+        return _PLUGIN_PROXY_CONNS[self].fetchall()
+
+    def close(self) -> None:
+        _PLUGIN_PROXY_CONNS[self].close()
+
+    def __iter__(self) -> Iterator[Any]:
+        iter(_PLUGIN_PROXY_CONNS[self])  # enforce the underlying barrier
+        return self
+
+    def __next__(self) -> Any:
+        return next(_PLUGIN_PROXY_CONNS[self])
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(f"_SafeWriteCursorProxy 禁止访问未授权属性: {name}")
 
 
 class _SafeWriteConnectionProxy:
     """SQLite write connection wrapper still blocking destructive DDL/PRAGMA escapes."""
 
     def __init__(self, conn: Any, plugin_id: str) -> None:
-        self._conn = conn
+        _PLUGIN_PROXY_CONNS[self] = conn
         self._plugin_id = plugin_id
 
     def _assert_safe_dml(self, sql: str) -> None:
@@ -212,19 +348,36 @@ class _SafeWriteConnectionProxy:
                 status_code=403,
             )
 
+    @property
+    def row_factory(self) -> Any:
+        return _PLUGIN_PROXY_CONNS[self].row_factory
+
+    @property
+    def in_transaction(self) -> bool:
+        return bool(_PLUGIN_PROXY_CONNS[self].in_transaction)
+
+    def cursor(self) -> _SafeWriteCursorProxy:
+        return _SafeWriteCursorProxy(self, _PLUGIN_PROXY_CONNS[self].cursor())
+
     def execute(self, sql: str, parameters: Any = ()) -> Any:
         self._assert_safe_dml(sql)
-        return self._conn.execute(sql, parameters)
+        return self.cursor().execute(sql, parameters)
 
     def executemany(self, sql: str, seq_of_parameters: Any) -> Any:
         self._assert_safe_dml(sql)
-        return self._conn.executemany(sql, seq_of_parameters)
+        return self.cursor().executemany(sql, seq_of_parameters)
 
     def executescript(self, _sql_script: str) -> Any:
         raise AppError("E-1003", f"插件 {self._plugin_id} 禁止调用 executescript", status_code=403)
 
+    def commit(self) -> None:
+        _PLUGIN_PROXY_CONNS[self].commit()
+
+    def rollback(self) -> None:
+        _PLUGIN_PROXY_CONNS[self].rollback()
+
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._conn, name)
+        raise AttributeError(f"_SafeWriteConnectionProxy 禁止访问未授权属性: {name}")
 
 
 class _PluginDatabaseProxy:
@@ -234,6 +387,22 @@ class _PluginDatabaseProxy:
         self._db = db
         self._plugin_id = plugin_id
         self._permissions = permissions
+
+    @property
+    def maintenance_gate(self) -> Any:
+        """Expose write-entry guard without letting plugins enter maintenance mode."""
+        gate = getattr(self._db, "maintenance_gate", None)
+        if gate is None:
+            return None
+
+        class _WriterGateProxy:
+            def writer_guard(self, operation: str = "plugin.write") -> Any:
+                return gate.writer_guard(operation)
+
+            def is_recovery_locked(self) -> bool:
+                return gate.is_recovery_locked()
+
+        return _WriterGateProxy()
 
     @contextmanager
     def read_conn(self) -> Iterator[_ReadOnlyConnectionProxy]:
@@ -808,14 +977,15 @@ class PluginManager:
         return str(row["value"]).lower() == "true"
 
     def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
-        self._require_valid_plugin(plugin_id)
-        ts = now_iso(self.settings.tz)
-        with self.db.transaction() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)",
-                (self._enabled_key(plugin_id), "true" if enabled else "false", ts),
-            )
-        return self.get_plugin_info(plugin_id)
+        with self.db.maintenance_gate.writer_guard("plugins.set_enabled"):
+            self._require_valid_plugin(plugin_id)
+            ts = now_iso(self.settings.tz)
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)",
+                    (self._enabled_key(plugin_id), "true" if enabled else "false", ts),
+                )
+            return self.get_plugin_info(plugin_id)
 
     def _require_valid_plugin(self, plugin_id: str) -> dict[str, Any]:
         self.scan_plugins()
@@ -1038,7 +1208,11 @@ class PluginManager:
                 entry["load_error"] = str(exc)
 
     def install_zip(self, zip_bytes: bytes, overwrite: bool = False) -> dict[str, Any]:
-        """Validate, extract, and hot-mount a plugin package into writable custom_plugins_path."""
+        """Validate, extract, and hot-mount a plugin package under L0 maintenance coordination."""
+        with self.db.maintenance_gate.writer_guard("plugins.install_zip"):
+            return self._install_zip_locked(zip_bytes, overwrite=overwrite)
+
+    def _install_zip_locked(self, zip_bytes: bytes, overwrite: bool = False) -> dict[str, Any]:
         if not zip_bytes:
             raise AppError("E-3001", "上传的插件安装包为空", status_code=400)
         if len(zip_bytes) > self.MAX_PLUGIN_ZIP_BYTES:
@@ -1130,7 +1304,11 @@ class PluginManager:
         return self.get_plugin_info(plugin_id)
 
     def uninstall_plugin(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
-        """Uninstall any custom or built-in plugin: unmount routes/jobs, clean config, optionally purge data."""
+        """Uninstall any custom or built-in plugin under L0 maintenance coordination."""
+        with self.db.maintenance_gate.writer_guard("plugins.uninstall_plugin"):
+            return self._uninstall_plugin_locked(plugin_id, purge_data=purge_data)
+
+    def _uninstall_plugin_locked(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
         self.scan_plugins()
         entry = self._discovered.get(plugin_id)
         if not entry:
@@ -1552,12 +1730,13 @@ class PluginManager:
         return log_row
 
     def run_scheduled_tasks(self, now_monotonic: float) -> None:
-        for job in list(self._scheduled_jobs):
-            pid = job["plugin_id"]
-            if not self.is_enabled(pid):
-                continue
-            if now_monotonic - job["last_run"] >= job["interval"]:
-                self._execute_job(job, now_monotonic, trigger="auto")
+        with self.db.maintenance_gate.writer_guard("plugins.run_scheduled_tasks"):
+            for job in list(self._scheduled_jobs):
+                pid = job["plugin_id"]
+                if not self.is_enabled(pid):
+                    continue
+                if now_monotonic - job["last_run"] >= job["interval"]:
+                    self._execute_job(job, now_monotonic, trigger="auto")
 
     def list_scheduled_jobs(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []

@@ -25,7 +25,7 @@
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--color-bg-secondary);
   color: var(--color-text);
   font-size: 13px;
   cursor: pointer;
@@ -72,7 +72,7 @@
 }
 
 .hs-sidebar-toggle.is-open {
-  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-bg));
   border-color: var(--color-primary);
   color: var(--color-primary);
   font-weight: 600;
@@ -80,6 +80,7 @@
 
 .hs-sidebar-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -110,7 +111,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-bg-secondary);
   font-size: 12px;
 }
 
@@ -145,7 +146,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-bg-secondary);
 }
 
 .hs-filter-row {
@@ -185,7 +186,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg));
 }
 
 .hs-batch-actions {
@@ -215,7 +216,7 @@
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--color-bg-secondary);
   cursor: pointer;
   white-space: nowrap;
   color: var(--color-text-secondary);
@@ -248,7 +249,7 @@
 
 .hs-source-item.active {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg));
 }
 
 .hs-source-top {
@@ -324,7 +325,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   padding: 12px 14px;
-  background: var(--color-surface);
+  background: var(--color-bg-secondary);
 }
 
 .hs-item-card.is-matched {
@@ -333,11 +334,12 @@
 
 .hs-item-card.is-selected {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-bg));
 }
 
 .hs-item-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;

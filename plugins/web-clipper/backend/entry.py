@@ -370,6 +370,11 @@ def _sync_and_filter_active_history(ctx: PluginContext) -> list[dict[str, Any]]:
     return active_items
 
 
+class ClipHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    clip_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     """Register web-clipper routes on the plugin router."""
     router = ctx.create_router()
@@ -556,9 +561,29 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "剪藏已保存", "data": entry}
 
     @router.get("/history")
-    def list_history() -> dict[str, Any]:
+    def list_history(q: str = "", target: str = "") -> dict[str, Any]:
         items = _sync_and_filter_active_history(ctx)
+        kw = q.strip().lower()
+        t = target.strip().lower()
+        if kw:
+            items = [
+                it for it in items
+                if kw in str(it.get("title") or "").lower() or kw in str(it.get("source_url") or "").lower()
+            ]
+        if t:
+            items = [it for it in items if str(it.get("target") or "").lower() == t]
         return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+
+    @router.post("/history/batch")
+    def batch_history(payload: ClipHistoryBatchReq) -> dict[str, Any]:
+        ids = {str(x).strip() for x in payload.clip_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条剪藏记录", status_code=400)
+        items = _load_history(ctx)
+        filtered = [it for it in items if str(it.get("clip_id") or "") not in ids]
+        removed = len(items) - len(filtered)
+        _save_history(ctx, filtered)
+        return {"code": 0, "message": "批量移除成功", "data": {"deleted": removed}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:

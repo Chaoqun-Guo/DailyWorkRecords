@@ -282,6 +282,11 @@ def _extract_exif_summary(data: bytes) -> dict[str, Any]:
     }
 
 
+class HistoryBatchRequest(BaseModel):
+    action: Literal["delete"] = "delete"
+    job_ids: list[str] = Field(..., min_length=1)
+
+
 def register(ctx: PluginContext) -> None:
     """Register Image Studio API endpoints."""
     router = ctx.create_router()
@@ -290,10 +295,49 @@ def register(ctx: PluginContext) -> None:
         return _cfg_int(ctx, "max_file_mb", 30, min_val=1, max_val=100) * 1024 * 1024
 
     @router.get("/history")
-    def get_history() -> dict[str, Any]:
+    def get_history(q: str = Query(default=""), tool: str = Query(default="")) -> dict[str, Any]:
         with _LOCK:
             hist = _load_history(ctx)
+        qk = q.strip().lower()
+        tk = tool.strip().lower()
+        if tk:
+            hist = [h for h in hist if str(h.get("tool") or "").lower() == tk]
+        if qk:
+            hist = [
+                h
+                for h in hist
+                if qk in str(h.get("title") or "").lower()
+                or qk in str(h.get("filename") or "").lower()
+                or qk in str(h.get("tool") or "").lower()
+            ]
         return ok_response({"items": hist, "total": len(hist)})
+
+    @router.post("/history/batch")
+    def batch_history(body: HistoryBatchRequest) -> dict[str, Any]:
+        ids = {str(x).strip() for x in body.job_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-3001", "请选择至少一条历史记录", status_code=400)
+        out_dir = _outputs_dir(ctx)
+        deleted: list[str] = []
+        with _LOCK:
+            hist = _load_history(ctx)
+            remaining: list[dict[str, Any]] = []
+            for item in hist:
+                jid = str(item.get("job_id") or "")
+                if jid in ids:
+                    deleted.append(jid)
+                    sname = item.get("stored_name")
+                    if sname:
+                        try:
+                            p = safe_join(out_dir, sname)
+                            if p.is_file():
+                                p.unlink()
+                        except Exception:
+                            pass
+                else:
+                    remaining.append(item)
+            _save_history(ctx, remaining)
+        return ok_response({"deleted": deleted, "count": len(deleted)})
 
     @router.delete("/history/{job_id}")
     def delete_history_item(job_id: str) -> dict[str, Any]:

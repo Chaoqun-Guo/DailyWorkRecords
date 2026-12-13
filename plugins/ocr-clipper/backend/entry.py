@@ -237,6 +237,11 @@ def _save_history(ctx: PluginContext, items: list[dict[str, Any]]) -> None:
     atomic_write_text(_history_path(ctx), json.dumps(items[:100], ensure_ascii=False, indent=2))
 
 
+class OcrHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    item_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     """Register ocr-clipper routes on the plugin router."""
     router = ctx.create_router()
@@ -442,12 +447,29 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "OCR 笔记已保存", "data": entry}
 
     @router.get("/history")
-    def list_history() -> dict[str, Any]:
+    def list_history(q: str = "", target: str = "") -> dict[str, Any]:
         raw_items = _load_history(ctx)
         active_items, persist_kept = ctx.filter_active_history(raw_items)
         if len(persist_kept) != len(raw_items):
             _save_history(ctx, persist_kept)
+        kw = q.strip().lower()
+        t = target.strip().lower()
+        if kw:
+            active_items = [it for it in active_items if kw in str(it.get("title") or "").lower()]
+        if t:
+            active_items = [it for it in active_items if str(it.get("target") or "").lower() == t]
         return {"code": 0, "message": "ok", "data": {"items": active_items, "total": len(active_items)}}
+
+    @router.post("/history/batch")
+    def batch_history(payload: OcrHistoryBatchReq) -> dict[str, Any]:
+        ids = {str(x).strip() for x in payload.item_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条 OCR 记录", status_code=400)
+        items = _load_history(ctx)
+        filtered = [it for it in items if str(it.get("item_id") or "") not in ids]
+        removed = len(items) - len(filtered)
+        _save_history(ctx, filtered)
+        return {"code": 0, "message": "批量移除成功", "data": {"deleted": removed}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:

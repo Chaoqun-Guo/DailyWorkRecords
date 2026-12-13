@@ -48,6 +48,11 @@ class PushStatusRequest(BaseModel):
     api_base_url: str = Field(default="", max_length=300)
 
 
+class BatchItemsRequest(BaseModel):
+    keys: list[str] = Field(..., min_length=1)
+    action: Literal["delete"] = "delete"
+
+
 def _store_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "issues.json"
 
@@ -109,9 +114,38 @@ def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/items")
-    def list_items():
+    def list_items(q: str = "", state: str = "", provider: str = ""):
         items = _load_items(ctx)
+        qk = q.strip().lower()
+        st = state.strip().lower()
+        pv = provider.strip().lower()
+        if qk:
+            items = [
+                it
+                for it in items
+                if qk in str(it.get("title") or "").lower()
+                or qk in str(it.get("ext_key") or "").lower()
+                or qk in str(it.get("body") or "").lower()
+            ]
+        if st:
+            items = [it for it in items if str(it.get("remote_state") or "").lower() == st]
+        if pv:
+            items = [it for it in items if str(it.get("provider") or "").lower() == pv]
         return ok_response({"items": items, "total": len(items), "default_repo": ctx.config.get("default_repo", "")})
+
+    @router.post("/items/batch")
+    def batch_items(body: BatchItemsRequest):
+        key_set = {k.strip() for k in body.keys if str(k).strip()}
+        if not key_set:
+            raise AppError("E-3001", "请选择至少一条 Issue", status_code=400)
+        with _LOCK:
+            items = _load_items(ctx)
+            before = len(items)
+            items = [it for it in items if it.get("ext_key") not in key_set]
+            deleted = before - len(items)
+            if deleted > 0:
+                _save_items(ctx, items)
+        return ok_response({"deleted": deleted})
 
     @router.delete("/items")
     def clear_items():

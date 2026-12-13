@@ -724,12 +724,30 @@ def _append_history(ctx: PluginContext, item: dict[str, Any]) -> None:
         _save_history(ctx, items)
 
 
+class DiagramHistoryPatchReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+
+
+class DiagramHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    job_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/history")
-    def get_history():
+    def get_history(q: str = Query(default=""), mode: str = Query(default="")):
         items = _load_history(ctx)
+        kw = q.strip().lower()
+        mode_val = mode.strip().lower()
+        if kw:
+            items = [
+                x for x in items
+                if kw in str(x.get("title", "")).lower() or kw in str(x.get("diagram_type", "")).lower()
+            ]
+        if mode_val:
+            items = [x for x in items if str(x.get("mode", "")).lower() == mode_val]
         return ok_response(
             {
                 "items": items,
@@ -738,6 +756,35 @@ def register(ctx: PluginContext) -> None:
                 "default_target": ctx.config.get("default_target", "knowledge"),
             }
         )
+
+    @router.patch("/history/{job_id}")
+    def patch_history(job_id: str, payload: DiagramHistoryPatchReq):
+        title = payload.title.strip()
+        if not title:
+            raise AppError("E-1001", "图稿名称不能为空", status_code=400)
+        with _LOCK:
+            items = _load_history(ctx)
+            target_item = next((x for x in items if x.get("job_id") == job_id), None)
+            if not target_item:
+                raise AppError("E-2001", "图稿历史记录不存在", status_code=404)
+            target_item["title"] = title
+            _save_history(ctx, items)
+        return ok_response(target_item)
+
+    @router.post("/history/batch")
+    def batch_history(payload: DiagramHistoryBatchReq):
+        ids = {str(x).strip() for x in payload.job_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条图稿记录", status_code=400)
+        with _LOCK:
+            items = _load_history(ctx)
+            removed = [x.get("job_id") for x in items if x.get("job_id") in ids]
+            _save_history(ctx, [x for x in items if x.get("job_id") not in ids])
+            for jid in removed:
+                for p in _outputs_dir(ctx).glob(f"{jid}.*"):
+                    if p.is_file():
+                        p.unlink()
+        return ok_response({"deleted": len(removed), "job_ids": removed})
 
     @router.delete("/history/{job_id}")
     def delete_history(job_id: str):

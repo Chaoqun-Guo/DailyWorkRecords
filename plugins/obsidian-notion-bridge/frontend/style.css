@@ -5,10 +5,12 @@
   align-items: start;
 }
 
+.onb-layout > div,
 .onb-side-col {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .onb-tabs {
@@ -169,6 +171,7 @@
 
 .onb-history-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

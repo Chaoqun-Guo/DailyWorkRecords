@@ -5,6 +5,10 @@
   align-items: start;
 }
 
+.sbe-layout > div {
+  min-width: 0;
+}
+
 @media (max-width: 980px) {
   .sbe-layout {
     grid-template-columns: 1fr;
@@ -13,8 +17,17 @@
 
 .sbe-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.sbe-history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
 }
 
 .sbe-banner {
@@ -185,7 +198,9 @@
 
 .sbe-slide-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 6px;
   font-size: 11px;
   color: var(--sbe-muted);
 }
@@ -253,12 +268,15 @@
   font-weight: 600;
   color: var(--color-text);
   margin-bottom: 4px;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .sbe-history-meta {
   font-size: 12px;
   color: var(--color-text-muted);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
 }

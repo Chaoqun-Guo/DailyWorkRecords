@@ -25,7 +25,7 @@ class TrashService:
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db = db
         self.settings = settings
-        self.md = MarkdownRepo(settings.root_path)
+        self.md = MarkdownRepo(settings.root_path, db.maintenance_gate)
 
     def restore(self, entity_type: str, entity_id: str) -> dict[str, Any]:
         if entity_type == "record":

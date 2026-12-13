@@ -64,9 +64,14 @@
 
 .dca-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.dca-layout > div,
+.dca-layout > .card {
+  min-width: 0;
 }
 
 @media (max-width: 960px) {
@@ -117,6 +122,7 @@
 
 .dca-event-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -147,6 +153,7 @@
   font-weight: 600;
   color: var(--color-text);
   margin-bottom: 3px;
+  word-break: break-word;
 }
 
 .dca-event-summary {
@@ -178,6 +185,7 @@
   border: 1px solid var(--color-success);
   font-size: 13px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

@@ -16,7 +16,7 @@ from app.services.llm_service import LLMService, parse_json_object
 from app.services.problem_service import _clean_str_list
 
 
-def test_llm_chat_offline_fallback():
+def test_llm_chat_offline_fallback(isolated_env: dict[str, Path]):
     svc = LLMService(Settings(LLM_API_KEY=""))
     result = svc.chat([{"role": "user", "content": "hello"}])
     assert result["available"] is False
@@ -24,7 +24,9 @@ def test_llm_chat_offline_fallback():
     assert "LLM_API_KEY" in result["message"]
 
 
-def test_llm_chat_success_and_max_tokens(monkeypatch: pytest.MonkeyPatch):
+def test_llm_chat_success_and_max_tokens(
+    isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
     captured: dict = {}
 
     def fake_post(url: str, *, headers: dict, json: dict, timeout: float):
@@ -62,7 +64,9 @@ def test_llm_chat_success_and_max_tokens(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_llm_chat_timeout_fallback_does_not_leak_secret(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    isolated_env: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
     def fake_post(url: str, *, headers: dict, json: dict, timeout: float):
         raise httpx.TimeoutException("Request timed out for sk-super-secret-key")
@@ -81,7 +85,9 @@ def test_llm_chat_timeout_fallback_does_not_leak_secret(
     assert "sk-super-secret-key" not in caplog.text
 
 
-def test_llm_assist_delegates_to_chat(monkeypatch: pytest.MonkeyPatch):
+def test_llm_assist_delegates_to_chat(
+    isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
     svc = LLMService(Settings(LLM_API_KEY=""))
     offline = svc.assist("suggest_tags", "python fastapi")
     assert offline["available"] is False

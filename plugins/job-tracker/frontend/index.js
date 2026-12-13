@@ -70,6 +70,7 @@ export function register(uiCtx) {
     filterStage: "",
     searchQuery: "",
     selectedJobId: "",
+    batchSelectedIds: new Set(),
   };
 
   async function fetchData() {
@@ -250,23 +251,27 @@ export function register(uiCtx) {
             .map((it) => {
               const pInfo = PRIORITY_BADGE[it.priority] || PRIORITY_BADGE.medium;
               const isSel = selected?.job_id === it.job_id;
+              const isChecked = state.batchSelectedIds.has(it.job_id);
               return `
-              <div class="list-item ${isSel ? "selected" : ""}" data-select-job="${escapeHtml(it.job_id)}" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-                <div>
-                  <div style="font-weight:600">
-                    ${escapeHtml(it.company)} · ${escapeHtml(it.role)}
-                    <span class="badge badge-primary">${escapeHtml(STAGE_LABEL[it.stage] || it.stage)}</span>
-                    <span class="badge ${pInfo.cls}">${escapeHtml(pInfo.label)}</span>
-                  </div>
-                  <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px">
-                    投递: ${escapeHtml(it.applied_date || "-")}
-                    ${it.city ? ` · ${escapeHtml(it.city)}` : ""}
-                    ${it.salary_range ? ` · ${escapeHtml(it.salary_range)}` : ""}
-                    ${it.channel ? ` · ${escapeHtml(it.channel)}` : ""}
-                    ${it.next_date || it.next_action ? ` · 下步: ${escapeHtml(it.next_date || "")} ${escapeHtml(it.next_action || "")}` : ""}
+              <div class="list-item jt-list-row ${isSel ? "selected" : ""}" data-select-job="${escapeHtml(it.job_id)}">
+                <div class="jt-list-row-main">
+                  <input type="checkbox" class="jt-batch-cb" data-batch-job="${escapeHtml(it.job_id)}" ${isChecked ? "checked" : ""} aria-label="选择 ${escapeHtml(it.company)}" />
+                  <div class="jt-list-row-text">
+                    <div style="font-weight:600">
+                      ${escapeHtml(it.company)} · ${escapeHtml(it.role)}
+                      <span class="badge badge-primary">${escapeHtml(STAGE_LABEL[it.stage] || it.stage)}</span>
+                      <span class="badge ${pInfo.cls}">${escapeHtml(pInfo.label)}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px">
+                      投递: ${escapeHtml(it.applied_date || "-")}
+                      ${it.city ? ` · ${escapeHtml(it.city)}` : ""}
+                      ${it.salary_range ? ` · ${escapeHtml(it.salary_range)}` : ""}
+                      ${it.channel ? ` · ${escapeHtml(it.channel)}` : ""}
+                      ${it.next_date || it.next_action ? ` · 下步: ${escapeHtml(it.next_date || "")} ${escapeHtml(it.next_action || "")}` : ""}
+                    </div>
                   </div>
                 </div>
-                <span class="badge">${(it.timeline || []).length} 条进程</span>
+                <span class="badge" style="flex-shrink:0">${(it.timeline || []).length} 条进程</span>
               </div>`;
             })
             .join("");
@@ -281,11 +286,15 @@ export function register(uiCtx) {
               .map((it) => {
                 const pInfo = PRIORITY_BADGE[it.priority] || PRIORITY_BADGE.medium;
                 const isSel = selected?.job_id === it.job_id;
+                const isChecked = state.batchSelectedIds.has(it.job_id);
                 return `
                 <div class="jt-card ${isSel ? "jt-selected" : ""}" draggable="true" data-job-id="${escapeHtml(it.job_id)}" data-select-job="${escapeHtml(it.job_id)}">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
-                    <strong style="font-size:13px">${escapeHtml(it.company)}</strong>
-                    <span class="badge ${pInfo.cls}">${escapeHtml(pInfo.label)}</span>
+                    <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
+                      <input type="checkbox" class="jt-batch-cb" data-batch-job="${escapeHtml(it.job_id)}" ${isChecked ? "checked" : ""} aria-label="选择 ${escapeHtml(it.company)}" />
+                      <strong style="font-size:13px;word-break:break-word">${escapeHtml(it.company)}</strong>
+                    </div>
+                    <span class="badge ${pInfo.cls}" style="flex-shrink:0">${escapeHtml(pInfo.label)}</span>
                   </div>
                   <div style="font-size:12px;color:var(--color-text-secondary);margin-top:3px">${escapeHtml(it.role)}</div>
                   <div style="font-size:11px;color:var(--color-text-muted);margin-top:6px;display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap">
@@ -469,6 +478,22 @@ export function register(uiCtx) {
           </div>
         </div>
 
+        <div class="jt-batch-bar" id="jt-batch-bar">
+          <div class="jt-batch-group">
+            <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+              <input type="checkbox" id="jt-batch-sel-all" /> 全选当前
+            </label>
+            <span class="badge" id="jt-batch-count">已选 ${state.batchSelectedIds.size} 项</span>
+          </div>
+          <div class="jt-batch-group">
+            <select id="jt-batch-stage" class="select select-sm" style="width:auto" aria-label="批量流转目标阶段">
+              ${STAGES.map((st) => `<option value="${st.id}">${escapeHtml(st.label)}</option>`).join("")}
+            </select>
+            <button type="button" class="btn btn-sm" id="jt-batch-move-btn" ${state.batchSelectedIds.size === 0 ? "disabled" : ""}>批量流转阶段</button>
+            <button type="button" class="btn btn-sm btn-danger" id="jt-batch-del-btn" ${state.batchSelectedIds.size === 0 ? "disabled" : ""}>🗑️ 批量删除</button>
+          </div>
+        </div>
+
         ${boardOrListHtml}
         ${detailHtml}
       `;
@@ -511,15 +536,93 @@ export function register(uiCtx) {
       searchInp?.addEventListener("keydown", async (e) => {
         if (e.key === "Enter") {
           state.searchQuery = searchInp.value;
-          await fetchData();
-          paint();
+          try {
+            await fetchData();
+            paint();
+          } catch (err) {
+            uiCtx.showToast(err.message || "筛选查询失败", "error");
+          }
         }
       });
       container.querySelector("#jt-stage-filter").onchange = async (e) => {
         state.filterStage = e.target.value;
-        await fetchData();
-        paint();
+        try {
+          await fetchData();
+          paint();
+        } catch (err) {
+          uiCtx.showToast(err.message || "切换筛选阶段失败", "error");
+        }
       };
+
+      const syncJtBatchUi = () => {
+        const visibleIds = state.items.map((it) => it.job_id);
+        const checkedVisible = visibleIds.filter((id) => state.batchSelectedIds.has(id)).length;
+        const cntEl = container.querySelector("#jt-batch-count");
+        const selAllEl = container.querySelector("#jt-batch-sel-all");
+        const moveBtn = container.querySelector("#jt-batch-move-btn");
+        const delBtn = container.querySelector("#jt-batch-del-btn");
+        if (cntEl) cntEl.textContent = `已选 ${state.batchSelectedIds.size} 项`;
+        if (moveBtn) moveBtn.disabled = state.batchSelectedIds.size === 0;
+        if (delBtn) delBtn.disabled = state.batchSelectedIds.size === 0;
+        if (selAllEl) {
+          selAllEl.checked = visibleIds.length > 0 && checkedVisible === visibleIds.length;
+          selAllEl.indeterminate = checkedVisible > 0 && checkedVisible < visibleIds.length;
+        }
+      };
+      syncJtBatchUi();
+
+      container.querySelectorAll(".jt-batch-cb").forEach((cb) => {
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => {
+          const jid = cb.dataset.batchJob;
+          if (cb.checked) state.batchSelectedIds.add(jid);
+          else state.batchSelectedIds.delete(jid);
+          syncJtBatchUi();
+        };
+      });
+      container.querySelector("#jt-batch-sel-all")?.addEventListener("change", (e) => {
+        const checked = e.target.checked;
+        state.items.forEach((it) => {
+          if (checked) state.batchSelectedIds.add(it.job_id);
+          else state.batchSelectedIds.delete(it.job_id);
+        });
+        paint();
+      });
+      container.querySelector("#jt-batch-move-btn")?.addEventListener("click", async () => {
+        const ids = Array.from(state.batchSelectedIds);
+        const targetStage = container.querySelector("#jt-batch-stage")?.value;
+        if (!ids.length || !targetStage) return;
+        try {
+          const res = await uiCtx.api.post("applications/batch", { action: "stage", stage: targetStage, job_ids: ids });
+          state.batchSelectedIds.clear();
+          await fetchData();
+          paint();
+          uiCtx.showToast(res.message || "批量流转阶段完成", "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量流转失败", "error");
+        }
+      });
+      container.querySelector("#jt-batch-del-btn")?.addEventListener("click", async () => {
+        const ids = Array.from(state.batchSelectedIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量删除求职记录",
+          message: `确认永久删除选中的 ${ids.length} 条求职投递记录？此操作不可撤销。`,
+          confirmText: `确认删除 (${ids.length})`,
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          const res = await uiCtx.api.post("applications/batch", { action: "delete", job_ids: ids });
+          if (ids.includes(state.selectedJobId)) state.selectedJobId = "";
+          state.batchSelectedIds.clear();
+          await fetchData();
+          paint();
+          uiCtx.showToast(res.message || "批量删除完成", "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量删除失败", "error");
+        }
+      });
 
       // Selection
       container.querySelectorAll("[data-select-job]").forEach((el) => {
@@ -609,11 +712,16 @@ export function register(uiCtx) {
             dangerLevel: "high",
           });
           if (!ok) return;
-          await uiCtx.api.del(`applications/${encodeURIComponent(selected.job_id)}`);
-          state.selectedJobId = "";
-          await fetchData();
-          paint();
-          uiCtx.showToast("已删除求职记录", "success");
+          try {
+            await uiCtx.api.del(`applications/${encodeURIComponent(selected.job_id)}`);
+            state.batchSelectedIds.delete(selected.job_id);
+            state.selectedJobId = "";
+            await fetchData();
+            paint();
+            uiCtx.showToast("已删除求职记录", "success");
+          } catch (err) {
+            uiCtx.showToast(err.message || "删除求职记录失败", "error");
+          }
         };
 
         container.querySelector("#jt-ai-review-btn").onclick = async () => {
@@ -691,12 +799,23 @@ export function register(uiCtx) {
 
         container.querySelectorAll("[data-del-ev]").forEach((btn) => {
           btn.onclick = async () => {
-            await uiCtx.api.del(
-              `applications/${encodeURIComponent(selected.job_id)}/events/${encodeURIComponent(btn.dataset.delEv)}`
-            );
-            await fetchData();
-            paint();
-            uiCtx.showToast("进程节点已删除", "success");
+            const ok = await uiCtx.confirmDialog({
+              title: "删除进程节点",
+              message: "确认删除该条求职进程记录？",
+              confirmText: "确认删除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(
+                `applications/${encodeURIComponent(selected.job_id)}/events/${encodeURIComponent(btn.dataset.delEv)}`
+              );
+              await fetchData();
+              paint();
+              uiCtx.showToast("进程节点已删除", "success");
+            } catch (err) {
+              uiCtx.showToast(err.message || "删除进程节点失败", "error");
+            }
           };
         });
       }
@@ -731,7 +850,7 @@ export function register(uiCtx) {
               .join("")
           : `<div style="font-size:12px;color:var(--color-text-muted)">暂无待跟进面试提醒</div>`;
         el.innerHTML = `
-          <div style="display:flex;gap:12px;margin-bottom:10px;font-size:13px">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px">
             <span>投递 <strong>${st.total || 0}</strong></span>
             <span>推进中 <strong>${st.active_count || 0}</strong></span>
             <span>面试中 <strong>${st.in_interview_count || 0}</strong></span>

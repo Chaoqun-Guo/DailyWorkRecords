@@ -37,6 +37,11 @@ export function register(uiCtx) {
             <input id="sl-min-score" type="range" min="5" max="95" step="1" value="${minScore}" class="sl-range" />
           </div>
           <div class="sl-actions">
+            <input id="sl-filter-q" type="search" class="input" placeholder="按标题、标签或关键词筛选…" style="width:200px;max-width:100%" />
+            <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+              <input type="checkbox" id="sl-sel-all" /> 全选可建链
+            </label>
+            <button type="button" class="btn btn-sm btn-primary hidden" id="sl-batch-apply-btn">🔗 批量写入 (<span id="sl-sel-count">0</span>)</button>
             <button class="btn btn-primary" id="sl-scan-btn">🔍 扫描隐含关联</button>
           </div>
         </div>
@@ -48,9 +53,30 @@ export function register(uiCtx) {
 
     const rangeEl = container.querySelector("#sl-min-score");
     const scoreValEl = container.querySelector("#sl-score-val");
+    const filterQEl = container.querySelector("#sl-filter-q");
+    const selAllEl = container.querySelector("#sl-sel-all");
+    const batchApplyBtn = container.querySelector("#sl-batch-apply-btn");
+    const selCountEl = container.querySelector("#sl-sel-count");
     const scanBtn = container.querySelector("#sl-scan-btn");
     const summaryEl = container.querySelector("#sl-summary");
     const resultsEl = container.querySelector("#sl-results");
+    const selectedPairKeys = new Set();
+
+    function pairKey(item) {
+      return `${item.source_type}:${item.source_id}::${item.target_title}`;
+    }
+
+    function updateBatchBar() {
+      const actionable = (lastData?.items || []).filter((it) => it.can_apply);
+      const validKeys = new Set(actionable.map(pairKey));
+      for (const k of Array.from(selectedPairKeys)) {
+        if (!validKeys.has(k)) selectedPairKeys.delete(k);
+      }
+      const n = selectedPairKeys.size;
+      if (selCountEl) selCountEl.textContent = String(n);
+      if (batchApplyBtn) batchApplyBtn.classList.toggle("hidden", n === 0);
+      if (selAllEl) selAllEl.checked = actionable.length > 0 && actionable.every((it) => selectedPairKeys.has(pairKey(it)));
+    }
 
     rangeEl.oninput = () => {
       minScore = Number(rangeEl.value) || 18;
@@ -59,6 +85,7 @@ export function register(uiCtx) {
 
     function renderList(data) {
       lastData = data;
+      updateBatchBar();
       const items = data?.items || [];
       summaryEl.classList.remove("hidden");
       summaryEl.innerHTML = `
@@ -106,7 +133,14 @@ export function register(uiCtx) {
               return `
                 <div class="card sl-card" data-sl-idx="${idx}">
                   <div class="sl-card-top">
-                    <span class="sl-score-badge ${scoreClass(item.score_pct)}">相似度 ${Number(item.score_pct)}%</span>
+                    <div style="display:flex;align-items:center;gap:6px">
+                      ${
+                        item.can_apply
+                          ? `<input type="checkbox" class="sl-cand-cb" data-key="${uiCtx.escapeHtml(pairKey(item))}" ${selectedPairKeys.has(pairKey(item)) ? "checked" : ""} />`
+                          : ""
+                      }
+                      <span class="sl-score-badge ${scoreClass(item.score_pct)}">相似度 ${Number(item.score_pct)}%</span>
+                    </div>
                     <div class="sl-card-action">
                       ${
                         item.can_apply
@@ -146,6 +180,14 @@ export function register(uiCtx) {
             .join("")}
         </div>
       `;
+
+      resultsEl.querySelectorAll(".sl-cand-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedPairKeys.add(cb.dataset.key);
+          else selectedPairKeys.delete(cb.dataset.key);
+          updateBatchBar();
+        };
+      });
 
       resultsEl.querySelectorAll("[data-apply-idx]").forEach((btn) => {
         btn.onclick = async () => {
@@ -192,8 +234,9 @@ export function register(uiCtx) {
       scanBtn.textContent = "扫描中…";
       resultsEl.innerHTML = `<div class="card sl-empty"><div class="sl-empty-desc">正在计算文档语义向量与标签交集…</div></div>`;
       try {
+        const q = (filterQEl?.value || "").trim();
         const data = await uiCtx.api.get(
-          `suggestions?min_score=${encodeURIComponent(minScore)}&limit=${encodeURIComponent(maxResults)}`
+          `suggestions?min_score=${encodeURIComponent(minScore)}&limit=${encodeURIComponent(maxResults)}${q ? `&q=${encodeURIComponent(q)}` : ""}`
         );
         if (focusId && Array.isArray(data.items)) {
           data.items.sort((a, b) => {
@@ -212,6 +255,48 @@ export function register(uiCtx) {
           scanBtn.textContent = "🔍 扫描隐含关联";
         }
       }
+    }
+
+    if (filterQEl) {
+      let slTimer = null;
+      filterQEl.oninput = () => {
+        clearTimeout(slTimer);
+        slTimer = setTimeout(() => runScan(), 250);
+      };
+    }
+    if (selAllEl) {
+      selAllEl.onchange = () => {
+        const actionable = (lastData?.items || []).filter((it) => it.can_apply);
+        if (selAllEl.checked) actionable.forEach((it) => selectedPairKeys.add(pairKey(it)));
+        else selectedPairKeys.clear();
+        if (lastData) renderList(lastData);
+      };
+    }
+    if (batchApplyBtn) {
+      batchApplyBtn.onclick = async () => {
+        const actionable = (lastData?.items || []).filter((it) => it.can_apply && selectedPairKeys.has(pairKey(it)));
+        if (!actionable.length) return;
+        batchApplyBtn.disabled = true;
+        try {
+          const res = await uiCtx.api.post("apply-links-batch", {
+            items: actionable.map((it) => ({
+              source_type: it.source_type,
+              source_id: it.source_id,
+              target_title: it.target_title,
+            })),
+          });
+          selectedPairKeys.clear();
+          uiCtx.showToast(`已批量写入 ${Number(res.applied_count || 0)} 条双链`, "success");
+          if (typeof uiCtx.refreshLookups === "function") {
+            await uiCtx.refreshLookups();
+          }
+          await runScan();
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量写入双链失败", "error");
+        } finally {
+          if (batchApplyBtn.isConnected) batchApplyBtn.disabled = false;
+        }
+      };
     }
 
     scanBtn.onclick = runScan;

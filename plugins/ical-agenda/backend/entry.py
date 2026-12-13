@@ -568,6 +568,13 @@ def register(ctx: PluginContext) -> None:
             },
         }
 
+    @router.delete("/events/imported")
+    def clear_imported_events() -> dict[str, Any]:
+        ext_file = ctx.data_dir / "external_events.json"
+        if ext_file.is_file():
+            ext_file.unlink()
+        return {"code": 0, "message": "已清空外部导入日程", "data": {"cleared": True}}
+
     @router.post("/save-agenda-note")
     def save_agenda_note(body: SaveAgendaNoteRequest) -> dict[str, Any]:
         target_date = _resolve_date(body.date, ctx.settings.tz)

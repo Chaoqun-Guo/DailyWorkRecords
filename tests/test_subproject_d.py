@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import reset_settings_cache
-from app.main import create_app
 
 
 def _sha256(data: bytes) -> str:
@@ -102,6 +101,8 @@ def webdav_env(isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("WEBDAV_USER", "davuser")
     monkeypatch.setenv("WEBDAV_PASS", "super-secret-dav-pass")
     reset_settings_cache()
+    from app.main import create_app
+
     app = create_app()
     with TestClient(app) as tc:
         resp = tc.post("/api/v1/auth/login", json={"password": "test-pass-123"})

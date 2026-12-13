@@ -16,6 +16,8 @@ export function register(uiCtx) {
 
   async function renderMinerPage(container) {
     let clusters = [];
+    let filterKw = "";
+    const selectedClusterKeys = new Set();
 
     container.innerHTML = `
       <div class="page-header">
@@ -49,6 +51,9 @@ export function register(uiCtx) {
             生成 SOP 时启用 LLM 归纳（未配置时自动降级本地聚合）
           </label>
 
+          <input id="ppm-filter-q" type="search" class="input" placeholder="按关键词、问题标题或项目筛选…" style="flex:1;min-width:170px" />
+
+          <button class="btn btn-sm hidden" id="ppm-batch-sop-btn">📋 合并生成 SOP (<span id="ppm-sel-count">0</span>)</button>
           <button class="btn btn-primary btn-sm" id="ppm-scan-btn">🔍 开始扫描聚类</button>
         </div>
 
@@ -111,6 +116,9 @@ export function register(uiCtx) {
     const minSizeSel = container.querySelector("#ppm-min-size");
     const groupProjChk = container.querySelector("#ppm-group-proj");
     const useAiChk = container.querySelector("#ppm-use-ai");
+    const filterQEl = container.querySelector("#ppm-filter-q");
+    const batchSopBtn = container.querySelector("#ppm-batch-sop-btn");
+    const selCountEl = container.querySelector("#ppm-sel-count");
     const scanBtn = container.querySelector("#ppm-scan-btn");
     const summaryBar = container.querySelector("#ppm-summary-bar");
     const emptyEl = container.querySelector("#ppm-clusters-empty");
@@ -142,33 +150,47 @@ export function register(uiCtx) {
     tabEditBtn.onclick = () => setEditorMode("edit");
     tabPreviewBtn.onclick = () => setEditorMode("preview");
 
-    function renderClusters(data) {
-      clusters = data.clusters || [];
-      const totalProblems = Number(data.total_problems || 0);
-      const minSize = Number(data.min_size || 2);
-      summaryBar.textContent = `已扫描 ${totalProblems} 条非删除问题记录 · 阈值 ≥ ${minSize} · 命中 ${clusters.length} 个高频模式`;
-
-      if (minSizeSel.querySelector(`option[value="${minSize}"]`)) {
-        minSizeSel.value = String(minSize);
+    function updateBatchBar(visibleClusters) {
+      const visibleKeys = new Set(visibleClusters.map((c) => c.cluster_key));
+      for (const k of Array.from(selectedClusterKeys)) {
+        if (!visibleKeys.has(k)) selectedClusterKeys.delete(k);
       }
+      const n = selectedClusterKeys.size;
+      if (selCountEl) selCountEl.textContent = String(n);
+      if (batchSopBtn) batchSopBtn.classList.toggle("hidden", n === 0);
+    }
 
-      if (!clusters.length) {
+    function renderClustersList() {
+      const kw = filterKw.trim().toLowerCase();
+      const visibleClusters = kw
+        ? clusters.filter(
+            (c) =>
+              (c.keyword || "").toLowerCase().includes(kw) ||
+              (c.project_names || []).some((pn) => String(pn).toLowerCase().includes(kw)) ||
+              (c.problems || []).some((p) => String(p.title || "").toLowerCase().includes(kw))
+          )
+        : clusters;
+      updateBatchBar(visibleClusters);
+
+      if (!visibleClusters.length) {
         gridEl.innerHTML = "";
         emptyEl.classList.remove("hidden");
-        emptyTitleEl.textContent =
-          totalProblems <= 1
-            ? `当前共有 ${totalProblems} 条问题记录，暂不足以形成高频模式`
-            : `在阈值 ≥ ${minSize} 下暂未发现高频重复问题模式`;
+        emptyTitleEl.textContent = kw
+          ? "当前关键词筛选下暂无匹配模式"
+          : clusters.length
+            ? "暂未发现高频重复问题模式"
+            : emptyTitleEl.textContent;
         return;
       }
 
       emptyEl.classList.add("hidden");
-      gridEl.innerHTML = clusters
+      gridEl.innerHTML = visibleClusters
         .map(
           (c, idx) => `
           <div class="card ppm-cluster-card">
             <div class="ppm-cluster-head">
               <div class="ppm-cluster-title-wrap">
+                <input type="checkbox" class="ppm-cluster-cb" data-ckey="${esc(c.cluster_key)}" ${selectedClusterKeys.has(c.cluster_key) ? "checked" : ""} />
                 <span class="ppm-keyword-chip"># ${esc(c.keyword)}</span>
                 <span class="badge ${severityBadgeClass(c.max_severity)}">最高 ${esc(c.max_severity)}</span>
               </div>
@@ -202,16 +224,23 @@ export function register(uiCtx) {
             </div>
 
             <div class="ppm-card-footer">
-              <button class="btn btn-sm btn-primary" data-draft-idx="${idx}">📋 生成排查 SOP</button>
+              <button class="btn btn-sm btn-primary" data-draft-ckey="${esc(c.cluster_key)}">📋 生成排查 SOP</button>
             </div>
           </div>`
         )
         .join("");
 
-      gridEl.querySelectorAll("[data-draft-idx]").forEach((btn) => {
+      gridEl.querySelectorAll(".ppm-cluster-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedClusterKeys.add(cb.dataset.ckey);
+          else selectedClusterKeys.delete(cb.dataset.ckey);
+          updateBatchBar(visibleClusters);
+        };
+      });
+
+      gridEl.querySelectorAll("[data-draft-ckey]").forEach((btn) => {
         btn.onclick = async () => {
-          const idx = Number(btn.dataset.draftIdx);
-          const cluster = clusters[idx];
+          const cluster = clusters.find((x) => x.cluster_key === btn.dataset.draftCkey);
           if (!cluster) return;
           const origText = btn.textContent;
           btn.disabled = true;
@@ -245,6 +274,70 @@ export function register(uiCtx) {
           }
         };
       });
+    }
+
+    function renderClusters(data) {
+      clusters = data.clusters || [];
+      const totalProblems = Number(data.total_problems || 0);
+      const minSize = Number(data.min_size || 2);
+      summaryBar.textContent = `已扫描 ${totalProblems} 条非删除问题记录 · 阈值 ≥ ${minSize} · 命中 ${clusters.length} 个高频模式`;
+
+      if (minSizeSel.querySelector(`option[value="${minSize}"]`)) {
+        minSizeSel.value = String(minSize);
+      }
+
+      if (!clusters.length) {
+        gridEl.innerHTML = "";
+        emptyEl.classList.remove("hidden");
+        emptyTitleEl.textContent =
+          totalProblems <= 1
+            ? `当前共有 ${totalProblems} 条问题记录，暂不足以形成高频模式`
+            : `在阈值 ≥ ${minSize} 下暂未发现高频重复问题模式`;
+        return;
+      }
+      renderClustersList();
+    }
+
+    if (filterQEl) {
+      filterQEl.oninput = () => {
+        filterKw = filterQEl.value || "";
+        if (clusters.length) renderClustersList();
+      };
+    }
+
+    if (batchSopBtn) {
+      batchSopBtn.onclick = async () => {
+        const chosen = clusters.filter((c) => selectedClusterKeys.has(c.cluster_key));
+        if (!chosen.length) return;
+        const problemIds = Array.from(
+          new Set(chosen.flatMap((c) => (c.problems || []).map((p) => p.id)).filter(Boolean))
+        );
+        const keywords = chosen.map((c) => c.keyword).filter(Boolean).slice(0, 4).join(" / ");
+        batchSopBtn.disabled = true;
+        try {
+          const res = await uiCtx.api.post("draft-sop", {
+            cluster_key: `batch:${chosen.length}`,
+            keyword: keywords || "多模式聚合",
+            problem_ids: problemIds,
+            use_ai: useAiChk.checked,
+          });
+          sopCard.classList.remove("hidden");
+          sopSourceBadge.textContent = `合并 ${chosen.length} 组 / ${res.problem_count || problemIds.length} 条问题`;
+          sopTitleInput.value = res.title || "";
+          sopProjectSel.value = res.project_id || "";
+          sopTagsInput.value = (res.tags || []).join(", ");
+          sopContentInput.value = res.markdown || "";
+          aiBanner.classList.remove("hidden");
+          aiBanner.textContent = res.ai_message || (res.ai_used ? "AI 已合并生成 SOP" : "本地聚合 SOP 已生成");
+          setEditorMode("edit");
+          sopCard.scrollIntoView({ behavior: "smooth", block: "start" });
+          uiCtx.showToast(`已合并 ${chosen.length} 组高频模式生成 SOP 草稿`, "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "合并生成 SOP 失败", "error");
+        } finally {
+          if (batchSopBtn.isConnected) batchSopBtn.disabled = false;
+        }
+      };
     }
 
     async function runScan(useExplicitMinSize = true) {

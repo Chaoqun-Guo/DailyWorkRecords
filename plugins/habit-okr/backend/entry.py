@@ -58,6 +58,7 @@ class KeyResultInput(BaseModel):
 
 class OkrCreate(BaseModel):
     cycle: str = Field(default="2026-Q4", min_length=2, max_length=30)
+    timeframe: str | None = Field(default=None, min_length=2, max_length=30)
     title: str = Field(..., min_length=1, max_length=160)
     project_id: str | None = None
     owner: str = Field(default="我", max_length=60)
@@ -66,10 +67,23 @@ class OkrCreate(BaseModel):
 
 class OkrUpdate(BaseModel):
     cycle: str | None = Field(default=None, min_length=2, max_length=30)
+    timeframe: str | None = Field(default=None, min_length=2, max_length=30)
     title: str | None = Field(default=None, min_length=1, max_length=160)
     project_id: str | None = None
     owner: str | None = Field(default=None, max_length=60)
     key_results: list[KeyResultInput] | None = None
+
+
+class HabitBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: Literal["checkin", "delete"]
+    date: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    delta: int = Field(default=1, ge=-10, le=10)
+
+
+class OkrBatchRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1)
+    action: Literal["delete"]
 
 
 class KrToTaskRequest(BaseModel):
@@ -182,16 +196,16 @@ def _render_heatmap_svg(habits: list[dict[str, Any]], today_d: date) -> str:
     pad_l, pad_t = 32, 30
     svg_w = pad_l + weeks * (cell + gap) + 24
     svg_h = pad_t + 7 * (cell + gap) + 22
-    colors = ["#f1f5f9", "#bbf7d0", "#4ade80", "#16a34a", "#15803d"]
+    colors = ["var(--color-bg-muted)", "#bbf7d0", "#4ade80", "#16a34a", "#15803d"]
     weekdays = ["一", "二", "三", "四", "五", "六", "日"]
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_w}" height="{svg_h}" viewBox="0 0 {svg_w} {svg_h}">',
-        '<rect width="100%" height="100%" fill="#ffffff" rx="8"/>',
-        f'<text x="12" y="20" font-size="12" font-weight="700" fill="#0f172a">近 12 周习惯打卡热力图</text>',
+        '<rect width="100%" height="100%" fill="var(--color-bg)" rx="8"/>',
+        f'<text x="12" y="20" font-size="12" font-weight="700" fill="var(--color-text)">近 12 周习惯打卡热力图</text>',
     ]
     for wd in range(7):
-        parts.append(f'<text x="12" y="{pad_t + wd * (cell + gap) + 12}" font-size="10" fill="#64748b">{weekdays[wd]}</text>')
+        parts.append(f'<text x="12" y="{pad_t + wd * (cell + gap) + 12}" font-size="10" fill="var(--color-text-muted)">{weekdays[wd]}</text>')
 
     cur = start_day
     for w in range(weeks):
@@ -201,7 +215,7 @@ def _render_heatmap_svg(habits: list[dict[str, Any]], today_d: date) -> str:
             cidx = 0 if cnt <= 0 else (1 if cnt == 1 else (2 if cnt == 2 else (3 if cnt <= 4 else 4)))
             x = pad_l + w * (cell + gap)
             y = pad_t + r * (cell + gap)
-            stroke = "#2563eb" if cur == today_d else "#e2e8f0"
+            stroke = "var(--color-primary)" if cur == today_d else "var(--color-border)"
             sw = "1.6" if cur == today_d else "0.8"
             parts.append(
                 f'<rect x="{x}" y="{y}" width="{cell}" height="{cell}" rx="3" fill="{colors[cidx]}" stroke="{stroke}" stroke-width="{sw}">'
@@ -217,11 +231,29 @@ def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/state")
-    def get_state():
+    def get_state(q: str = "", frequency: str = ""):
         today_d = now_dt(ctx.settings.tz).date()
         state = _load_state(ctx)
-        habits = [_compute_habit_stats(h, today_d) for h in state["habits"]]
+        all_habits = state["habits"]
+        habits = [_compute_habit_stats(h, today_d) for h in all_habits]
         okrs = [_enrich_okr(o) for o in state["okrs"]]
+        kw = q.strip().lower()
+        freq = frequency.strip()
+        if freq:
+            habits = [h for h in habits if h.get("frequency") == freq]
+        if kw:
+            habits = [
+                h
+                for h in habits
+                if kw in (h.get("title") or "").lower() or kw in (h.get("category") or "").lower()
+            ]
+            okrs = [
+                o
+                for o in okrs
+                if kw in (o.get("title") or "").lower()
+                or kw in (o.get("cycle") or "").lower()
+                or any(kw in (kr.get("title") or "").lower() for kr in (o.get("key_results") or []))
+            ]
         return ok_response(
             {
                 "today": today_d.isoformat(),
@@ -229,7 +261,7 @@ def register(ctx: PluginContext) -> None:
                 "default_review_target": ctx.config.get("default_review_target", "record"),
                 "habits": habits,
                 "okrs": okrs,
-                "heatmap_svg": _render_heatmap_svg(state["habits"], today_d),
+                "heatmap_svg": _render_heatmap_svg(all_habits, today_d),
             }
         )
 
@@ -286,6 +318,41 @@ def register(ctx: PluginContext) -> None:
             _save_state(ctx, state)
         return ok_response({"deleted": habit_id})
 
+    @router.post("/habits/batch")
+    def batch_habits(body: HabitBatchRequest):
+        today_d = now_dt(ctx.settings.tz).date()
+        target_date = body.date.strip() or today_d.isoformat()
+        target_ids = {x.strip() for x in body.ids if str(x).strip()}
+        if not target_ids:
+            raise AppError("E-3001", "请选择至少一个习惯条目", status_code=400)
+        ts = now_iso(ctx.settings.tz)
+        affected_ids: list[str] = []
+        with _LOCK:
+            state = _load_state(ctx)
+            if body.action == "delete":
+                kept = []
+                for h in state["habits"]:
+                    if h["id"] in target_ids:
+                        affected_ids.append(h["id"])
+                    else:
+                        kept.append(h)
+                state["habits"] = kept
+            else:
+                for h in state["habits"]:
+                    if h["id"] not in target_ids:
+                        continue
+                    checkins = h.setdefault("checkins", {})
+                    next_val = max(0, int(checkins.get(target_date, 0)) + body.delta)
+                    if next_val == 0:
+                        checkins.pop(target_date, None)
+                    else:
+                        checkins[target_date] = next_val
+                    h["updated_at"] = ts
+                    affected_ids.append(h["id"])
+            if affected_ids:
+                _save_state(ctx, state)
+        return ok_response({"action": body.action, "affected": len(affected_ids), "ids": affected_ids})
+
     @router.post("/habits/{habit_id}/checkin")
     def checkin_habit(habit_id: str, body: CheckinRequest):
         today_d = now_dt(ctx.settings.tz).date()
@@ -312,10 +379,14 @@ def register(ctx: PluginContext) -> None:
         for kr in body.key_results:
             d = kr.model_dump()
             d["id"] = d.get("id") or str(uuid.uuid4())[:8]
+            d["title"] = str(d.get("title") or "").strip()
+            d["unit"] = str(d.get("unit") or "%").strip() or "%"
             krs.append(d)
+        cycle_val = (body.timeframe or body.cycle).strip()
         item = {
             "id": str(uuid.uuid4())[:10],
-            "cycle": body.cycle.strip(),
+            "cycle": cycle_val,
+            "timeframe": cycle_val,
             "title": body.title.strip(),
             "project_id": body.project_id,
             "owner": body.owner.strip() or "我",
@@ -338,17 +409,55 @@ def register(ctx: PluginContext) -> None:
                 raise AppError("E-2001", "OKR 目标不存在", status_code=404)
             data = body.model_dump(exclude_none=True)
             if "key_results" in data:
+                prev_map = {str(k.get("id") or ""): k for k in (o.get("key_results") or [])}
                 krs = []
                 for kr in data["key_results"]:
-                    kr["id"] = kr.get("id") or str(uuid.uuid4())[:8]
-                    krs.append(kr)
+                    kr_id = str(kr.get("id") or "").strip() or str(uuid.uuid4())[:8]
+                    prev_kr = prev_map.get(kr_id, {})
+                    merged_kr = {
+                        **prev_kr,
+                        **kr,
+                        "id": kr_id,
+                        "title": str(kr.get("title") or prev_kr.get("title") or "").strip(),
+                        "unit": str(kr.get("unit") if kr.get("unit") is not None else (prev_kr.get("unit") or "%")).strip() or "%",
+                    }
+                    krs.append(merged_kr)
                 o["key_results"] = krs
                 del data["key_results"]
+            if "timeframe" in data:
+                tf = str(data.pop("timeframe")).strip()
+                if tf:
+                    o["cycle"] = tf
+                    o["timeframe"] = tf
+            if "cycle" in data:
+                cy = str(data.pop("cycle")).strip()
+                if cy:
+                    o["cycle"] = cy
+                    o["timeframe"] = cy
             for k, v in data.items():
                 o[k] = v.strip() if isinstance(v, str) else v
             o["updated_at"] = now_iso(ctx.settings.tz)
             _save_state(ctx, state)
             return ok_response(_enrich_okr(o))
+
+    @router.post("/okrs/batch")
+    def batch_okrs(body: OkrBatchRequest):
+        target_ids = {x.strip() for x in body.ids if str(x).strip()}
+        if not target_ids:
+            raise AppError("E-3001", "请选择至少一个 OKR 目标", status_code=400)
+        affected_ids: list[str] = []
+        with _LOCK:
+            state = _load_state(ctx)
+            kept = []
+            for o in state["okrs"]:
+                if o["id"] in target_ids:
+                    affected_ids.append(o["id"])
+                else:
+                    kept.append(o)
+            state["okrs"] = kept
+            if affected_ids:
+                _save_state(ctx, state)
+        return ok_response({"action": body.action, "affected": len(affected_ids), "ids": affected_ids})
 
     @router.delete("/okrs/{okr_id}")
     def delete_okr(okr_id: str):

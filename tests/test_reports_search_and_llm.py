@@ -5,7 +5,7 @@ from app.config import Settings
 from app.services.llm_service import LLMService
 
 
-def test_llm_deepseek_defaults():
+def test_llm_deepseek_defaults(isolated_env: dict[str, Path]):
     s = Settings(LLM_API_KEY=" sk-test-123 ")
     svc = LLMService(s)
     assert svc.is_configured() is True

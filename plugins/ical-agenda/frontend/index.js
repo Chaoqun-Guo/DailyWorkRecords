@@ -14,6 +14,7 @@ export function register(uiCtx) {
     let freshFeedUrl = "";
     let selectedDate = localDateISO();
     let showMode = "selected"; // selected | all
+    let filterKw = "";
     let importTab = "url"; // url | file | paste
 
     container.innerHTML = `
@@ -88,6 +89,7 @@ export function register(uiCtx) {
             <button type="button" class="btn btn-sm btn-primary" data-view-mode="selected">仅看所选日期</button>
             <button type="button" class="btn btn-sm" data-view-mode="all">查看全部近期日程</button>
           </div>
+          <input id="ica-filter-q" type="search" class="input" placeholder="按标题、地点或项目过滤…" style="width:190px;max-width:100%" />
         </div>
         <button type="button" class="btn btn-sm" id="ica-refresh-btn">🔄 刷新视图</button>
       </div>
@@ -96,7 +98,10 @@ export function register(uiCtx) {
         <div class="card">
           <h3 class="card-title">
             <span>🤝 外部会议 / 日历事件</span>
-            <span class="badge" id="ica-ext-count">0 条</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <span class="badge" id="ica-ext-count">0 条</span>
+              <button type="button" class="btn btn-sm btn-danger hidden" id="ica-clear-ext-btn">🗑️ 清空</button>
+            </div>
           </h3>
           <div id="ica-ext-list" class="ica-event-list"></div>
         </div>
@@ -120,7 +125,7 @@ export function register(uiCtx) {
             <label class="form-label">记录标题</label>
             <input id="ica-note-title" class="input" value="${esc(selectedDate)} 日程与会议对齐" />
           </div>
-          <div class="form-group" style="margin:0;width:240px">
+          <div class="form-group" style="margin:0;flex:1;min-width:180px;max-width:100%">
             <label class="form-label">标签（逗号分隔）</label>
             <input id="ica-note-tags" class="input" value="日程对齐, 会议纪要" />
           </div>
@@ -145,6 +150,8 @@ export function register(uiCtx) {
     const extUrlInput = container.querySelector("#ica-ext-url");
     const importMeta = container.querySelector("#ica-import-meta");
     const dateInput = container.querySelector("#ica-date");
+    const filterQInput = container.querySelector("#ica-filter-q");
+    const clearExtBtn = container.querySelector("#ica-clear-ext-btn");
     const extListEl = container.querySelector("#ica-ext-list");
     const intListEl = container.querySelector("#ica-int-list");
     const extCountEl = container.querySelector("#ica-ext-count");
@@ -177,8 +184,25 @@ export function register(uiCtx) {
       const extAll = statusData?.imported_events || [];
       const intAll = statusData?.upcoming_events || [];
 
-      const extItems = showMode === "all" ? extAll : extAll.filter((e) => e.date === selectedDate);
-      const intItems = showMode === "all" ? intAll : intAll.filter((e) => e.date === selectedDate);
+      if (clearExtBtn) {
+        clearExtBtn.classList.toggle("hidden", extAll.length === 0);
+      }
+
+      const kw = filterKw.trim().toLowerCase();
+      const extItems = (showMode === "all" ? extAll : extAll.filter((e) => e.date === selectedDate)).filter(
+        (e) =>
+          !kw ||
+          String(e.summary || "").toLowerCase().includes(kw) ||
+          String(e.location || "").toLowerCase().includes(kw) ||
+          String(e.description || "").toLowerCase().includes(kw)
+      );
+      const intItems = (showMode === "all" ? intAll : intAll.filter((e) => e.date === selectedDate)).filter(
+        (e) =>
+          !kw ||
+          String(e.title || "").toLowerCase().includes(kw) ||
+          String(e.project_name || "").toLowerCase().includes(kw) ||
+          String(e.description || "").toLowerCase().includes(kw)
+      );
 
       extCountEl.textContent = `${extItems.length} 条`;
       intCountEl.textContent = `${intItems.length} 项`;
@@ -250,6 +274,15 @@ export function register(uiCtx) {
     }
 
     rotateBtn.addEventListener("click", async () => {
+      if (statusData?.token_configured) {
+        const ok = await uiCtx.confirmDialog({
+          title: "轮换 ICS 订阅令牌",
+          message: "确定轮换订阅令牌吗？旧链接将立即失效，已订阅该链接的外部日历需要更新地址。",
+          confirmText: "轮换令牌",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+      }
       rotateBtn.disabled = true;
       try {
         const res = await uiCtx.api.post("token/rotate", {});
@@ -263,6 +296,32 @@ export function register(uiCtx) {
         rotateBtn.disabled = false;
       }
     });
+
+    if (filterQInput) {
+      filterQInput.addEventListener("input", () => {
+        filterKw = filterQInput.value || "";
+        renderLists();
+      });
+    }
+
+    if (clearExtBtn) {
+      clearExtBtn.addEventListener("click", async () => {
+        const ok = await uiCtx.confirmDialog({
+          title: "清空外部导入日程",
+          message: "确定清空已导入的外部 .ics 日程缓存吗？",
+          confirmText: "清空",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.del("events/imported");
+          uiCtx.showToast("外部日程已清空", "success");
+          await loadStatus();
+        } catch (err) {
+          uiCtx.showToast(`清空失败: ${err.message}`, "error");
+        }
+      });
+    }
 
     copyUrlBtn.addEventListener("click", async () => {
       const val = feedUrlInput.value;

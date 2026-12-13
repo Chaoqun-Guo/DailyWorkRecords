@@ -233,6 +233,13 @@ export function register(uiCtx) {
               <span>🗂 最近桥接历史</span>
               <button type="button" class="btn btn-sm btn-danger" id="onb-clear-history">清空</button>
             </h3>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">
+              <input id="onb-hist-q" class="input" placeholder="筛选标题或标签…" style="flex:1;min-width:130px" />
+              <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+                <input type="checkbox" id="onb-hist-sel-all" /> 全选
+              </label>
+              <button type="button" class="btn btn-sm btn-danger hidden" id="onb-hist-batch-del">🗑 批量删 (<span id="onb-hist-sel-count">0</span>)</button>
+            </div>
             <div id="onb-history-list" class="onb-history-list">
               <div style="color:var(--color-text-muted);font-size:13px">加载中…</div>
             </div>
@@ -465,6 +472,24 @@ export function register(uiCtx) {
 
     exportBtn.onclick = () => downloadExportZip(exportScopeSel.value, exportBtn);
 
+    const selectedOnbIds = new Set();
+    let lastOnbItems = [];
+    const onbHistQ = container.querySelector("#onb-hist-q");
+    const onbSelAll = container.querySelector("#onb-hist-sel-all");
+    const onbBatchDel = container.querySelector("#onb-hist-batch-del");
+    const onbSelCount = container.querySelector("#onb-hist-sel-count");
+
+    function updateOnbBatchBar() {
+      const visibleIds = lastOnbItems.map((it) => it.entry_id).filter(Boolean);
+      for (const id of Array.from(selectedOnbIds)) {
+        if (!visibleIds.includes(id)) selectedOnbIds.delete(id);
+      }
+      const n = selectedOnbIds.size;
+      if (onbSelCount) onbSelCount.textContent = String(n);
+      if (onbBatchDel) onbBatchDel.classList.toggle("hidden", n === 0);
+      if (onbSelAll) onbSelAll.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedOnbIds.has(id));
+    }
+
     async function loadHistory(page = 1) {
       historyPage = page;
       const listEl = container.querySelector("#onb-history-list");
@@ -472,12 +497,16 @@ export function register(uiCtx) {
       if (!listEl) return;
 
       try {
-        const res = await uiCtx.api.get(`history?page=${page}&page_size=${historyPageSize}`);
+        const q = (onbHistQ?.value || "").trim();
+        const qParam = q ? `&q=${encodeURIComponent(q)}` : "";
+        const res = await uiCtx.api.get(`history?page=${page}&page_size=${historyPageSize}${qParam}`);
         const items = res.items || [];
+        lastOnbItems = items;
         const total = res.total || 0;
+        updateOnbBatchBar();
 
         if (!items.length) {
-          listEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px;padding:8px 0">暂无有效导入历史（已删除文档会自动过滤）</div>`;
+          listEl.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px;padding:8px 0">暂无匹配的导入历史</div>`;
           if (pagEl) pagEl.innerHTML = "";
           return;
         }
@@ -495,8 +524,14 @@ export function register(uiCtx) {
             return `
               <div class="onb-history-item">
                 <div class="onb-history-top">
-                  <a class="onb-history-link" href="${uiCtx.escapeHtml(it.href || "#/knowledge")}">${uiCtx.escapeHtml(it.title || "未命名")}</a>
-                  <span class="badge">${uiCtx.escapeHtml(targetLabel)}</span>
+                  <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
+                    ${it.entry_id ? `<input type="checkbox" class="onb-hist-cb" data-id="${uiCtx.escapeHtml(it.entry_id)}" ${selectedOnbIds.has(it.entry_id) ? "checked" : ""} />` : ""}
+                    <a class="onb-history-link" href="${uiCtx.escapeHtml(it.href || "#/knowledge")}">${uiCtx.escapeHtml(it.title || "未命名")}</a>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <span class="badge">${uiCtx.escapeHtml(targetLabel)}</span>
+                    ${it.entry_id ? `<button type="button" class="btn btn-sm btn-danger" data-onb-del="${uiCtx.escapeHtml(it.entry_id)}">移除</button>` : ""}
+                  </div>
                 </div>
                 <div class="onb-history-meta">
                   <span>${uiCtx.escapeHtml(uiCtx.formatTimeShort(it.created_at || ""))}</span>
@@ -508,6 +543,34 @@ export function register(uiCtx) {
           })
           .join("");
 
+        listEl.querySelectorAll(".onb-hist-cb").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedOnbIds.add(cb.dataset.id);
+            else selectedOnbIds.delete(cb.dataset.id);
+            updateOnbBatchBar();
+          };
+        });
+
+        listEl.querySelectorAll("[data-onb-del]").forEach((btn) => {
+          btn.onclick = async () => {
+            const ok = await uiCtx.confirmDialog({
+              title: "移除历史条目",
+              message: "确定从桥接历史中移除此条记录？（不会删除已导入的正文文档）",
+              confirmText: "移除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.onbDel)}`);
+              selectedOnbIds.delete(btn.dataset.onbDel);
+              uiCtx.showToast("已移除记录", "info");
+              await loadHistory(historyPage);
+            } catch (err) {
+              uiCtx.showToast(err.message || "移除失败", "error");
+            }
+          };
+        });
+
         uiCtx.renderPagination(pagEl, {
           page: historyPage,
           pageSize: historyPageSize,
@@ -517,6 +580,42 @@ export function register(uiCtx) {
       } catch (err) {
         listEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">历史加载失败：${uiCtx.escapeHtml(err.message || "")}</div>`;
       }
+    }
+
+    if (onbHistQ) {
+      let onbTimer = null;
+      onbHistQ.oninput = () => {
+        clearTimeout(onbTimer);
+        onbTimer = setTimeout(() => loadHistory(1), 220);
+      };
+    }
+    if (onbSelAll) {
+      onbSelAll.onchange = () => {
+        if (onbSelAll.checked) lastOnbItems.forEach((it) => it.entry_id && selectedOnbIds.add(it.entry_id));
+        else selectedOnbIds.clear();
+        loadHistory(historyPage);
+      };
+    }
+    if (onbBatchDel) {
+      onbBatchDel.onclick = async () => {
+        const ids = Array.from(selectedOnbIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量移除桥接历史",
+          message: `确定从桥接历史中移除选中的 ${ids.length} 条记录？`,
+          confirmText: "移除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", entry_ids: ids });
+          selectedOnbIds.clear();
+          uiCtx.showToast(`已移除 ${ids.length} 条历史`, "success");
+          await loadHistory(1);
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量移除失败", "error");
+        }
+      };
     }
 
     container.querySelector("#onb-clear-history").onclick = async () => {

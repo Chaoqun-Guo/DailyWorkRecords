@@ -7,10 +7,11 @@ import re
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.exceptions import AppError
 from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.record import RecordCreate
@@ -26,6 +27,11 @@ _DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 class SimulateRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class BotLogBatchReq(BaseModel):
+    action: Literal["delete"]
+    log_ids: list[str] = Field(default_factory=list)
 
 
 def _logs_path(ctx: PluginContext) -> Path:
@@ -193,8 +199,19 @@ def register(ctx: PluginContext) -> None:
     ctx.register_im_bot_handler(lambda payload: handle_bot_payload(ctx, payload))
 
     @router.get("/logs")
-    def get_logs():
+    def get_logs(q: str = "", platform: str = ""):
         items = _load_logs(ctx)
+        kw = q.strip().lower()
+        plat = platform.strip().lower()
+        if kw:
+            items = [
+                x for x in items
+                if kw in str(x.get("input", "")).lower()
+                or kw in str(x.get("command", "")).lower()
+                or kw in str(x.get("reply", "")).lower()
+            ]
+        if plat:
+            items = [x for x in items if str(x.get("platform", "")).lower() == plat]
         return ok_response(
             {
                 "items": items,
@@ -202,6 +219,18 @@ def register(ctx: PluginContext) -> None:
                 "webhook_endpoint": "/api/v1/ingest/bot-webhook",
             }
         )
+
+    @router.post("/logs/batch")
+    def batch_logs(payload: BotLogBatchReq):
+        ids = {str(x).strip() for x in payload.log_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条日志", status_code=400)
+        with _LOCK:
+            items = _load_logs(ctx)
+            kept = [x for x in items if str(x.get("id", "")) not in ids]
+            removed = len(items) - len(kept)
+            atomic_write_text(_logs_path(ctx), json.dumps(kept, ensure_ascii=False, indent=2))
+        return ok_response({"deleted": removed})
 
     @router.delete("/logs")
     def clear_logs():

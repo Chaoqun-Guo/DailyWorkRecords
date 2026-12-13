@@ -413,13 +413,75 @@ def _append_history(ctx: PluginContext, item: dict[str, Any]) -> None:
         _save_history(ctx, items)
 
 
+class AudioHistoryPatch(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class AudioHistoryBatchRequest(BaseModel):
+    action: Literal["delete"] = "delete"
+    job_ids: list[str] = Field(..., min_length=1)
+
+
 def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/history")
-    def get_history():
+    def get_history(q: str = "", mode: str = ""):
         items = _load_history(ctx)
+        qk = q.strip().lower()
+        mk = mode.strip().lower()
+        if mk:
+            items = [x for x in items if str(x.get("mode") or x.get("source_mode") or "").lower() == mk]
+        if qk:
+            items = [
+                x
+                for x in items
+                if qk in str(x.get("title") or "").lower()
+                or qk in str(x.get("filename") or "").lower()
+                or qk in str(x.get("transcript") or "").lower()
+            ]
         return ok_response({"items": items, "total": len(items), "default_target": ctx.config.get("default_target", "record")})
+
+    @router.patch("/history/{job_id}")
+    def patch_history_item(job_id: str, body: AudioHistoryPatch):
+        clean_title = body.title.strip()
+        if not clean_title:
+            raise AppError("E-3001", "标题不能为空", status_code=400)
+        with _LOCK:
+            items = _load_history(ctx)
+            target = next((x for x in items if x.get("job_id") == job_id), None)
+            if not target:
+                raise AppError("E-2001", "转写历史记录不存在", status_code=404)
+            target["title"] = clean_title
+            _save_history(ctx, items)
+            return ok_response(target)
+
+    @router.post("/history/batch")
+    def batch_history(body: AudioHistoryBatchRequest):
+        id_set = {str(x).strip() for x in body.job_ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一条转写记录", status_code=400)
+        deleted = 0
+        with _LOCK:
+            items = _load_history(ctx)
+            media_dir = _media_dir(ctx)
+            remaining = []
+            for x in items:
+                if x.get("job_id") in id_set:
+                    deleted += 1
+                    mf = x.get("media_filename")
+                    if mf:
+                        try:
+                            p = safe_join(media_dir, str(mf))
+                            if p.is_file():
+                                p.unlink()
+                        except Exception:
+                            pass
+                else:
+                    remaining.append(x)
+            if deleted > 0:
+                _save_history(ctx, remaining)
+        return ok_response({"deleted": deleted})
 
     @router.delete("/history/{job_id}")
     def delete_history_item(job_id: str):

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from app.auth import ensure_auth_initialized
-from app.config import Settings
+from app.config import Settings, assert_safe_workspace_target
 from app.database import Database
 from app.exceptions import AppError
 from app.repositories.knowledge_repo import KnowledgeRepo
@@ -51,56 +51,54 @@ class BackupService:
         self.settings = settings
 
     def export_zip(self) -> tuple[str, bytes]:
-        root = self.settings.root_path
-        ensure_worklog_dirs(root)
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for p in sorted(root.rglob("*")):
-                if not p.is_file():
-                    continue
-                if ".tmp" in p.name or ".sync" in p.parts:
-                    continue
-                rel = p.relative_to(root).as_posix()
-                zf.write(p, arcname=rel)
-        ts_name = now_dt(self.settings.tz).strftime("%Y%m%d-%H%M%S")
-        filename = f"worklog-backup-{ts_name}.zip"
-        logger.info("Backup ZIP exported", extra={"data": {"filename": filename}})
-        return filename, buf.getvalue()
+        with self.db.maintenance_gate.writer_guard("backup.export_zip"):
+            root = self.settings.root_path
+            ensure_worklog_dirs(root)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for p in sorted(root.rglob("*")):
+                    if not p.is_file():
+                        continue
+                    if ".tmp" in p.name or ".sync" in p.parts:
+                        continue
+                    rel = p.relative_to(root).as_posix()
+                    zf.write(p, arcname=rel)
+            ts_name = now_dt(self.settings.tz).strftime("%Y%m%d-%H%M%S")
+            filename = f"worklog-backup-{ts_name}.zip"
+            logger.info("Backup ZIP exported", extra={"data": {"filename": filename}})
+            return filename, buf.getvalue()
 
-    def import_zip(self, data: bytes) -> dict[str, Any]:
-        try:
-            zf = zipfile.ZipFile(io.BytesIO(data), "r")
-        except zipfile.BadZipFile as exc:
-            raise AppError("E-4004", "无效的 ZIP 备份文件", status_code=400, detail=str(exc)) from exc
+    def import_zip(
+        self,
+        data: bytes,
+        *,
+        mode: str = "merge",
+        confirm_replace: bool = False,
+        tx_id: str | None = None,
+        target_worklog_dir: Path | None = None,
+        allow_production_overwrite: bool = False,
+    ) -> dict[str, Any]:
+        from app.services.import_tx_service import ImportTxService
 
-        root = self.settings.root_path
-        ensure_worklog_dirs(root)
-
-        extracted = 0
-        with zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                name = info.filename.lstrip("/")
-                if not name or ".tmp" in Path(name).name:
-                    continue
-                # Normalize if backup has top-level worklog/ prefix
-                if name.startswith("worklog/"):
-                    name = name[len("worklog/") :]
-                if not name:
-                    continue
-                target = safe_join(root, name)
-                atomic_write_bytes(target, zf.read(info))
-                extracted += 1
-
-        rebuild_stats = self.rebuild_index()
-        logger.info("Backup ZIP imported", extra={"data": {"extracted": extracted}})
-        return {"extracted_files": extracted, "rebuild": rebuild_stats}
+        return ImportTxService(self.db, self.settings).run_zip_import(
+            data,
+            mode=mode,
+            confirm_replace=confirm_replace,
+            tx_id=tx_id,
+            target_worklog_dir=target_worklog_dir,
+            allow_production_overwrite=allow_production_overwrite,
+            operation="import_zip",
+        )
 
     def rebuild_index(self) -> dict[str, Any]:
         """16-step full SQLite + FTS5 rebuild from canonical Markdown files."""
         start_t = time.monotonic()
-        root = self.settings.root_path
+        root, _ = assert_safe_workspace_target(
+            self.settings,
+            operation="rebuild_index",
+            require_explicit_target=False,
+            require_same_workspace=True,
+        )
         ensure_worklog_dirs(root)
         self.db.rebuilding = True
         errors: list[dict[str, str]] = []
@@ -536,7 +534,8 @@ class BackupService:
             self.db.rebuilding = False
 
     def cleanup_trash(self, older_than_days: int = 30) -> dict[str, Any]:
-        cutoff = (now_dt(self.settings.tz) - timedelta(days=older_than_days)).isoformat()
+        with self.db.maintenance_gate.writer_guard("backup.cleanup_trash"):
+            cutoff = (now_dt(self.settings.tz) - timedelta(days=older_than_days)).isoformat()
         removed = 0
         tbl_meta = {
             "records": ("record", "records_fts"),
@@ -645,27 +644,28 @@ class BackupService:
 
     def create_local_backup(self, max_keep: int | None = None) -> dict[str, Any]:
         """Export current worklog to a local ZIP archive and apply retention pruning."""
-        _, zip_bytes = self.export_zip()
-        target = self._next_archive_path()
-        atomic_write_bytes(target, zip_bytes)
-        effective_keep = (
-            max_keep if max_keep is not None else self.get_backup_schedule()["auto_backup_keep"]
-        )
-        pruned = self.prune_local_backups(effective_keep)
-        st = target.stat()
-        created_at = datetime.fromtimestamp(st.st_mtime, get_tz(self.settings.tz)).isoformat(
-            timespec="seconds"
-        )
-        logger.info(
-            "Local backup archive created",
-            extra={"data": {"filename": target.name, "size_bytes": len(zip_bytes), "pruned": pruned}},
-        )
-        return {
-            "filename": target.name,
-            "size_bytes": len(zip_bytes),
-            "created_at": created_at,
-            "pruned": pruned,
-        }
+        with self.db.maintenance_gate.writer_guard("backup.create_local_backup"):
+            _, zip_bytes = self.export_zip()
+            target = self._next_archive_path()
+            atomic_write_bytes(target, zip_bytes)
+            effective_keep = (
+                max_keep if max_keep is not None else self.get_backup_schedule()["auto_backup_keep"]
+            )
+            pruned = self.prune_local_backups(effective_keep)
+            st = target.stat()
+            created_at = datetime.fromtimestamp(st.st_mtime, get_tz(self.settings.tz)).isoformat(
+                timespec="seconds"
+            )
+            logger.info(
+                "Local backup archive created",
+                extra={"data": {"filename": target.name, "size_bytes": len(zip_bytes), "pruned": pruned}},
+            )
+            return {
+                "filename": target.name,
+                "size_bytes": len(zip_bytes),
+                "created_at": created_at,
+                "pruned": pruned,
+            }
 
     def read_local_backup(self, filename: str) -> tuple[str, bytes]:
         """Read bytes of an existing local backup archive."""
@@ -676,16 +676,44 @@ class BackupService:
 
     def delete_local_backup(self, filename: str) -> None:
         """Delete an existing local backup archive."""
-        target = self._validate_archive_name(filename)
-        if not target.is_file():
-            raise AppError("E-2001", "备份文件不存在", status_code=404, detail=filename)
-        target.unlink()
-        logger.info("Local backup archive deleted", extra={"data": {"filename": target.name}})
+        with self.db.maintenance_gate.writer_guard("backup.delete_local_backup"):
+            target = self._validate_archive_name(filename)
+            if not target.is_file():
+                raise AppError("E-2001", "备份文件不存在", status_code=404, detail=filename)
+            target.unlink()
+            logger.info("Local backup archive deleted", extra={"data": {"filename": target.name}})
 
-    def restore_local_backup(self, filename: str) -> dict[str, Any]:
+    def restore_local_backup(
+        self,
+        filename: str,
+        *,
+        mode: str = "merge",
+        confirm_replace: bool = False,
+        tx_id: str | None = None,
+        target_worklog_dir: Path | None = None,
+        allow_production_overwrite: bool = False,
+    ) -> dict[str, Any]:
         """Restore worklog files and rebuild SQLite index from a local backup archive."""
+        from app.services.import_tx_service import ImportTxService
+
+        eff_wl, _ = assert_safe_workspace_target(
+            self.settings,
+            operation="restore_local_backup",
+            target_worklog_dir=target_worklog_dir,
+            require_explicit_target=True,
+            require_same_workspace=True,
+            allow_production_overwrite=allow_production_overwrite,
+        )
         _, data = self.read_local_backup(filename)
-        return self.import_zip(data)
+        return ImportTxService(self.db, self.settings).run_zip_import(
+            data,
+            mode=mode,
+            confirm_replace=confirm_replace,
+            tx_id=tx_id,
+            target_worklog_dir=eff_wl,
+            allow_production_overwrite=allow_production_overwrite,
+            operation="restore_local_backup",
+        )
 
     def get_backup_schedule(self) -> dict[str, Any]:
         """Return persisted automatic backup schedule configuration."""
@@ -718,20 +746,60 @@ class BackupService:
 
     def run_scheduled_backup(self, now_override: datetime | None = None) -> dict[str, Any]:
         """Execute scheduled daily local backup if enabled, at target HH:MM, and not yet run today."""
-        sched = self.get_backup_schedule()
-        dt = now_override or now_dt(self.settings.tz)
-        today = dt.date().isoformat()
-        hhmm = dt.strftime("%H:%M")
+        with self.db.maintenance_gate.writer_guard("backup.run_scheduled_backup"):
+            sched = self.get_backup_schedule()
+            dt = now_override or now_dt(self.settings.tz)
+            today = dt.date().isoformat()
+            hhmm = dt.strftime("%H:%M")
 
-        if (
-            sched["auto_backup_enabled"]
-            and hhmm == sched["auto_backup_time"]
-            and sched["last_auto_backup_date"] != today
-        ):
-            backup_info = self.create_local_backup(max_keep=sched["auto_backup_keep"])
-            with self.db.transaction() as conn:
-                NotificationRepo.set_config_values(
-                    conn, {"last_auto_backup_date": today}, now_iso(self.settings.tz)
-                )
-            return {"triggered": True, "backup": backup_info}
-        return {"triggered": False}
+            if (
+                sched["auto_backup_enabled"]
+                and hhmm == sched["auto_backup_time"]
+                and sched["last_auto_backup_date"] != today
+            ):
+                backup_info = self.create_local_backup(max_keep=sched["auto_backup_keep"])
+                with self.db.transaction() as conn:
+                    NotificationRepo.set_config_values(
+                        conn, {"last_auto_backup_date": today}, now_iso(self.settings.tz)
+                    )
+                return {"triggered": True, "backup": backup_info}
+            return {"triggered": False}
+
+    def list_system_backups(self) -> list[dict[str, Any]]:
+        """List encrypted full-system backup archives ordered newest first."""
+        from app.services.system_backup_service import SystemBackupService
+
+        return SystemBackupService(self.db, self.settings).list_system_backups()
+
+    def create_system_backup(
+        self,
+        backup_key: str | None = None,
+        *,
+        retention_keep: int | None = None,
+    ) -> dict[str, Any]:
+        """Create an encrypted, verified full-system backup archive."""
+        from app.services.system_backup_service import SystemBackupService
+
+        return SystemBackupService(self.db, self.settings).create_system_backup(
+            backup_key,
+            retention_keep=retention_keep,
+        )
+
+    def read_system_backup(self, filename: str) -> tuple[str, bytes]:
+        """Read encrypted bytes of an existing system backup archive."""
+        from app.services.system_backup_service import SystemBackupService
+
+        return SystemBackupService(self.db, self.settings).read_system_backup(filename)
+
+    def verify_system_backup(
+        self,
+        filename: str,
+        backup_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Decrypt and verify integrity of a stored full-system backup archive."""
+        from app.services.system_backup_service import SystemBackupService
+
+        svc = SystemBackupService(self.db, self.settings)
+        _, blob = svc.read_system_backup(filename)
+        report = svc.inspect_system_backup(blob, backup_key)
+        return {k: v for k, v in report.items() if k not in ("worklog_manifest", "logical_sha256")}

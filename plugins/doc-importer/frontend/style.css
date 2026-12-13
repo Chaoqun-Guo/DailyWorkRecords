@@ -5,6 +5,11 @@
   align-items: start;
 }
 
+.docimp-layout > div,
+.docimp-layout > .card {
+  min-width: 0;
+}
+
 .docimp-mode-tabs {
   display: flex;
   gap: 8px;

@@ -67,6 +67,9 @@ export function register(uiCtx) {
     let currentResult = null;
     let inspectedInfo = null;
     let historyItems = [];
+    let histFilterQ = "";
+    let histFilterTool = "";
+    const selectedHistIds = new Set();
     let viewerPage = 1;
     let signDirty = false;
 
@@ -124,6 +127,22 @@ export function register(uiCtx) {
               <span>🕘 最近产出记录</span>
               <button type="button" class="btn btn-sm btn-danger" id="pdf-clear-history-btn" disabled>清空历史</button>
             </h3>
+            <div class="pdf-history-toolbar">
+              <input id="pdf-hist-q" type="search" class="input" style="flex:1 1 130px" placeholder="搜索文件名/标题…" aria-label="搜索 PDF 历史" />
+              <select id="pdf-hist-tool" class="select select-sm" style="width:auto" aria-label="按工具筛选">
+                <option value="">全部工具</option>
+                ${TOOLS.map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="pdf-history-batch">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" id="pdf-hist-sel-all" /> 全选
+              </label>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="badge" id="pdf-hist-sel-count">已选 0</span>
+                <button type="button" class="btn btn-sm btn-danger" id="pdf-hist-batch-del" disabled>🗑️ 批量删除</button>
+              </div>
+            </div>
             <div id="pdf-history-list">
               <div style="font-size:12px;color:var(--color-text-muted)">暂无处理记录</div>
             </div>
@@ -149,6 +168,11 @@ export function register(uiCtx) {
     const resultPanelEl = container.querySelector("#pdf-result-panel");
     const historyListEl = container.querySelector("#pdf-history-list");
     const clearHistBtn = container.querySelector("#pdf-clear-history-btn");
+    const histQEl = container.querySelector("#pdf-hist-q");
+    const histToolEl = container.querySelector("#pdf-hist-tool");
+    const histSelAllEl = container.querySelector("#pdf-hist-sel-all");
+    const histSelCountEl = container.querySelector("#pdf-hist-sel-count");
+    const histBatchDelBtn = container.querySelector("#pdf-hist-batch-del");
 
     function paintCategoryAndTools() {
       catTabsEl.innerHTML = TOOL_CATEGORIES.map(
@@ -314,11 +338,11 @@ export function register(uiCtx) {
         .join("");
 
       inspectStageEl.innerHTML = `
-        <div style="margin-top:12px;padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface)">
+        <div style="margin-top:12px;padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg-secondary)">
           <div style="font-size:12.5px;font-weight:600">文档体检：${esc(inspectedInfo.filename)} · 共 ${inspectedInfo.page_count} 页 · ${fmtBytes(inspectedInfo.size_bytes)}${inspectedInfo.is_encrypted ? " · 🔐 已加密" : ""}</div>
           ${tocHtml}
           <div class="pdf-viewer-stage">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
               <button type="button" class="btn btn-sm" id="pdf-vp-prev">◀ 上一页</button>
               <span id="pdf-viewer-ind" style="font-size:12px;color:var(--color-text-secondary)">点击缩略图或翻页高清查看</span>
               <button type="button" class="btn btn-sm" id="pdf-vp-next">下一页 ▶</button>
@@ -533,7 +557,7 @@ export function register(uiCtx) {
         case "sign":
           html += `
             <div class="form-group">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
                 <label class="form-label" style="margin:0">手写签名画板（可选，留空则使用文字印章）</label>
                 <button type="button" class="btn btn-sm" id="pdf-sign-clear">清空画板</button>
               </div>
@@ -635,8 +659,8 @@ export function register(uiCtx) {
           bodyHtml: items.length
             ? items
                 .map(
-                  (it) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--color-border)">
-                    <span><span class="badge">${esc(it.badge)}</span> ${esc(it.title)}</span>
+                  (it) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--color-border)">
+                    <span style="min-width:0;flex:1;word-break:break-word"><span class="badge">${esc(it.badge)}</span> ${esc(it.title)}</span>
                     <button type="button" class="btn btn-sm btn-primary" data-pick-src="${esc(it.type)}:${esc(it.id)}">导入</button>
                   </div>`
                 )
@@ -647,12 +671,16 @@ export function register(uiCtx) {
             box.querySelector("#pdf-v-close").onclick = close;
             box.querySelectorAll("[data-pick-src]").forEach((b) => {
               b.onclick = async () => {
-                const [et, eid] = b.dataset.pickSrc.split(":");
-                const docData = await uiCtx.api.get(`vault-source/${et}/${eid}`);
-                container.querySelector("#pdf-t2p-title").value = docData.title || "工作文档";
-                container.querySelector("#pdf-t2p-content").value = docData.content || "";
-                close();
-                uiCtx.showToast("已导入正文内容", "success");
+                try {
+                  const [et, eid] = b.dataset.pickSrc.split(":");
+                  const docData = await uiCtx.api.get(`vault-source/${et}/${eid}`);
+                  container.querySelector("#pdf-t2p-title").value = docData.title || "工作文档";
+                  container.querySelector("#pdf-t2p-content").value = docData.content || "";
+                  close();
+                  uiCtx.showToast("已导入正文内容", "success");
+                } catch (err) {
+                  uiCtx.showToast(err.message || "导入失败", "error");
+                }
               };
             });
           },
@@ -726,24 +754,41 @@ export function register(uiCtx) {
       resultPanelEl.querySelector("#pdf-res-save-rec")?.addEventListener("click", () => doArchive("record"));
     }
 
+    function syncHistBatchUi() {
+      const visibleIds = historyItems.map((h) => h.job_id);
+      const checkedVisible = visibleIds.filter((id) => selectedHistIds.has(id)).length;
+      if (histSelCountEl) histSelCountEl.textContent = `已选 ${selectedHistIds.size}`;
+      if (histBatchDelBtn) histBatchDelBtn.disabled = selectedHistIds.size === 0;
+      if (histSelAllEl) {
+        histSelAllEl.checked = visibleIds.length > 0 && checkedVisible === visibleIds.length;
+        histSelAllEl.indeterminate = checkedVisible > 0 && checkedVisible < visibleIds.length;
+      }
+    }
+
     async function refreshHistory() {
       try {
-        const res = await uiCtx.api.get("history");
+        const qs = new URLSearchParams();
+        if (histFilterQ) qs.set("q", histFilterQ);
+        if (histFilterTool) qs.set("tool", histFilterTool);
+        const qStr = qs.toString();
+        const res = await uiCtx.api.get(qStr ? `history?${qStr}` : "history");
         historyItems = res.items || [];
-        clearHistBtn.disabled = historyItems.length === 0;
+        clearHistBtn.disabled = historyItems.length === 0 && !histFilterQ && !histFilterTool;
         if (!historyItems.length) {
-          historyListEl.innerHTML = `<div style="font-size:12px;color:var(--color-text-muted)">暂无处理记录</div>`;
+          historyListEl.innerHTML = `<div style="font-size:12px;color:var(--color-text-muted)">${histFilterQ || histFilterTool ? "无匹配处理记录" : "暂无处理记录"}</div>`;
+          syncHistBatchUi();
           return;
         }
         historyListEl.innerHTML = historyItems
           .map(
             (h) => `
             <div class="pdf-history-item ${currentResult?.job_id === h.job_id ? "active" : ""}" data-hjob="${esc(h.job_id)}">
+              <input type="checkbox" class="pdf-hist-cb" data-hcb="${esc(h.job_id)}" ${selectedHistIds.has(h.job_id) ? "checked" : ""} aria-label="选择 ${esc(h.title || h.filename)}" />
               <div style="min-width:0;flex:1">
                 <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.title || h.filename)}</div>
                 <div style="font-size:11px;color:var(--color-text-muted)">${fmtBytes(h.size_bytes)} · ${esc(uiCtx.formatTimeShort(h.created_at))}</div>
               </div>
-              <div style="display:flex;gap:4px">
+              <div style="display:flex;gap:4px;flex-shrink:0">
                 <button type="button" class="btn btn-sm" data-hdl="${esc(h.job_id)}">⬇️</button>
                 <button type="button" class="btn btn-sm btn-danger" data-hdel="${esc(h.job_id)}">✕</button>
               </div>
@@ -751,6 +796,14 @@ export function register(uiCtx) {
           )
           .join("");
 
+        historyListEl.querySelectorAll(".pdf-hist-cb").forEach((cb) => {
+          cb.onclick = (e) => e.stopPropagation();
+          cb.onchange = () => {
+            if (cb.checked) selectedHistIds.add(cb.dataset.hcb);
+            else selectedHistIds.delete(cb.dataset.hcb);
+            syncHistBatchUi();
+          };
+        });
         historyListEl.querySelectorAll("[data-hdl]").forEach((b) => {
           b.onclick = (e) => {
             e.stopPropagation();
@@ -762,12 +815,28 @@ export function register(uiCtx) {
           b.onclick = async (e) => {
             e.stopPropagation();
             const jid = b.dataset.hdel;
-            await uiCtx.api.del(`history/${encodeURIComponent(jid)}`);
-            if (currentResult?.job_id === jid) paintResult(null);
-            await refreshHistory();
+            const ok = await uiCtx.confirmDialog({
+              title: "删除产出记录",
+              message: "确认删除该条 PDF 处理记录及输出文件？",
+              confirmText: "确认删除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(jid)}`);
+              selectedHistIds.delete(jid);
+              if (currentResult?.job_id === jid) paintResult(null);
+              await refreshHistory();
+              uiCtx.showToast("已删除处理记录", "success");
+            } catch (err) {
+              uiCtx.showToast(err.message || "删除失败", "error");
+            }
           };
         });
-      } catch (_) {}
+        syncHistBatchUi();
+      } catch (err) {
+        uiCtx.showToast(err.message || "加载处理历史失败", "error");
+      }
     }
 
     runBtn.onclick = async () => {
@@ -942,6 +1011,44 @@ export function register(uiCtx) {
       paintFileList();
     };
 
+    histQEl.oninput = () => {
+      histFilterQ = histQEl.value.trim();
+      refreshHistory();
+    };
+    histToolEl.onchange = () => {
+      histFilterTool = histToolEl.value;
+      refreshHistory();
+    };
+    histSelAllEl.onchange = () => {
+      historyItems.forEach((h) => {
+        if (histSelAllEl.checked) selectedHistIds.add(h.job_id);
+        else selectedHistIds.delete(h.job_id);
+      });
+      refreshHistory();
+    };
+    histBatchDelBtn.onclick = async () => {
+      const ids = Array.from(selectedHistIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除产出记录",
+        message: `确认永久删除选中的 ${ids.length} 条 PDF 处理记录？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      histBatchDelBtn.disabled = true;
+      try {
+        await uiCtx.api.post("history/batch", { action: "delete", job_ids: ids });
+        if (currentResult && ids.includes(currentResult.job_id)) paintResult(null);
+        ids.forEach((id) => selectedHistIds.delete(id));
+        uiCtx.showToast("已批量删除选中记录", "success");
+        await refreshHistory();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+        syncHistBatchUi();
+      }
+    };
+
     clearHistBtn.onclick = async () => {
       const ok = await uiCtx.confirmDialog({
         title: "清空 PDF 产出历史",
@@ -949,10 +1056,15 @@ export function register(uiCtx) {
         confirmText: "确认清空",
       });
       if (!ok) return;
-      await uiCtx.api.del("history");
-      paintResult(null);
-      await refreshHistory();
-      uiCtx.showToast("已清空历史记录", "info");
+      try {
+        await uiCtx.api.del("history");
+        selectedHistIds.clear();
+        paintResult(null);
+        await refreshHistory();
+        uiCtx.showToast("已清空历史记录", "info");
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空失败", "error");
+      }
     };
 
     container.querySelector("#pdf-settings-btn").onclick = () => {

@@ -99,7 +99,66 @@ def test_event_bus_and_workflow_pipelines_plugin(client: TestClient, auth_header
     ev = client.get("/api/v1/plugins/workflow-pipelines/events", headers=auth_headers)
     assert ev.status_code == 200 and len(ev.json()["data"]["items"]) >= 1
 
+    # Edit custom pipeline (name, trigger_topic, keyword_filter, action_type, action_config, enabled)
+    edited = client.patch(
+        f"/api/v1/plugins/workflow-pipelines/pipelines/{pid}",
+        headers=auth_headers,
+        json={
+            "name": "上线发布单复盘知识沉淀",
+            "trigger_topic": "task.completed",
+            "keyword_filter": "发布复盘",
+            "action_type": "create_knowledge",
+            "action_config": {"title_prefix": "[复盘] ", "type": "article"},
+            "enabled": False,
+        },
+    )
+    assert edited.status_code == 200
+    edata = edited.json()["data"]
+    assert edata["name"] == "上线发布单复盘知识沉淀"
+    assert edata["trigger_topic"] == "task.completed"
+    assert edata["keyword_filter"] == "发布复盘"
+    assert edata["action_type"] == "create_knowledge"
+    assert edata["action_config"]["type"] == "article"
+    assert edata["enabled"] is False
+
+    # Filter & search pipelines
+    flt_q = client.get("/api/v1/plugins/workflow-pipelines/pipelines?q=复盘知识", headers=auth_headers)
+    assert flt_q.status_code == 200
+    assert any(x["id"] == pid for x in flt_q.json()["data"]["items"])
+
+    flt_en = client.get("/api/v1/plugins/workflow-pipelines/pipelines?enabled=enabled&kind=custom", headers=auth_headers)
+    assert flt_en.status_code == 200
+    assert all(x["id"] != pid for x in flt_en.json()["data"]["items"])
+
+    flt_act = client.get(
+        "/api/v1/plugins/workflow-pipelines/pipelines?trigger_topic=task.completed&action_type=create_knowledge&kind=custom",
+        headers=auth_headers,
+    )
+    assert flt_act.status_code == 200
+    assert [x["id"] for x in flt_act.json()["data"]["items"]] == [pid]
+
+    # Batch enable -> disable -> delete
+    b_en = client.post(
+        "/api/v1/plugins/workflow-pipelines/pipelines/batch",
+        headers=auth_headers,
+        json={"action": "enable", "pipeline_ids": [pid]},
+    )
+    assert b_en.status_code == 200 and b_en.json()["data"]["affected_count"] == 1
+
+    b_dis = client.post(
+        "/api/v1/plugins/workflow-pipelines/pipelines/batch",
+        headers=auth_headers,
+        json={"action": "disable", "pipeline_ids": [pid]},
+    )
+    assert b_dis.status_code == 200 and b_dis.json()["data"]["affected_count"] == 1
+
     # Cleanup
     for tid in created_task_ids:
         assert client.delete(f"/api/v1/tasks/{tid}", headers=auth_headers).status_code == 200
-    assert client.delete(f"/api/v1/plugins/workflow-pipelines/pipelines/{pid}", headers=auth_headers).status_code == 200
+    b_del = client.post(
+        "/api/v1/plugins/workflow-pipelines/pipelines/batch",
+        headers=auth_headers,
+        json={"action": "delete", "pipeline_ids": [pid]},
+    )
+    assert b_del.status_code == 200 and b_del.json()["data"]["affected_count"] == 1
+    assert client.delete(f"/api/v1/plugins/workflow-pipelines/pipelines/{pid}", headers=auth_headers).status_code == 404

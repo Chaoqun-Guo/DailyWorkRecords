@@ -75,6 +75,19 @@ class ExcerptCreateRequest(BaseModel):
     save_to: ExcerptSaveTarget = "none"
 
 
+class ExcerptUpdateRequest(BaseModel):
+    chapter: str | None = Field(default=None, max_length=120)
+    page_ref: str | None = Field(default=None, max_length=60)
+    quote: str | None = Field(default=None, max_length=4000)
+    thought: str | None = Field(default=None, max_length=4000)
+
+
+class BookBatchRequest(BaseModel):
+    action: Literal["status", "delete"]
+    book_ids: list[str] = Field(..., min_length=1)
+    status: BookStatus | None = None
+
+
 class DigestRequest(BaseModel):
     use_ai: bool = True
     save_to_knowledge: bool = False
@@ -560,6 +573,32 @@ def register(ctx: PluginContext) -> None:
 
         return ok_response({"item": _enrich_book(ctx, updated)}, message="书目已更新")
 
+    @router.post("/books/batch")
+    def batch_books(req: BookBatchRequest) -> dict[str, Any]:
+        id_set = {x.strip() for x in req.book_ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一本书目", status_code=400)
+        ts = now_iso(ctx.settings.tz)
+        affected = 0
+        with _LOCK:
+            store = _load_store(ctx)
+            books = store["books"]
+            if req.action == "status":
+                if not req.status:
+                    raise AppError("E-3001", "批量更新需指定阅读状态", status_code=400)
+                for b in books:
+                    if b.get("id") in id_set:
+                        b["status"] = req.status
+                        b["updated_at"] = ts
+                        affected += 1
+            else:
+                before = len(books)
+                store["books"] = [b for b in books if b.get("id") not in id_set]
+                affected = before - len(store["books"])
+            if affected > 0:
+                _save_store(ctx, store)
+        return ok_response({"action": req.action, "affected": affected}, message=f"已批量处理 {affected} 本书目")
+
     @router.delete("/books/{book_id}")
     def delete_book(book_id: str) -> dict[str, Any]:
         with _LOCK:
@@ -650,6 +689,37 @@ def register(ctx: PluginContext) -> None:
             _save_store(ctx, store)
 
         return ok_response({"excerpt": excerpt, "item": _enrich_book(ctx, updated)}, message="摘录已保存")
+
+    @router.patch("/books/{book_id}/excerpts/{excerpt_id}")
+    def update_excerpt(book_id: str, excerpt_id: str, req: ExcerptUpdateRequest) -> dict[str, Any]:
+        clean_eid = _validate_id(excerpt_id, "excerpt_id")
+        if not clean_eid:
+            raise AppError("E-3001", "excerpt_id 不能为空", status_code=400)
+        with _LOCK:
+            store = _load_store(ctx)
+            books = store["books"]
+            idx, existing = _find_book(books, book_id)
+            excerpts = list(existing.get("excerpts") or [])
+            target = next((ex for ex in excerpts if ex.get("id") == clean_eid), None)
+            if not target:
+                raise AppError("E-2001", "书摘记录不存在", status_code=404, detail=clean_eid)
+            new_quote = req.quote.strip() if req.quote is not None else str(target.get("quote") or "")
+            new_thought = req.thought.strip() if req.thought is not None else str(target.get("thought") or "")
+            if not new_quote and not new_thought:
+                raise AppError("E-3001", "摘录原文或个人思考不能同时为空", status_code=400)
+            if req.chapter is not None:
+                target["chapter"] = req.chapter.strip()
+            if req.page_ref is not None:
+                target["page_ref"] = req.page_ref.strip()
+            target["quote"] = new_quote
+            target["thought"] = new_thought
+            target["updated_at"] = now_iso(ctx.settings.tz)
+            updated = dict(existing)
+            updated["excerpts"] = excerpts
+            updated["updated_at"] = target["updated_at"]
+            books[idx] = updated
+            _save_store(ctx, store)
+        return ok_response({"excerpt": target, "item": _enrich_book(ctx, updated)}, message="摘录已更新")
 
     @router.delete("/books/{book_id}/excerpts/{excerpt_id}")
     def delete_excerpt(book_id: str, excerpt_id: str) -> dict[str, Any]:

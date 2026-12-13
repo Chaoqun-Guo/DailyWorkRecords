@@ -1,3 +1,4 @@
+import { bindImports, recoveryReady } from "../import-recovery.js";
 import { api } from "../api.js";
 import { clearToken } from "../auth.js";
 import { bindDualVerify, confirmDialog, dualVerifyHtml, openModal } from "../components/modal.js";
@@ -987,6 +988,8 @@ function openPluginSettingsModal(plugin, onSaved) {
 export async function renderSettings(container, { query } = {}) {
   container.innerHTML = skeletonLines(6);
   try {
+    const reload = () => renderSettings(container, { query });
+    if (!await recoveryReady(container, reload)) return;
     const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
       api.get("/system/config"),
       safeGet("/system/llm-config", {
@@ -1062,14 +1065,19 @@ export async function renderSettings(container, { query } = {}) {
       <p style="font-size:13px;color:var(--color-text-secondary)">
         SQLite 大小: ${(cfg.db_size_bytes / 1024).toFixed(1)} KB · 业务文件数: ${cfg.total_files}
       </p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <button class="btn btn-primary btn-sm" id="set-zip-export">📦 导出 ZIP 备份</button>
+        <select id="set-zip-import-mode" class="select" style="width:190px;height:32px;padding:4px 8px" title="选择 ZIP 导入或快照恢复模式">
+          <option value="merge" selected>合并导入 (merge · 保留包外文件)</option>
+          <option value="replace">全量替换 (replace · 移除包外文件)</option>
+        </select>
         <label class="btn btn-sm">
           📥 导入 ZIP 恢复
           <input type="file" id="set-zip-import" accept=".zip" class="hidden" />
         </label>
         <button class="btn btn-sm" id="bk-archive-now">📦 生成本地快照</button>
       </div>
+      <div id="set-zip-import-status" role="status" style="font-size:12px;color:var(--color-text-muted);margin-bottom:10px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         <button class="btn btn-sm" id="set-rebuild">🔧 重建 SQLite 索引</button>
         <button class="btn btn-sm" id="set-integrity">🔍 数据完整性检查</button>
@@ -1350,6 +1358,8 @@ export async function renderSettings(container, { query } = {}) {
         </div>
       </div>
 
+      <button class="btn btn-sm" id="btn-recovery-refresh">刷新恢复状态</button>
+
       ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · ${syncSt.status}`, syncBodyHtml, { openSet: openModules })}
       ${renderModuleCard("backup", "💾 数据备份与恢复", `${cfg.total_files} 文件 · ${(archivesRes.items || []).length} 快照`, backupBodyHtml, { openSet: openModules })}
       ${renderModuleCard("tokens", "📥 外部采集 (API Token & Webhook)", `${(tokensRes.items || []).length} 个 Token`, tokensBodyHtml, { openSet: openModules })}
@@ -1450,26 +1460,15 @@ export async function renderSettings(container, { query } = {}) {
       showToast("ZIP 备份导出成功", "success");
     };
 
-    container.querySelector("#set-zip-import").onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const ok = await confirmDialog({
-        title: "数据恢复确认",
-        message: "导入 ZIP 将覆盖同名业务文件并自动重建 SQLite 索引，建议先导出当前备份。",
-        confirmText: "确认导入",
-        dangerLevel: "high",
-        requireWord: "RESTORE",
-      });
-      if (!ok) {
-        e.target.value = "";
-        return;
+    bindImports(container, async () => {
+      if (container.querySelector("#recovery-freeze-banner")) return reload();
+      try {
+        await refreshLookups();
+      } catch (err) {
+        showToast("关联数据刷新失败。" + escapeHtml(err.message), "error");
       }
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await api.upload("/backup/import", fd);
-      showToast(`已恢复 ${res.extracted_files} 个文件并重建索引`, "success");
-      renderSettings(container);
-    };
+      if (container.querySelector("#set-zip-import")) reload();
+    });
 
     container.querySelector("#set-rebuild").onclick = async () => {
       const ok = await confirmDialog({
@@ -1567,34 +1566,6 @@ export async function renderSettings(container, { query } = {}) {
             }
           }
         });
-    });
-
-    container.querySelectorAll("[data-restore-archive]").forEach((btn) => {
-      btn.onclick = async () => {
-        const filename = btn.dataset.restoreArchive;
-        const ok = await confirmDialog({
-          title: "高风险恢复确认",
-          message: `确定从本地快照「${filename}」恢复吗？恢复将覆盖同名业务文件并重建 SQLite 索引。`,
-          confirmText: "确认恢复",
-          dangerLevel: "high",
-          requireWord: "RESTORE",
-        });
-        if (!ok || !btn.isConnected) return;
-        await runWithGuard(btn, "恢复中…", async () => {
-          try {
-            const res = await api.post(`/backup/archives/${encodeURIComponent(filename)}/restore`);
-            if (!btn.isConnected) return;
-            await refreshLookups();
-            if (!btn.isConnected) return;
-            showToast(`已恢复 ${res.extracted_files} 个文件并重建索引`, "success");
-            renderSettings(container);
-          } catch (err) {
-            if (btn.isConnected) {
-              showToast(err.message || "恢复快照失败", "error");
-            }
-          }
-        });
-      };
     });
 
     container.querySelectorAll("[data-del-archive]").forEach((btn) => {

@@ -52,10 +52,12 @@ export function register(uiCtx) {
   async function renderSnippetVault(container) {
     let currentLang = "all";
     let searchKeyword = "";
+    let pinnedOnly = false;
     let defaultLanguage = "bash";
     let snippets = [];
     let totalAll = 0;
     let searchTimer = null;
+    const selectedIds = new Set();
     const cardVarValues = new Map(); // snippet_id -> { VAR_NAME: value }
 
     container.innerHTML = `
@@ -74,6 +76,9 @@ export function register(uiCtx) {
             class="input sv-search-input"
             placeholder="搜索标题、命令、描述或标签…"
           />
+          <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap">
+            <input type="checkbox" id="sv-pinned-only" /> 📌 仅看置顶
+          </label>
           <span class="sv-count-badge" id="sv-total-badge">共 0 条</span>
         </div>
         <div class="sv-lang-pills" id="sv-lang-pills">
@@ -84,15 +89,47 @@ export function register(uiCtx) {
         </div>
       </div>
 
+      <div class="sv-batch-bar" id="sv-batch-bar">
+        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="sv-batch-sel-all" /> 全选 (<span id="sv-batch-sel-cnt">0</span>)
+        </label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" id="sv-batch-pin" disabled>📌 批量置顶</button>
+          <button type="button" class="btn btn-sm" id="sv-batch-unpin" disabled>取消置顶</button>
+          <button type="button" class="btn btn-sm" id="sv-batch-export" disabled>📝 批量存记录</button>
+          <button type="button" class="btn btn-sm btn-danger" id="sv-batch-del" disabled>🗑️ 批量删除</button>
+        </div>
+      </div>
+
       <div id="sv-list-wrap" class="sv-grid">
         <div class="card sv-empty">加载中…</div>
       </div>
     `;
 
     const searchInput = container.querySelector("#sv-search-input");
+    const pinnedOnlyCb = container.querySelector("#sv-pinned-only");
     const totalBadge = container.querySelector("#sv-total-badge");
     const listWrap = container.querySelector("#sv-list-wrap");
     const seedBtn = container.querySelector("#sv-seed-btn");
+    const batchSelAllEl = container.querySelector("#sv-batch-sel-all");
+    const batchSelCntEl = container.querySelector("#sv-batch-sel-cnt");
+    const batchPinBtn = container.querySelector("#sv-batch-pin");
+    const batchUnpinBtn = container.querySelector("#sv-batch-unpin");
+    const batchExportBtn = container.querySelector("#sv-batch-export");
+    const batchDelBtn = container.querySelector("#sv-batch-del");
+
+    function syncSvBatchUi() {
+      const visibleIds = snippets.map((s) => s.snippet_id);
+      const checkedVis = visibleIds.filter((id) => selectedIds.has(id)).length;
+      if (batchSelCntEl) batchSelCntEl.textContent = String(selectedIds.size);
+      [batchPinBtn, batchUnpinBtn, batchExportBtn, batchDelBtn].forEach((b) => {
+        if (b) b.disabled = selectedIds.size === 0;
+      });
+      if (batchSelAllEl) {
+        batchSelAllEl.checked = visibleIds.length > 0 && checkedVis === visibleIds.length;
+        batchSelAllEl.indeterminate = checkedVis > 0 && checkedVis < visibleIds.length;
+      }
+    }
     const newBtn = container.querySelector("#sv-new-btn");
 
     function openSnippetModal(existing = null) {
@@ -259,6 +296,7 @@ export function register(uiCtx) {
             <article class="card sv-card ${item.pinned ? "sv-card-pinned" : ""}" data-card-id="${uiCtx.escapeHtml(sid)}">
               <div class="sv-card-header">
                 <div class="sv-card-title-row">
+                  <input type="checkbox" class="sv-card-cb" data-sv-cb="${uiCtx.escapeHtml(sid)}" ${selectedIds.has(sid) ? "checked" : ""} aria-label="选择 ${uiCtx.escapeHtml(item.title)}" />
                   <button
                     type="button"
                     class="sv-pin-btn ${item.pinned ? "is-pinned" : ""}"
@@ -295,6 +333,14 @@ export function register(uiCtx) {
           `;
         })
         .join("");
+
+      listWrap.querySelectorAll(".sv-card-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedIds.add(cb.dataset.svCb);
+          else selectedIds.delete(cb.dataset.svCb);
+          syncSvBatchUi();
+        };
+      });
 
       // Live variable substitution
       listWrap.querySelectorAll(".sv-var-input").forEach((inp) => {
@@ -345,7 +391,9 @@ export function register(uiCtx) {
             item.last_used_at = updated.last_used_at;
             const badge = listWrap.querySelector(`[data-use-badge="${CSS.escape(sid)}"]`);
             if (badge) badge.textContent = `已用 ${item.use_count} 次`;
-          } catch (_) {}
+          } catch (err) {
+            uiCtx.showToast(err.message || "记录使用次数失败", "warning");
+          }
           uiCtx.showToast("已复制到剪贴板", "success");
         };
       });
@@ -405,6 +453,7 @@ export function register(uiCtx) {
       const params = new URLSearchParams();
       if (searchKeyword.trim()) params.set("q", searchKeyword.trim());
       if (currentLang && currentLang !== "all") params.set("lang", currentLang);
+      if (pinnedOnly) params.set("pinned_only", "true");
       const qs = params.toString();
       try {
         const res = await uiCtx.api.get(qs ? `snippets?${qs}` : "snippets");
@@ -412,10 +461,50 @@ export function register(uiCtx) {
         totalAll = Number(res.total_all ?? snippets.length);
         defaultLanguage = res.default_language || "bash";
         renderCards();
+        syncSvBatchUi();
       } catch (err) {
         listWrap.innerHTML = `<div class="card" style="color:var(--color-danger)">${uiCtx.escapeHtml(err.message || "加载失败")}</div>`;
       }
     }
+
+    pinnedOnlyCb.onchange = () => {
+      pinnedOnly = pinnedOnlyCb.checked;
+      fetchAndRender();
+    };
+    batchSelAllEl.onchange = () => {
+      snippets.forEach((s) => {
+        if (batchSelAllEl.checked) selectedIds.add(s.snippet_id);
+        else selectedIds.delete(s.snippet_id);
+      });
+      renderCards();
+      syncSvBatchUi();
+    };
+    const runSvBatch = async (action) => {
+      const ids = Array.from(selectedIds);
+      if (!ids.length) return;
+      if (action === "delete") {
+        const ok = await uiCtx.confirmDialog({
+          title: "批量删除代码片段",
+          message: `确认永久删除选中的 ${ids.length} 个代码片段？`,
+          confirmText: `确认删除 (${ids.length})`,
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+      }
+      try {
+        const res = await uiCtx.api.post("snippets/batch", { action, snippet_ids: ids });
+        if (action === "delete") ids.forEach((id) => selectedIds.delete(id));
+        if (action === "export_record") await uiCtx.refreshLookups?.();
+        uiCtx.showToast(res.message || "批量操作完成", "success");
+        await fetchAndRender();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量操作失败", "error");
+      }
+    };
+    batchPinBtn.onclick = () => runSvBatch("pin");
+    batchUnpinBtn.onclick = () => runSvBatch("unpin");
+    batchExportBtn.onclick = () => runSvBatch("export_record");
+    batchDelBtn.onclick = () => runSvBatch("delete");
 
     container.querySelectorAll("#sv-lang-pills [data-lang]").forEach((btn) => {
       btn.onclick = () => {

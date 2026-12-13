@@ -120,6 +120,18 @@ export function register(uiCtx) {
             <span>🗂 最近 OCR 记录</span>
             <button class="btn btn-sm btn-danger" id="oc-clear-history">清空历史</button>
           </h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">
+            <input id="oc-hist-q" class="input" placeholder="筛选 OCR 标题…" style="flex:1;min-width:130px" />
+            <select id="oc-hist-target" class="select" style="width:105px">
+              <option value="">全部目标</option>
+              <option value="record">工作记录</option>
+              <option value="knowledge">知识库</option>
+            </select>
+            <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+              <input type="checkbox" id="oc-hist-select-all" /> 全选
+            </label>
+            <button type="button" class="btn btn-sm btn-danger hidden" id="oc-hist-batch-del">🗑 批量删 (<span id="oc-hist-sel-count">0</span>)</button>
+          </div>
           <div id="oc-history-list"><div style="color:var(--color-text-muted);font-size:13px">加载中…</div></div>
         </div>
       </div>
@@ -203,24 +215,54 @@ export function register(uiCtx) {
       rstatWrap.classList.toggle("hidden", targetSel.value !== "knowledge");
     };
 
+    const selectedOcrIds = new Set();
+    let ocHistoryItems = [];
+    const ocHistQ = container.querySelector("#oc-hist-q");
+    const ocHistTarget = container.querySelector("#oc-hist-target");
+    const ocSelAll = container.querySelector("#oc-hist-select-all");
+    const ocBatchDel = container.querySelector("#oc-hist-batch-del");
+    const ocSelCount = container.querySelector("#oc-hist-sel-count");
+
+    function updateOcBatchBar() {
+      const visibleIds = ocHistoryItems.map((it) => it.item_id).filter(Boolean);
+      for (const id of Array.from(selectedOcrIds)) {
+        if (!visibleIds.includes(id)) selectedOcrIds.delete(id);
+      }
+      const n = selectedOcrIds.size;
+      if (ocSelCount) ocSelCount.textContent = String(n);
+      if (ocBatchDel) ocBatchDel.classList.toggle("hidden", n === 0);
+      if (ocSelAll) ocSelAll.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedOcrIds.has(id));
+    }
+
     async function loadHistory() {
       const box = container.querySelector("#oc-history-list");
       try {
-        const res = await uiCtx.api.get("history");
+        const params = new URLSearchParams();
+        const q = (ocHistQ?.value || "").trim();
+        const target = (ocHistTarget?.value || "").trim();
+        if (q) params.set("q", q);
+        if (target) params.set("target", target);
+        const qs = params.toString();
+        const res = await uiCtx.api.get(qs ? `history?${qs}` : "history");
         const items = res.items || [];
+        ocHistoryItems = items;
+        updateOcBatchBar();
         if (!items.length) {
-          box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无 OCR 保存记录</div>`;
+          box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">暂无匹配的 OCR 保存记录</div>`;
           return;
         }
         box.innerHTML = items
           .map(
             (it) => `
           <div class="ocr-history-item">
-            <div style="min-width:0;flex:1">
-              <a href="${uiCtx.escapeHtml(it.href || "#/notes")}" style="font-weight:600;display:block;word-break:break-word">${uiCtx.escapeHtml(it.title)}</a>
-              <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">
-                <span class="badge">${it.target === "knowledge" ? "知识库" : "工作记录"}</span>
-                ${uiCtx.escapeHtml(uiCtx.formatTimeShort(it.created_at))}
+            <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1">
+              <input type="checkbox" class="oc-hist-cb" data-id="${uiCtx.escapeHtml(it.item_id)}" ${selectedOcrIds.has(it.item_id) ? "checked" : ""} style="margin-top:3px" />
+              <div style="min-width:0;flex:1">
+                <a href="${uiCtx.escapeHtml(it.href || "#/notes")}" style="font-weight:600;display:block;word-break:break-word">${uiCtx.escapeHtml(it.title)}</a>
+                <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">
+                  <span class="badge">${it.target === "knowledge" ? "知识库" : "工作记录"}</span>
+                  ${uiCtx.escapeHtml(uiCtx.formatTimeShort(it.created_at))}
+                </div>
               </div>
             </div>
             <button class="btn btn-sm btn-danger" data-del-item="${uiCtx.escapeHtml(it.item_id)}">移除</button>
@@ -228,16 +270,73 @@ export function register(uiCtx) {
           )
           .join("");
 
+        box.querySelectorAll(".oc-hist-cb").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedOcrIds.add(cb.dataset.id);
+            else selectedOcrIds.delete(cb.dataset.id);
+            updateOcBatchBar();
+          };
+        });
+
         box.querySelectorAll("[data-del-item]").forEach((btn) => {
           btn.onclick = async () => {
-            await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.delItem)}`);
-            uiCtx.showToast("已移除历史条目", "info");
-            loadHistory();
+            const ok = await uiCtx.confirmDialog({
+              title: "移除 OCR 历史",
+              message: "确定从历史中移除该条记录？（不会删除已保存到系统的笔记或附件）",
+              confirmText: "移除",
+              dangerLevel: "medium",
+            });
+            if (!ok) return;
+            try {
+              await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.delItem)}`);
+              selectedOcrIds.delete(btn.dataset.delItem);
+              uiCtx.showToast("已移除历史条目", "info");
+              await loadHistory();
+            } catch (err) {
+              uiCtx.showToast(err.message || "移除失败", "error");
+            }
           };
         });
       } catch (err) {
         box.innerHTML = `<div style="color:var(--color-danger);font-size:12px">${uiCtx.escapeHtml(err.message)}</div>`;
       }
+    }
+
+    if (ocHistQ) {
+      let ocTimer = null;
+      ocHistQ.oninput = () => {
+        clearTimeout(ocTimer);
+        ocTimer = setTimeout(() => loadHistory(), 220);
+      };
+    }
+    if (ocHistTarget) ocHistTarget.onchange = () => loadHistory();
+    if (ocSelAll) {
+      ocSelAll.onchange = () => {
+        if (ocSelAll.checked) ocHistoryItems.forEach((it) => it.item_id && selectedOcrIds.add(it.item_id));
+        else selectedOcrIds.clear();
+        loadHistory();
+      };
+    }
+    if (ocBatchDel) {
+      ocBatchDel.onclick = async () => {
+        const ids = Array.from(selectedOcrIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量移除 OCR 历史",
+          message: `确定移除选中的 ${ids.length} 条 OCR 历史记录？`,
+          confirmText: "移除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", item_ids: ids });
+          selectedOcrIds.clear();
+          uiCtx.showToast(`已移除 ${ids.length} 条历史记录`, "success");
+          await loadHistory();
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量移除失败", "error");
+        }
+      };
     }
 
     container.querySelector("#oc-extract-btn").onclick = async () => {
@@ -351,9 +450,14 @@ export function register(uiCtx) {
         confirmText: "确认清空",
       });
       if (!ok) return;
-      await uiCtx.api.del("history");
-      uiCtx.showToast("OCR 历史已清空", "info");
-      loadHistory();
+      try {
+        await uiCtx.api.del("history");
+        selectedOcrIds.clear();
+        uiCtx.showToast("OCR 历史已清空", "info");
+        await loadHistory();
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空失败", "error");
+      }
     };
 
     await loadHistory();

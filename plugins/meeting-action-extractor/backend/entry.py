@@ -7,7 +7,7 @@ import re
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Query
 from pydantic import BaseModel, Field
@@ -87,6 +87,18 @@ class CommitRequest(BaseModel):
     save_record: bool = True
     create_tasks: bool = True
     create_problems: bool = True
+
+
+class HistoryPatchRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    meeting_date: str | None = None
+    attendees: str | None = None
+    summary_preview: str | None = None
+
+
+class HistoryBatchRequest(BaseModel):
+    entry_ids: list[str] = Field(..., min_length=1)
+    action: Literal["delete"] = "delete"
 
 
 def _validate_date_or_default(raw_date: str | None, default_date: str) -> str:
@@ -782,6 +794,7 @@ def register(ctx: PluginContext) -> None:
     def list_history(
         page: int = Query(1, ge=1),
         page_size: int = Query(10, ge=1, le=100),
+        q: str = Query(default=""),
     ) -> dict[str, Any]:
         with _LOCK:
             raw_items = _load_history(ctx)
@@ -808,10 +821,72 @@ def register(ctx: PluginContext) -> None:
                 if not str(it.get("record_id") or "").strip() or it.get("entry_id") in active_rec_ids
             ]
 
+        kw = q.strip().lower()
+        if kw:
+            active_items = [
+                it
+                for it in active_items
+                if kw in str(it.get("title") or "").lower()
+                or kw in str(it.get("attendees") or "").lower()
+                or kw in str(it.get("meeting_date") or "").lower()
+                or kw in str(it.get("summary_preview") or "").lower()
+            ]
+
         total = len(active_items)
         start = (page - 1) * page_size
         page_items = active_items[start : start + page_size]
         return ok_response(paginated_data(page_items, total, page, page_size))
+
+    @router.patch("/history/{entry_id}")
+    def update_history(entry_id: str, body: HistoryPatchRequest) -> dict[str, Any]:
+        clean_id = (entry_id or "").strip()
+        if not clean_id or "/" in clean_id or "\\" in clean_id or ".." in clean_id:
+            raise AppError("E-3001", "非法的历史记录 ID", status_code=400)
+
+        with _LOCK:
+            items = _load_history(ctx)
+            target = next((it for it in items if it.get("entry_id") == clean_id), None)
+            if target is None:
+                raise AppError("E-2001", "提取历史记录不存在", status_code=404, detail=clean_id)
+
+            if body.title is not None:
+                new_title = body.title.strip()
+                if not new_title:
+                    raise AppError("E-3001", "会议标题不能为空", status_code=400)
+                target["title"] = new_title[:200]
+            if body.meeting_date is not None:
+                md = body.meeting_date.strip()
+                if md:
+                    target["meeting_date"] = _validate_date_or_default(md, target.get("meeting_date") or today_str(ctx.settings.tz))
+            if body.attendees is not None:
+                target["attendees"] = body.attendees.strip()
+            if body.summary_preview is not None:
+                target["summary_preview"] = body.summary_preview.strip()[:240]
+
+            _save_history(ctx, items)
+
+        return ok_response(target, message="已更新历史记录")
+
+    @router.post("/history/batch")
+    def batch_history(body: HistoryBatchRequest) -> dict[str, Any]:
+        req_ids = [eid.strip() for eid in body.entry_ids if eid and eid.strip()]
+        if not req_ids:
+            raise AppError("E-3001", "请至少选择一条历史记录", status_code=400)
+        for eid in req_ids:
+            if "/" in eid or "\\" in eid or ".." in eid:
+                raise AppError("E-3001", "包含非法的历史记录 ID", status_code=400)
+
+        target_set = set(req_ids)
+        with _LOCK:
+            items = _load_history(ctx)
+            removed_ids = [it.get("entry_id") for it in items if it.get("entry_id") in target_set]
+            kept = [it for it in items if it.get("entry_id") not in target_set]
+            _save_history(ctx, kept)
+
+        return ok_response(
+            {"deleted_count": len(removed_ids), "entry_ids": removed_ids},
+            message=f"已批量删除 {len(removed_ids)} 条历史记录",
+        )
 
     @router.delete("/history/{entry_id}")
     def delete_history(entry_id: str) -> dict[str, Any]:

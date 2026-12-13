@@ -12,10 +12,16 @@
   align-items: start;
 }
 
+.clipper-layout > div,
+.clipper-layout > .card {
+  min-width: 0;
+}
+
 .clipper-history-item {
   padding: 10px 0;
   border-bottom: 1px solid var(--color-border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import difflib
+import fcntl
 import hashlib
 import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
+import threading
+from typing import Any, Iterator
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -26,14 +29,19 @@ from app.utils.time_utils import now_dt, now_iso
 
 logger = logging.getLogger("worklog.services.sync")
 
-_CRED_MASK_RE = re.compile(r"(pass|password|token|secret)=([^\s&]+)", re.IGNORECASE)
+_CRED_MASK_RE = re.compile(r"(pass|password|token|secret|user)=([^\s&]+)", re.IGNORECASE)
 _CONFLICT_RE = re.compile(r"\.conflict-\d+")
+_IN_PROC_SYNC_LOCK = threading.Lock()
 
 
 def _redact_line(line: str, settings: Settings) -> str:
     redacted = _CRED_MASK_RE.sub(r"\1=***", line)
     if settings.webdav_pass:
         redacted = redacted.replace(settings.webdav_pass, "***")
+    if settings.webdav_user:
+        redacted = redacted.replace(settings.webdav_user, "***")
+    if settings.llm_api_key:
+        redacted = redacted.replace(settings.llm_api_key, "***")
     return redacted
 
 
@@ -82,6 +90,79 @@ class SyncService:
         self.db = db
         self.settings = settings
 
+    def _lock_path(self) -> Path:
+        self.settings.logs_path.mkdir(parents=True, exist_ok=True)
+        return self.settings.logs_path / "sync.lock"
+
+    def _is_sync_lock_held(self) -> bool:
+        if _IN_PROC_SYNC_LOCK.locked():
+            return True
+        lock_file = self._lock_path()
+        try:
+            with lock_file.open("a+", encoding="utf-8") as fh:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    return False
+                except BlockingIOError:
+                    return True
+        except OSError:
+            return False
+
+    @contextmanager
+    def _sync_lock(self, holder: str = "backend-sync") -> Iterator[None]:
+        """Acquire both in-process and cross-process flock mutex shared with sync.sh."""
+        lock_file = self._lock_path()
+        meta_file = Path(f"{lock_file}.meta")
+        if not _IN_PROC_SYNC_LOCK.acquire(blocking=False):
+            raise AppError(
+                "E-4007",
+                "同步锁已被占用，当前存在并发同步或合并任务正在运行",
+                status_code=409,
+            )
+        fh = None
+        locked = False
+        try:
+            fh = lock_file.open("a+", encoding="utf-8")
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except BlockingIOError as exc:
+                raise AppError(
+                    "E-4007",
+                    "跨进程同步锁已被占用，已有同步任务正在运行",
+                    status_code=409,
+                ) from exc
+            try:
+                meta_file.write_text(
+                    json.dumps(
+                        {"holder": holder, "acquired_at": now_iso(self.settings.tz)},
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            yield
+        finally:
+            try:
+                if meta_file.exists():
+                    meta_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if fh is not None:
+                try:
+                    if locked:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError as exc:
+                    logger.warning(
+                        "Failed to unlock sync.lock cleanly",
+                        extra={"data": {"error": str(exc)}},
+                    )
+                finally:
+                    fh.close()
+            _IN_PROC_SYNC_LOCK.release()
+
     def _read_sync_state_file(self) -> dict[str, Any] | None:
         state_file = self.settings.logs_path / "sync-state.json"
         if not state_file.is_file():
@@ -116,18 +197,54 @@ class SyncService:
             "last_sync_at": chosen.get("last_sync_at") if chosen else None,
             "status": chosen.get("status", "idle") if chosen else "idle",
             "error_message": chosen.get("error_message", "") if chosen else "",
+            "error_code": chosen.get("error_code", "") if chosen else "",
             "files_synced": chosen.get("files_synced", 0) if chosen else 0,
             "files_failed": chosen.get("files_failed", 0) if chosen else 0,
+            "files_skipped": chosen.get("files_skipped", 0) if chosen else 0,
             "duration_ms": chosen.get("duration_ms", 0) if chosen else 0,
+            "started_at": chosen.get("started_at") if chosen else None,
+            "finished_at": chosen.get("finished_at") if chosen else None,
+            "exit_code": chosen.get("exit_code") if chosen else None,
+            "command_summary": chosen.get("command_summary", "") if chosen else "",
+            "source_files_before": chosen.get("source_files_before") if chosen else None,
+            "remote_files_before": chosen.get("remote_files_before") if chosen else None,
+            "remote_files_after": chosen.get("remote_files_after") if chosen else None,
+            "lock_acquired": chosen.get("lock_acquired") if chosen else None,
+            "checks_passed": chosen.get("checks_passed") if chosen else None,
+            "lock_active": self._is_sync_lock_held(),
         }
 
     def trigger_sync(self) -> dict[str, Any]:
-        ts = now_iso(self.settings.tz)
-        if not self.settings.sync_enabled or not self.settings.webdav_url:
+        with self.db.maintenance_gate.writer_guard("sync.trigger_sync"):
+            ts = now_iso(self.settings.tz)
+            if not self.settings.sync_enabled or not self.settings.webdav_url:
+                row = {
+                    "last_sync_at": ts,
+                    "status": "idle",
+                    "error_message": "SYNC_ENABLED 为 false 或未配置 WEBDAV_URL，已跳过远端同步",
+                    "files_synced": 0,
+                    "files_failed": 0,
+                    "duration_ms": 0,
+                    "created_at": ts,
+                }
+                with self.db.transaction() as conn:
+                    SyncRepo.insert(conn, row)
+                return row
+
+            if self._is_sync_lock_held():
+                raise AppError(
+                    "E-4007",
+                    "当前已有同步或拉取合并任务正在执行，请勿并发触发",
+                    status_code=409,
+                )
+
+            # Signal sync container via shared logs/sync.trigger
+            trigger_file = self.settings.logs_path / "sync.trigger"
+            atomic_write_text(trigger_file, ts)
             row = {
                 "last_sync_at": ts,
-                "status": "idle",
-                "error_message": "SYNC_ENABLED 为 false 或未配置 WEBDAV_URL，已跳过远端同步",
+                "status": "running",
+                "error_message": "已通知 sync 容器执行同步，请稍后刷新状态",
                 "files_synced": 0,
                 "files_failed": 0,
                 "duration_ms": 0,
@@ -135,24 +252,8 @@ class SyncService:
             }
             with self.db.transaction() as conn:
                 SyncRepo.insert(conn, row)
+            logger.info("Sync trigger written", extra={"data": {"trigger_file": str(trigger_file)}})
             return row
-
-        # Signal sync container via shared logs/sync.trigger
-        trigger_file = self.settings.logs_path / "sync.trigger"
-        atomic_write_text(trigger_file, ts)
-        row = {
-            "last_sync_at": ts,
-            "status": "running",
-            "error_message": "已通知 sync 容器执行同步，请稍后刷新状态",
-            "files_synced": 0,
-            "files_failed": 0,
-            "duration_ms": 0,
-            "created_at": ts,
-        }
-        with self.db.transaction() as conn:
-            SyncRepo.insert(conn, row)
-        logger.info("Sync trigger written", extra={"data": {"trigger_file": str(trigger_file)}})
-        return row
 
     def test_connection(self) -> dict[str, Any]:
         if not self.settings.webdav_url:
@@ -187,9 +288,10 @@ class SyncService:
         collected: list[str] = []
         for log_file in candidates:
             if log_file.is_file():
-                content = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                for line in content[-lines:]:
-                    collected.append(_redact_line(line, self.settings))
+                with log_file.open("r", encoding="utf-8", errors="replace") as fh:
+                    tail = deque(fh, maxlen=lines)
+                for line in tail:
+                    collected.append(_redact_line(line.rstrip("\r\n"), self.settings))
         return collected[-lines:]
 
     def list_conflicts(self) -> list[dict[str, Any]]:
@@ -222,20 +324,22 @@ class SyncService:
 
     def resolve_conflict(self, conflict_rel: str, keep: str) -> dict[str, Any]:
         root = self.settings.root_path
-        conflict_path = safe_join(root, conflict_rel)
-        if not conflict_path.is_file() or not _CONFLICT_RE.search(conflict_path.name):
-            raise AppError("E-2001", "冲突文件不存在", status_code=404, detail=conflict_rel)
+        with self.db.maintenance_gate.writer_guard("sync.resolve_conflict"):
+            with self._sync_lock("resolve-conflict"):
+                conflict_path = safe_join(root, conflict_rel)
+                if not conflict_path.is_file() or not _CONFLICT_RE.search(conflict_path.name):
+                    raise AppError("E-2001", "冲突文件不存在", status_code=404, detail=conflict_rel)
 
-        orig_name = _CONFLICT_RE.sub("", conflict_path.name)
-        orig_path = conflict_path.with_name(orig_name)
-        rebuilt = False
-        if keep == "conflict":
-            atomic_move(conflict_path, orig_path)
-            BackupService(self.db, self.settings).rebuild_index()
-            rebuilt = True
-        else:
-            conflict_path.unlink()
-        return {"resolved": conflict_rel, "kept": keep, "rebuilt": rebuilt}
+                orig_name = _CONFLICT_RE.sub("", conflict_path.name)
+                orig_path = conflict_path.with_name(orig_name)
+                rebuilt = False
+                if keep == "conflict":
+                    atomic_move(conflict_path, orig_path)
+                    BackupService(self.db, self.settings).rebuild_index()
+                    rebuilt = True
+                else:
+                    conflict_path.unlink()
+                return {"resolved": conflict_rel, "kept": keep, "rebuilt": rebuilt}
 
     def _require_webdav_enabled(self) -> str:
         if not self.settings.sync_enabled or not self.settings.webdav_url.strip():
@@ -521,94 +625,108 @@ class SyncService:
         return safe_join(root, candidate.relative_to(root).as_posix())
 
     def pull_merge(self) -> dict[str, Any]:
-        """Download remote WebDAV files and merge into local worklog with conflict copies."""
+        """Download remote WebDAV files and merge into local worklog under exclusive lock with TOCTOU checks."""
         base_url = self._require_webdav_enabled()
-        remote_files = self._list_remote_files()
-        local_files = self._list_local_files()
-        manifest = self._read_manifest()
-        manifest_files: dict[str, Any] = manifest.setdefault("files", {})
+        with self.db.maintenance_gate.writer_guard("sync.pull_merge"):
+            with self._sync_lock("pull-merge"):
+                remote_files = self._list_remote_files()
+                local_files = self._list_local_files()
+                manifest = self._read_manifest()
+                manifest_files: dict[str, Any] = manifest.setdefault("files", {})
 
-        root = self.settings.root_path
-        auth = self._webdav_auth()
+                root = self.settings.root_path
+                auth = self._webdav_auth()
 
-        pulled = 0
-        updated = 0
-        conflicted = 0
-        unchanged = 0
-        conflict_files: list[str] = []
-        completed = False
-        rebuilt = False
+                pulled = 0
+                updated = 0
+                conflicted = 0
+                unchanged = 0
+                conflict_files: list[str] = []
+                completed = False
+                rebuilt = False
 
-        try:
-            try:
-                with httpx.Client(auth=auth, follow_redirects=True, timeout=30.0) as client:
-                    for rel in sorted(remote_files):
-                        r_info = remote_files[rel]
-                        target = safe_join(root, rel)
-                        dl_url = base_url + urllib.parse.quote(rel, safe="/")
-                        resp = client.get(dl_url)
-                        if resp.status_code >= 400:
-                            raise self._webdav_error(
-                                "下载 WebDAV 文件失败", f"{rel} HTTP {resp.status_code}"
-                            )
-                        remote_bytes = resp.content
-                        remote_sha = _sha256_bytes(remote_bytes)
+                try:
+                    try:
+                        with httpx.Client(auth=auth, follow_redirects=True, timeout=30.0) as client:
+                            for rel in sorted(remote_files):
+                                r_info = remote_files[rel]
+                                target = safe_join(root, rel)
+                                dl_url = base_url + urllib.parse.quote(rel, safe="/")
+                                resp = client.get(dl_url)
+                                if resp.status_code >= 400:
+                                    raise self._webdav_error(
+                                        "下载 WebDAV 文件失败", f"{rel} HTTP {resp.status_code}"
+                                    )
+                                remote_bytes = resp.content
+                                remote_sha = _sha256_bytes(remote_bytes)
 
-                        l_info = local_files.get(rel)
-                        if l_info is None:
-                            atomic_write_bytes(target, remote_bytes)
-                            manifest_files[rel] = {
-                                "remote_etag": r_info["etag"],
-                                "remote_size": len(remote_bytes),
-                                "local_sha256": remote_sha,
-                            }
-                            pulled += 1
-                            continue
+                                l_info = local_files.get(rel)
+                                if l_info is None:
+                                    if target.is_file():
+                                        # Newly created locally during pull -> avoid silent overwrite
+                                        conflict_target = self._next_conflict_path(target)
+                                        atomic_write_bytes(conflict_target, remote_bytes)
+                                        conflict_files.append(conflict_target.relative_to(root).as_posix())
+                                        conflicted += 1
+                                    else:
+                                        atomic_write_bytes(target, remote_bytes)
+                                        manifest_files[rel] = {
+                                            "remote_etag": r_info["etag"],
+                                            "remote_size": len(remote_bytes),
+                                            "local_sha256": remote_sha,
+                                        }
+                                        pulled += 1
+                                    continue
 
-                        local_sha = l_info["sha256"]
-                        if remote_sha == local_sha:
-                            manifest_files[rel] = {
-                                "remote_etag": r_info["etag"],
-                                "remote_size": len(remote_bytes),
-                                "local_sha256": local_sha,
-                            }
-                            unchanged += 1
-                            continue
+                                local_sha = l_info["sha256"]
+                                if remote_sha == local_sha:
+                                    manifest_files[rel] = {
+                                        "remote_etag": r_info["etag"],
+                                        "remote_size": len(remote_bytes),
+                                        "local_sha256": local_sha,
+                                    }
+                                    unchanged += 1
+                                    continue
 
-                        m_entry = manifest_files.get(rel)
-                        if isinstance(m_entry, dict) and local_sha == m_entry.get("local_sha256"):
-                            atomic_write_bytes(target, remote_bytes)
-                            manifest_files[rel] = {
-                                "remote_etag": r_info["etag"],
-                                "remote_size": len(remote_bytes),
-                                "local_sha256": remote_sha,
-                            }
-                            updated += 1
-                        else:
-                            conflict_target = self._next_conflict_path(target)
-                            atomic_write_bytes(conflict_target, remote_bytes)
-                            conflict_files.append(conflict_target.relative_to(root).as_posix())
-                            conflicted += 1
-                completed = True
-            except AppError:
-                raise
-            except httpx.HTTPError as exc:
-                raise self._webdav_error("下载 WebDAV 文件失败", exc) from exc
-        finally:
-            if completed or pulled > 0 or updated > 0 or unchanged > 0:
-                self._write_manifest(manifest)
-            if pulled > 0 or updated > 0:
-                BackupService(self.db, self.settings).rebuild_index()
-                rebuilt = True
+                                m_entry = manifest_files.get(rel)
+                                live_sha = _sha256_bytes(target.read_bytes()) if target.is_file() else ""
+                                if (
+                                    isinstance(m_entry, dict)
+                                    and local_sha == m_entry.get("local_sha256")
+                                    and live_sha == local_sha
+                                ):
+                                    atomic_write_bytes(target, remote_bytes)
+                                    manifest_files[rel] = {
+                                        "remote_etag": r_info["etag"],
+                                        "remote_size": len(remote_bytes),
+                                        "local_sha256": remote_sha,
+                                    }
+                                    updated += 1
+                                else:
+                                    conflict_target = self._next_conflict_path(target)
+                                    atomic_write_bytes(conflict_target, remote_bytes)
+                                    conflict_files.append(conflict_target.relative_to(root).as_posix())
+                                    conflicted += 1
+                        completed = True
+                    except AppError:
+                        raise
+                    except httpx.HTTPError as exc:
+                        raise self._webdav_error("下载 WebDAV 文件失败", exc) from exc
+                finally:
+                    if completed or pulled > 0 or updated > 0 or unchanged > 0:
+                        self._write_manifest(manifest)
+                    if pulled > 0 or updated > 0:
+                        BackupService(self.db, self.settings).rebuild_index()
+                        rebuilt = True
 
-        return {
-            "pulled": pulled,
-            "updated": updated,
-            "conflicted": conflicted,
-            "unchanged": unchanged,
-            "rebuilt": rebuilt,
-            "conflict_files": conflict_files,
-        }
+                return {
+                    "pulled": pulled,
+                    "updated": updated,
+                    "conflicted": conflicted,
+                    "unchanged": unchanged,
+                    "rebuilt": rebuilt,
+                    "conflict_files": conflict_files,
+                }
 
     def get_conflict_diff(self, conflict_rel: str) -> dict[str, Any]:
         """Compute line-by-line diff between original file and conflict copy."""

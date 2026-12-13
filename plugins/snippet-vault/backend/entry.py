@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Body, Query
 from pydantic import BaseModel, Field
@@ -86,6 +86,11 @@ class SnippetToRecordRequest(BaseModel):
     project_id: str | None = None
 
 
+class SnippetBatchRequest(BaseModel):
+    action: Literal["pin", "unpin", "delete", "export_record"]
+    snippet_ids: list[str] = Field(..., min_length=1)
+
+
 def _snippets_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "snippets.json"
 
@@ -160,6 +165,7 @@ def register(ctx: PluginContext) -> None:
     def list_snippets(
         q: str = Query(default=""),
         lang: str = Query(default=""),
+        pinned_only: bool = Query(default=False),
     ) -> dict[str, Any]:
         all_items = _load_snippets(ctx)
         keyword = q.strip().lower()
@@ -167,6 +173,8 @@ def register(ctx: PluginContext) -> None:
 
         filtered: list[dict[str, Any]] = []
         for item in all_items:
+            if pinned_only and not bool(item.get("pinned")):
+                continue
             if lang_filter and lang_filter != "all":
                 if str(item.get("language") or "").lower() != lang_filter:
                     continue
@@ -367,5 +375,48 @@ def register(ctx: PluginContext) -> None:
                 "record_href": f"#/notes/{created['id']}",
             },
         }
+
+    @router.post("/snippets/batch")
+    def batch_snippets(body: SnippetBatchRequest) -> dict[str, Any]:
+        id_set = {x.strip() for x in body.snippet_ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一个代码片段", status_code=400)
+        items = _load_snippets(ctx)
+        ts = now_iso(ctx.settings.tz)
+        affected = 0
+        if body.action in ("pin", "unpin"):
+            val = body.action == "pin"
+            for it in items:
+                if it.get("snippet_id") in id_set:
+                    it["pinned"] = val
+                    it["updated_at"] = ts
+                    affected += 1
+            if affected > 0:
+                _save_snippets(ctx, items)
+        elif body.action == "delete":
+            before = len(items)
+            items = [it for it in items if it.get("snippet_id") not in id_set]
+            affected = before - len(items)
+            if affected > 0:
+                _save_snippets(ctx, items)
+        elif body.action == "export_record":
+            for it in items:
+                if it.get("snippet_id") not in id_set:
+                    continue
+                lang = str(it.get("language") or "bash")
+                title = str(it.get("title") or "代码片段")
+                desc = str(it.get("description") or "").strip()
+                secs = ([desc] if desc else []) + [f"```{lang}\n{it.get('code') or ''}\n```"]
+                ctx.records.create_record(
+                    RecordCreate(
+                        title=f"[{lang}] {title}",
+                        content="\n\n".join(secs),
+                        type="snippet",
+                        tags=_clean_tags([*(it.get("tags") or []), lang]),
+                        source="manual",
+                    )
+                )
+                affected += 1
+        return {"code": 0, "message": f"已批量处理 {affected} 个片段", "data": {"action": body.action, "affected": affected}}
 
     ctx.include_router(router)

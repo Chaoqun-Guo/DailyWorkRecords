@@ -11,6 +11,7 @@ services:
       - WORKLOG_ROOT=/app/worklog
       - WORKLOG_DATA_DIR=/app/data
       - WORKLOG_PLUGINS_DIR=/app/plugins
+      - WORKLOG_BACKUP_KEY_FILE=/run/secrets/system_backup_key
       - WORKLOG_SECRET_KEY=${WORKLOG_SECRET_KEY}
       - WORKLOG_ADMIN_PASSWORD=${WORKLOG_ADMIN_PASSWORD}
       - MAX_UPLOAD_SIZE=${MAX_UPLOAD_SIZE:-20971520}
@@ -24,6 +25,9 @@ services:
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_API_URL=${LLM_API_URL:-}
       - LLM_MODEL=${LLM_MODEL:-}
+    secrets:
+      - source: system_backup_key
+        target: system_backup_key
     volumes:
       - ./worklog:/app/worklog
       - ./data:/app/data
@@ -66,6 +70,12 @@ services:
       - WEBDAV_PASS=${WEBDAV_PASS:-}
       - SYNC_INTERVAL=${SYNC_INTERVAL:-300}
       - SYNC_ENABLED=${SYNC_ENABLED:-false}
+      - SYNC_REQUIRE_MOUNT=${SYNC_REQUIRE_MOUNT:-true}
+      - SYNC_MIN_SOURCE_FILES=${SYNC_MIN_SOURCE_FILES:-1}
+      - SYNC_MAX_SHRINK_RATIO=${SYNC_MAX_SHRINK_RATIO:-50}
+      - SYNC_MAX_DELETE=${SYNC_MAX_DELETE:-20}
+      - SYNC_MAX_DELETE_RATIO=${SYNC_MAX_DELETE_RATIO:-50}
+      - SYNC_TIMEOUT_SEC=${SYNC_TIMEOUT_SEC:-600}
       - TZ=${TZ:-Asia/Shanghai}
     volumes:
       - ./worklog:/data/worklog:ro
@@ -75,3 +85,7 @@ services:
         condition: service_healthy
       webdav:
         condition: service_started
+
+secrets:
+  system_backup_key:
+    file: ${WORKLOG_BACKUP_KEY_HOST_FILE:-${HOME}/.config/dailyworkrecords/system-backup.key}

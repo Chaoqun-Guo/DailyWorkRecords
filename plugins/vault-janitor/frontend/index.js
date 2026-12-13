@@ -4,7 +4,9 @@ export function register(uiCtx) {
   async function renderVaultJanitor(container) {
     let scanData = null;
     let activeTab = "dangling"; // dangling | orphans | stale | tags
+    let filterKw = "";
     let selectedStaleIds = new Set();
+    let selectedTagPairKeys = new Set();
 
     container.innerHTML = `
       <div class="page-header">
@@ -60,6 +62,7 @@ export function register(uiCtx) {
             <button type="button" class="btn btn-sm" data-vj-tab="orphans">🏝️ 孤岛文档</button>
             <button type="button" class="btn btn-sm" data-vj-tab="stale">📚 超期未读</button>
             <button type="button" class="btn btn-sm" data-vj-tab="tags">🏷️ 重复相似标签</button>
+            <input id="vj-filter-q" type="search" class="input" placeholder="按标题或标签过滤…" style="width:180px;max-width:100%" />
           </div>
           <div id="vj-batch-actions" class="vj-batch-actions"></div>
         </div>
@@ -116,10 +119,17 @@ export function register(uiCtx) {
         return;
       }
 
+      const kw = filterKw.trim().toLowerCase();
+
       if (activeTab === "dangling") {
-        const items = scanData.dangling_links || [];
+        const items = (scanData.dangling_links || []).filter(
+          (item) =>
+            !kw ||
+            (item.source_title || "").toLowerCase().includes(kw) ||
+            (item.target_title || "").toLowerCase().includes(kw)
+        );
         if (!items.length) {
-          panelBodyEl.innerHTML = `<div class="vj-clean">✨ 未检测到悬空双向链接，所有 [[wikilink]] 引用均已正确解析！</div>`;
+          panelBodyEl.innerHTML = `<div class="vj-clean">${kw ? "当前关键词下无匹配断链条目" : "✨ 未检测到悬空双向链接，所有 [[wikilink]] 引用均已正确解析！"}</div>`;
           return;
         }
         panelBodyEl.innerHTML = items
@@ -142,9 +152,11 @@ export function register(uiCtx) {
       }
 
       if (activeTab === "orphans") {
-        const items = scanData.orphan_articles || [];
+        const items = (scanData.orphan_articles || []).filter(
+          (item) => !kw || (item.title || "").toLowerCase().includes(kw)
+        );
         if (!items.length) {
-          panelBodyEl.innerHTML = `<div class="vj-clean">✨ 没有孤岛文档，所有知识均已接入项目或双向链接网络！</div>`;
+          panelBodyEl.innerHTML = `<div class="vj-clean">${kw ? "当前关键词下无匹配孤岛文档" : "✨ 没有孤岛文档，所有知识均已接入项目或双向链接网络！"}</div>`;
           return;
         }
         panelBodyEl.innerHTML = items
@@ -168,9 +180,14 @@ export function register(uiCtx) {
       }
 
       if (activeTab === "stale") {
-        const items = scanData.stale_unread || [];
+        const items = (scanData.stale_unread || []).filter(
+          (item) =>
+            !kw ||
+            (item.title || "").toLowerCase().includes(kw) ||
+            (item.source_url || "").toLowerCase().includes(kw)
+        );
         if (!items.length) {
-          panelBodyEl.innerHTML = `<div class="vj-clean">✨ 暂无超过 ${esc(String(scanData.stale_days))} 天的未读剪藏文章！</div>`;
+          panelBodyEl.innerHTML = `<div class="vj-clean">${kw ? "当前关键词下无匹配超期未读文章" : `✨ 暂无超过 ${esc(String(scanData.stale_days))} 天的未读剪藏文章！`}</div>`;
           return;
         }
         batchActionsEl.innerHTML = `
@@ -236,25 +253,44 @@ export function register(uiCtx) {
       }
 
       // activeTab === "tags"
-      const pairs = scanData.similar_tags || [];
+      const pairs = (scanData.similar_tags || []).filter((p) => {
+        if (!kw) return true;
+        return (
+          (p.source_tag?.name || "").toLowerCase().includes(kw) ||
+          (p.target_tag?.name || "").toLowerCase().includes(kw)
+        );
+      });
       if (!pairs.length) {
-        panelBodyEl.innerHTML = `<div class="vj-clean">✨ 标签体系干净规范，未发现拼写/单复数近似的重复标签！</div>`;
+        panelBodyEl.innerHTML = `<div class="vj-clean">${kw ? "当前关键词下无匹配重复标签" : "✨ 标签体系干净规范，未发现拼写/单复数近似的重复标签！"}</div>`;
         return;
       }
+      const pairKey = (p) => `${p.source_tag.id}:${p.target_tag.id}`;
+      const visiblePairKeys = new Set(pairs.map(pairKey));
+      for (const k of Array.from(selectedTagPairKeys)) {
+        if (!visiblePairKeys.has(k)) selectedTagPairKeys.delete(k);
+      }
+      batchActionsEl.innerHTML = `
+        <button type="button" class="btn btn-sm" id="vj-tags-sel-all">全选</button>
+        <button type="button" class="btn btn-sm btn-primary" id="vj-batch-merge-btn">🔀 批量合并 (${selectedTagPairKeys.size})</button>
+      `;
       panelBodyEl.innerHTML = pairs
         .map((p) => {
           const s = p.source_tag;
           const t = p.target_tag;
+          const pk = pairKey(p);
           return `
             <div class="vj-item-row">
-              <div class="vj-item-main">
-                <div class="vj-item-badges">
-                  <span class="badge badge-primary">${esc(p.reason)}</span>
-                </div>
-                <div class="vj-tag-pair">
-                  <span class="vj-tag-chip">#${esc(s.name)} <small>(${s.total_count})</small></span>
-                  <span class="vj-arrow">→ 建议合并入 →</span>
-                  <span class="vj-tag-chip is-target">#${esc(t.name)} <small>(${t.total_count})</small></span>
+              <div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0">
+                <input type="checkbox" class="vj-tag-cb" data-pk="${esc(pk)}" ${selectedTagPairKeys.has(pk) ? "checked" : ""} style="margin-top:4px" />
+                <div class="vj-item-main">
+                  <div class="vj-item-badges">
+                    <span class="badge badge-primary">${esc(p.reason)}</span>
+                  </div>
+                  <div class="vj-tag-pair">
+                    <span class="vj-tag-chip">#${esc(s.name)} <small>(${s.total_count})</small></span>
+                    <span class="vj-arrow">→ 建议合并入 →</span>
+                    <span class="vj-tag-chip is-target">#${esc(t.name)} <small>(${t.total_count})</small></span>
+                  </div>
                 </div>
               </div>
               <div class="vj-tag-actions">
@@ -267,6 +303,53 @@ export function register(uiCtx) {
           `;
         })
         .join("");
+
+      panelBodyEl.querySelectorAll(".vj-tag-cb").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedTagPairKeys.add(cb.dataset.pk);
+          else selectedTagPairKeys.delete(cb.dataset.pk);
+          const btn = batchActionsEl.querySelector("#vj-batch-merge-btn");
+          if (btn) btn.textContent = `🔀 批量合并 (${selectedTagPairKeys.size})`;
+        });
+      });
+
+      batchActionsEl.querySelector("#vj-tags-sel-all")?.addEventListener("click", () => {
+        if (selectedTagPairKeys.size === pairs.length) {
+          selectedTagPairKeys.clear();
+        } else {
+          pairs.forEach((p) => selectedTagPairKeys.add(pairKey(p)));
+        }
+        renderPanel();
+      });
+
+      batchActionsEl.querySelector("#vj-batch-merge-btn")?.addEventListener("click", async () => {
+        const chosen = pairs.filter((p) => selectedTagPairKeys.has(pairKey(p)));
+        if (!chosen.length) {
+          uiCtx.showToast("请先勾选要合并的相似标签组", "warning");
+          return;
+        }
+        const ok = await uiCtx.confirmDialog({
+          title: "批量合并相似标签",
+          message: `确认批量合并选中的 ${chosen.length} 组重复标签？源标签关联内容将迁移至目标标签并删除源标签。`,
+          confirmText: "批量合并",
+          dangerLevel: "high",
+        });
+        if (!ok) return;
+        let okCount = 0;
+        for (const p of chosen) {
+          try {
+            await uiCtx.api.post("fix/merge-tags", {
+              source_tag_id: p.source_tag.id,
+              target_tag_id: p.target_tag.id,
+            });
+            okCount += 1;
+          } catch (_) {}
+        }
+        selectedTagPairKeys.clear();
+        uiCtx.showToast(`已完成 ${okCount}/${chosen.length} 组标签合并`, okCount ? "success" : "error");
+        await uiCtx.refreshLookups();
+        await runScan();
+      });
 
       panelBodyEl.querySelectorAll("[data-merge-src]").forEach((btn) => {
         btn.addEventListener("click", async () => {

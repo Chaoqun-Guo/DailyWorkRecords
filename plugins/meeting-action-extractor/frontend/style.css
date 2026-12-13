@@ -15,6 +15,11 @@
   margin-bottom: var(--spacing-md);
 }
 
+.mae-section .card-title {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .mae-hint-text {
   font-size: 11px;
   font-weight: 400;
@@ -29,7 +34,7 @@
 
 .mae-select-project {
   width: 100%;
-  min-width: 140px;
+  min-width: 0;
 }
 
 .mae-raw-textarea {
@@ -67,6 +72,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -92,14 +98,14 @@
 
 .mae-act-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) 130px 146px minmax(98px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 130px) minmax(0, 146px) minmax(0, auto) auto;
   gap: 8px;
   align-items: center;
 }
 
 .mae-risk-row {
   display: grid;
-  grid-template-columns: minmax(160px, 0.9fr) minmax(136px, auto) minmax(200px, 1.3fr) auto;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, auto) minmax(0, 1.3fr) auto;
   gap: 8px;
   align-items: center;
 }
@@ -170,7 +176,15 @@
 .mae-history-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+
+.mae-history-filter {
+  width: 180px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mae-page-size {
@@ -215,6 +229,8 @@
   font-weight: 600;
   color: var(--color-text);
   text-decoration: none;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .mae-hist-title-link {
@@ -253,6 +269,7 @@
 .mae-hist-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
 }
@@ -275,6 +292,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -313,6 +331,7 @@
 .mae-widget-meta {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 11px;
   color: var(--color-text-muted);

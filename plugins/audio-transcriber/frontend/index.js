@@ -23,6 +23,7 @@ export function register(uiCtx) {
     let selectedFile = null;
     let currentItem = null;
     let historyItems = [];
+    const selectedHistIds = new Set();
     let defaultTarget = "record";
     let mediaRecorder = null;
     let recordedChunks = [];
@@ -68,7 +69,7 @@ export function register(uiCtx) {
               <div id="aud-file-label" style="font-size:13px;font-weight:500">点击或拖拽音频文件到此（MP3 / WAV / M4A / WebM / OGG / FLAC）</div>
               <input id="aud-file-input" type="file" accept=".wav,.mp3,.m4a,.webm,.ogg,.flac,.aac,audio/*" style="display:none" />
             </div>
-            <div class="form-row" style="display:grid;grid-template-columns:1fr 130px;gap:10px;margin-bottom:10px">
+            <div class="aud-title-row">
               <div class="form-group">
                 <label class="form-label">记录标题</label>
                 <input id="aud-audio-title" class="input" placeholder="例如：周例会核心讨论录音" />
@@ -86,7 +87,7 @@ export function register(uiCtx) {
               <label class="form-label">实时口述文本 / 补充备忘（可选，无 Whisper API 时自动采用）</label>
               <textarea id="aud-live-text" class="textarea" rows="3" placeholder="录音时浏览器支持 Web Speech API 将自动填入实时文字，也可手动补充…"></textarea>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <label style="font-size:13px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="aud-audio-refine" checked /> 自动结构化提取要点与待办</label>
               <button type="button" class="btn btn-primary" id="aud-submit-audio">🚀 上传并转写整理</button>
             </div>
@@ -107,7 +108,7 @@ export function register(uiCtx) {
               <textarea id="aud-sub-text" class="textarea" rows="7" placeholder="示例：\n00:00:01,000 --> 00:00:04,000\n张伟: 决定本周五上线多模态生态插件…"></textarea>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-              <div style="display:flex;gap:8px;align-items:center">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <button type="button" class="btn btn-sm" id="aud-fill-sample">填入示例字幕</button>
                 <label style="font-size:13px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="aud-sub-refine" checked /> 智能提取要点与待办</label>
               </div>
@@ -142,7 +143,7 @@ export function register(uiCtx) {
               <button type="button" class="btn btn-sm" id="aud-re-refine">🔄 重新提炼要点</button>
               <button type="button" class="btn btn-sm" id="aud-to-meeting">🎙️ 送入会议纪要提取器</button>
             </div>
-            <div style="display:flex;gap:8px;align-items:center">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <select id="aud-save-target" class="select" style="width:120px">
                 <option value="record">工作记录</option>
                 <option value="knowledge">知识库</option>
@@ -154,10 +155,25 @@ export function register(uiCtx) {
       </div>
 
       <div class="card" style="margin-top:16px">
-        <h3 class="card-title">
+        <h3 class="card-title" style="flex-wrap:wrap;gap:8px">
           <span>3. 转写与整理历史</span>
-          <button type="button" class="btn btn-sm" id="aud-clear-history">🗑️ 清空历史</button>
+          <button type="button" class="btn btn-sm btn-danger" id="aud-clear-history">🗑️ 清空历史</button>
         </h3>
+        <div class="aud-history-toolbar">
+          <input id="aud-hist-q" type="search" class="input" style="flex:1 1 180px;min-width:0" placeholder="搜索转写标题、文件名或正文…" />
+          <select id="aud-hist-mode" class="select select-sm" style="width:auto">
+            <option value="">全部来源</option>
+            <option value="whisper_api">Whisper STT</option>
+            <option value="subtitle_parse">字幕时间轴</option>
+            <option value="browser_speech">实时听写</option>
+          </select>
+        </div>
+        <div class="aud-history-batch">
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="aud-hist-sel-all" /> 全选 (<span id="aud-hist-sel-cnt">0</span>)
+          </label>
+          <button type="button" class="btn btn-sm btn-danger" id="aud-hist-batch-del" disabled>🗑️ 批量删除</button>
+        </div>
         <div id="aud-history-list" class="aud-history-list"><div style="font-size:13px;color:var(--color-text-muted)">加载中…</div></div>
       </div>
     `;
@@ -177,6 +193,11 @@ export function register(uiCtx) {
     const playerEl = container.querySelector("#aud-player");
     const targetEl = container.querySelector("#aud-save-target");
     const histListEl = container.querySelector("#aud-history-list");
+    const histQEl = container.querySelector("#aud-hist-q");
+    const histModeEl = container.querySelector("#aud-hist-mode");
+    const histSelAllEl = container.querySelector("#aud-hist-sel-all");
+    const histSelCntEl = container.querySelector("#aud-hist-sel-cnt");
+    const histBatchDelBtn = container.querySelector("#aud-hist-batch-del");
 
     container.querySelector("#aud-settings-btn").onclick = () => { window.location.hash = "#/settings"; };
 
@@ -211,7 +232,7 @@ export function register(uiCtx) {
               <div class="aud-seg-row">
                 <span class="aud-seg-ts">[${fmtSec(s.start)}]</span>
                 ${s.speaker ? `<span class="aud-seg-spk">${esc(s.speaker)}:</span>` : ""}
-                <span style="flex:1">${esc(s.text)}</span>
+                <span style="flex:1;min-width:0;word-break:break-word">${esc(s.text)}</span>
               </div>
             `
           )
@@ -228,8 +249,9 @@ export function register(uiCtx) {
             currentAudioObjUrl = objUrl;
             playerEl.src = objUrl;
           })
-          .catch(() => {
+          .catch((err) => {
             playerWrap.classList.add("hidden");
+            uiCtx.showToast(err?.message || "关联音频文件加载失败", "warning");
           });
       } else {
         playerWrap.classList.add("hidden");
@@ -250,36 +272,99 @@ export function register(uiCtx) {
       playerEl.removeAttribute("src");
     }
 
+    function syncHistBatchUi() {
+      const ids = historyItems.map((it) => it.job_id);
+      const chkVis = ids.filter((id) => selectedHistIds.has(id)).length;
+      histSelCntEl.textContent = String(selectedHistIds.size);
+      histBatchDelBtn.disabled = selectedHistIds.size === 0;
+      histSelAllEl.checked = ids.length > 0 && chkVis === ids.length;
+      histSelAllEl.indeterminate = chkVis > 0 && chkVis < ids.length;
+    }
+
     function renderHistoryList() {
       if (!historyItems.length) {
-        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">暂无转写历史</div>`;
+        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">${histQEl.value.trim() || histModeEl.value ? "无匹配转写历史" : "暂无转写历史"}</div>`;
+        syncHistBatchUi();
         return;
       }
       histListEl.innerHTML = historyItems
         .map(
           (it) => `
             <div class="aud-history-item ${currentItem && currentItem.job_id === it.job_id ? "active" : ""}" data-id="${esc(it.job_id)}">
-              <div>
-                <div style="font-weight:600;font-size:13px">${esc(it.title)}</div>
-                <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.filename || "")} · ${esc(it.source_mode)} · ${esc(it.created_at || "")}</div>
+              <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1">
+                <input type="checkbox" class="aud-hist-cb" data-id="${esc(it.job_id)}" ${selectedHistIds.has(it.job_id) ? "checked" : ""} aria-label="选择 ${esc(it.title)}" />
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:600;font-size:13px;word-break:break-word">${esc(it.title)}</div>
+                  <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.filename || "")} · ${esc(it.source_mode)} · ${esc(it.created_at || "")}</div>
+                </div>
               </div>
-              <button type="button" class="btn btn-sm aud-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0">
+                <button type="button" class="btn btn-sm aud-edit-btn" data-id="${esc(it.job_id)}">✏️</button>
+                <button type="button" class="btn btn-sm btn-danger aud-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              </div>
             </div>
           `
         )
         .join("");
+      histListEl.querySelectorAll(".aud-hist-cb").forEach((cb) => {
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) selectedHistIds.add(cb.dataset.id);
+          else selectedHistIds.delete(cb.dataset.id);
+          syncHistBatchUi();
+        };
+      });
       histListEl.querySelectorAll(".aud-history-item").forEach((el) => {
         el.onclick = (e) => {
-          if (e.target.closest(".aud-del-btn")) return;
+          if (e.target.closest(".aud-del-btn, .aud-edit-btn, .aud-hist-cb")) return;
           const found = historyItems.find((x) => x.job_id === el.dataset.id);
           if (found) showResult(found);
+        };
+      });
+      histListEl.querySelectorAll(".aud-edit-btn").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const target = historyItems.find((x) => x.job_id === btn.dataset.id);
+          if (!target) return;
+          uiCtx.openModal({
+            title: "✏️ 重命名转写记录",
+            bodyHtml: `<div class="form-group"><label class="form-label">记录标题 *</label><input id="aud-ed-title" class="input" value="${esc(target.title || "")}" /></div>`,
+            footerHtml: `<button type="button" class="btn" id="aud-ed-cancel">取消</button><button type="button" class="btn btn-primary" id="aud-ed-save">保存</button>`,
+            onMount: (box, close) => {
+              box.querySelector("#aud-ed-cancel").onclick = close;
+              box.querySelector("#aud-ed-save").onclick = async () => {
+                const nt = box.querySelector("#aud-ed-title").value.trim();
+                if (!nt) return uiCtx.showToast("标题不能为空", "warning");
+                try {
+                  await uiCtx.api.patch(`history/${encodeURIComponent(target.job_id)}`, { title: nt });
+                  if (currentItem && currentItem.job_id === target.job_id) {
+                    currentItem.title = nt;
+                    outTitle.value = nt;
+                  }
+                  close();
+                  await loadHistory();
+                  uiCtx.showToast("已更新标题", "success");
+                } catch (err) {
+                  uiCtx.showToast(err.message || "更新失败", "error");
+                }
+              };
+            },
+          });
         };
       });
       histListEl.querySelectorAll(".aud-del-btn").forEach((btn) => {
         btn.onclick = async (e) => {
           e.stopPropagation();
+          const ok = await uiCtx.confirmDialog({
+            title: "删除转写记录",
+            message: "确认删除该条转写历史及关联音频？",
+            confirmText: "确认删除",
+            dangerLevel: "medium",
+          });
+          if (!ok) return;
           try {
             await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.id)}`);
+            selectedHistIds.delete(btn.dataset.id);
             if (currentItem && currentItem.job_id === btn.dataset.id) resetOutput();
             await loadHistory();
             uiCtx.showToast("已删除历史记录", "success");
@@ -288,11 +373,16 @@ export function register(uiCtx) {
           }
         };
       });
+      syncHistBatchUi();
     }
 
     async function loadHistory() {
+      const qs = new URLSearchParams();
+      if (histQEl.value.trim()) qs.set("q", histQEl.value.trim());
+      if (histModeEl.value) qs.set("mode", histModeEl.value);
+      const qStr = qs.toString();
       try {
-        const res = await uiCtx.api.get("history");
+        const res = await uiCtx.api.get(qStr ? `history?${qStr}` : "history");
         historyItems = res?.items || [];
         defaultTarget = res?.default_target || "record";
         targetEl.value = defaultTarget;
@@ -301,6 +391,36 @@ export function register(uiCtx) {
         histListEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">加载失败：${esc(err.message)}</div>`;
       }
     }
+
+    histQEl.oninput = () => loadHistory();
+    histModeEl.onchange = () => loadHistory();
+    histSelAllEl.onchange = () => {
+      historyItems.forEach((it) => {
+        if (histSelAllEl.checked) selectedHistIds.add(it.job_id);
+        else selectedHistIds.delete(it.job_id);
+      });
+      renderHistoryList();
+    };
+    histBatchDelBtn.onclick = async () => {
+      const ids = Array.from(selectedHistIds);
+      if (!ids.length) return;
+      const ok = await uiCtx.confirmDialog({
+        title: "批量删除转写历史",
+        message: `确认永久删除选中的 ${ids.length} 条转写记录及关联音频？`,
+        confirmText: `确认删除 (${ids.length})`,
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
+      try {
+        await uiCtx.api.post("history/batch", { action: "delete", job_ids: ids });
+        if (currentItem && ids.includes(currentItem.job_id)) resetOutput();
+        ids.forEach((id) => selectedHistIds.delete(id));
+        uiCtx.showToast("已批量删除选中记录", "success");
+        await loadHistory();
+      } catch (err) {
+        uiCtx.showToast(err.message || "批量删除失败", "error");
+      }
+    };
 
     // Dropzone & file input
     dropzone.onclick = () => fileInput.click();
@@ -527,8 +647,16 @@ export function register(uiCtx) {
     };
 
     container.querySelector("#aud-clear-history").onclick = async () => {
+      const ok = await uiCtx.confirmDialog({
+        title: "清空转写历史",
+        message: "确认清空所有转写历史记录及关联音频吗？",
+        confirmText: "确认清空",
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
       try {
         await uiCtx.api.del("history");
+        selectedHistIds.clear();
         resetOutput();
         await loadHistory();
         uiCtx.showToast("已清空转写历史", "success");

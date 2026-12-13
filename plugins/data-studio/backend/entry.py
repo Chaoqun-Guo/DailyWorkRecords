@@ -571,14 +571,71 @@ def _append_history(ctx: PluginContext, item: dict[str, Any]) -> None:
         _save_history(ctx, items)
 
 
+class DataHistoryPatchReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+
+
+class DataHistoryBatchReq(BaseModel):
+    action: Literal["delete"]
+    job_ids: list[str] = Field(default_factory=list)
+
+
 def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/history")
-    def get_history():
+    def get_history(q: str = Query(default="")):
+        items = _load_history(ctx)
+        kw = q.strip().lower()
+        if kw:
+            items = [
+                x for x in items
+                if kw in str(x.get("title", "")).lower() or kw in str(x.get("filename", "")).lower()
+            ]
         return ok_response(
-            {"items": _load_history(ctx), "total": len(_load_history(ctx)), "default_target": ctx.config.get("default_target", "knowledge")}
+            {"items": items, "total": len(items), "default_target": ctx.config.get("default_target", "knowledge")}
         )
+
+    @router.patch("/history/{job_id}")
+    def patch_history(job_id: str, payload: DataHistoryPatchReq):
+        title = payload.title.strip()
+        if not title:
+            raise AppError("E-1001", "数据集名称不能为空", status_code=400)
+        with _LOCK:
+            items = _load_history(ctx)
+            target_item = next((x for x in items if x.get("job_id") == job_id), None)
+            if not target_item:
+                raise AppError("E-2001", "数据集记录不存在", status_code=404)
+            target_item["title"] = title
+            _save_history(ctx, items)
+            ds = _dataset_path(ctx, job_id)
+            if ds.is_file():
+                try:
+                    data = json.loads(ds.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        data["title"] = title
+                        atomic_write_text(ds, json.dumps(data, ensure_ascii=False))
+                except Exception:
+                    pass
+        return ok_response(target_item)
+
+    @router.post("/history/batch")
+    def batch_history(payload: DataHistoryBatchReq):
+        ids = {str(x).strip() for x in payload.job_ids if str(x).strip()}
+        if not ids:
+            raise AppError("E-1001", "请选择至少一条数据集记录", status_code=400)
+        with _LOCK:
+            items = _load_history(ctx)
+            removed = [x.get("job_id") for x in items if x.get("job_id") in ids]
+            _save_history(ctx, [x for x in items if x.get("job_id") not in ids])
+            for jid in removed:
+                ds = _dataset_path(ctx, jid)
+                if ds.is_file():
+                    ds.unlink()
+                for f in _outputs_dir(ctx).glob(f"{jid}.*"):
+                    if f.is_file():
+                        f.unlink()
+        return ok_response({"deleted": len(removed), "job_ids": removed})
 
     @router.delete("/history/{job_id}")
     def delete_history(job_id: str):

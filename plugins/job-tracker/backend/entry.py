@@ -89,6 +89,12 @@ class StageTransitionRequest(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class ApplicationBatchRequest(BaseModel):
+    action: Literal["stage", "delete"]
+    job_ids: list[str] = Field(default_factory=list)
+    stage: StageId | None = None
+
+
 class ProcessEventCreateRequest(BaseModel):
     stage: StageId | None = None
     round_name: str = Field(default="", max_length=100)
@@ -321,6 +327,73 @@ def register(ctx: PluginContext) -> None:
                     "auto_create_task": bool(ctx.config.get("auto_create_task", True)),
                 },
             },
+        }
+
+    @router.post("/applications/batch")
+    def batch_applications(body: ApplicationBatchRequest) -> dict[str, Any]:
+        clean_ids: list[str] = []
+        seen: set[str] = set()
+        for raw_id in body.job_ids:
+            jid = str(raw_id or "").strip()
+            if jid and jid not in seen:
+                seen.add(jid)
+                clean_ids.append(jid)
+        if not clean_ids:
+            raise AppError("E-3001", "请选择至少一条求职投递记录", status_code=400)
+
+        target_set = set(clean_ids)
+        items = _load_apps(ctx)
+        ts = now_iso(ctx.settings.tz)
+        today = today_str(ctx.settings.tz)
+        affected = 0
+
+        if body.action == "stage":
+            if body.stage is None:
+                raise AppError("E-3001", "批量变更阶段必须指定目标阶段 stage", status_code=400)
+            target_stage = body.stage
+            for idx, existing in enumerate(items):
+                if existing.get("job_id") not in target_set:
+                    continue
+                affected += 1
+                old_stage = existing.get("stage")
+                timeline = list(existing.get("timeline") or [])
+                if target_stage != old_stage:
+                    timeline.insert(
+                        0,
+                        {
+                            "event_id": str(uuid.uuid4()),
+                            "stage": target_stage,
+                            "round_name": f"阶段批量变更 → {STAGE_MAP.get(target_stage, target_stage)}",
+                            "event_date": today,
+                            "result": "passed" if target_stage == "offer" else ("failed" if target_stage == "rejected" else "pending"),
+                            "questions": "",
+                            "reflection": "",
+                            "record_id": "",
+                            "created_at": ts,
+                        },
+                    )
+                items[idx] = {
+                    **existing,
+                    "stage": target_stage,
+                    "timeline": timeline,
+                    "updated_at": ts,
+                }
+            if affected > 0:
+                _save_apps(ctx, items)
+            return {
+                "code": 0,
+                "message": f"已批量更新 {affected} 条投递阶段为「{STAGE_MAP.get(target_stage, target_stage)}」",
+                "data": {"action": body.action, "affected": affected, "stats": _compute_stats(items)},
+            }
+
+        remaining = [item for item in items if item.get("job_id") not in target_set]
+        affected = len(items) - len(remaining)
+        if affected > 0:
+            _save_apps(ctx, remaining)
+        return {
+            "code": 0,
+            "message": f"已批量删除 {affected} 条求职记录",
+            "data": {"action": body.action, "affected": affected, "stats": _compute_stats(remaining)},
         }
 
     @router.get("/applications/{job_id}")

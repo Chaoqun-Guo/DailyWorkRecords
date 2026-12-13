@@ -743,45 +743,46 @@ class NotificationService:
         return self.get_schedule()
 
     def run_pending_schedules(self, now_override: datetime | None = None) -> dict[str, Any]:
-        dt = now_override or now_dt(self.settings.tz)
-        hhmm = dt.strftime("%H:%M")
-        today = dt.date().isoformat()
-        sched = self.get_schedule()
+        with self.db.maintenance_gate.writer_guard("notification.run_pending_schedules"):
+            dt = now_override or now_dt(self.settings.tz)
+            hhmm = dt.strftime("%H:%M")
+            today = dt.date().isoformat()
+            sched = self.get_schedule()
 
-        summary: dict[str, Any] = {
-            "date": today,
-            "time": hhmm,
-            "daily_summary": "skipped",
-            "overdue_reminder": "skipped",
-        }
+            summary: dict[str, Any] = {
+                "date": today,
+                "time": hhmm,
+                "daily_summary": "skipped",
+                "overdue_reminder": "skipped",
+            }
 
-        if (
-            sched["daily_summary_enabled"]
-            and hhmm == sched["daily_summary_time"]
-            and sched["last_daily_push_date"] != today
-        ):
-            with self.db.transaction() as conn:
-                NotificationRepo.set_config_values(
-                    conn, {"last_daily_push_date": today}, now_iso(self.settings.tz)
-                )
-            title, md = self.build_daily_summary(today)
-            summary["daily_summary"] = self._dispatch_to_enabled_channels("daily_summary", title, md)
+            if (
+                sched["daily_summary_enabled"]
+                and hhmm == sched["daily_summary_time"]
+                and sched["last_daily_push_date"] != today
+            ):
+                with self.db.transaction() as conn:
+                    NotificationRepo.set_config_values(
+                        conn, {"last_daily_push_date": today}, now_iso(self.settings.tz)
+                    )
+                title, md = self.build_daily_summary(today)
+                summary["daily_summary"] = self._dispatch_to_enabled_channels("daily_summary", title, md)
 
-        if (
-            sched["overdue_reminder_enabled"]
-            and hhmm == sched["overdue_reminder_time"]
-            and sched["last_overdue_push_date"] != today
-        ):
-            title, md, has_items = self.build_overdue_reminder(today)
-            with self.db.transaction() as conn:
-                NotificationRepo.set_config_values(
-                    conn, {"last_overdue_push_date": today}, now_iso(self.settings.tz)
-                )
-            if has_items:
-                summary["overdue_reminder"] = self._dispatch_to_enabled_channels(
-                    "overdue_reminder", title, md
-                )
-            else:
-                summary["overdue_reminder"] = "skipped_no_items"
+            if (
+                sched["overdue_reminder_enabled"]
+                and hhmm == sched["overdue_reminder_time"]
+                and sched["last_overdue_push_date"] != today
+            ):
+                title, md, has_items = self.build_overdue_reminder(today)
+                with self.db.transaction() as conn:
+                    NotificationRepo.set_config_values(
+                        conn, {"last_overdue_push_date": today}, now_iso(self.settings.tz)
+                    )
+                if has_items:
+                    summary["overdue_reminder"] = self._dispatch_to_enabled_channels(
+                        "overdue_reminder", title, md
+                    )
+                else:
+                    summary["overdue_reminder"] = "skipped_no_items"
 
-        return summary
+            return summary

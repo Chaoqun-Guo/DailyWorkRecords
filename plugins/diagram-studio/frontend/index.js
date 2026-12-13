@@ -75,7 +75,7 @@ export function register(uiCtx) {
       <div id="dg-pane-code" class="dg-code-grid">
         <div class="card">
           <h3 class="card-title">1. 编辑源码或 AI 描述生图</h3>
-          <div style="display:grid;grid-template-columns:1fr 130px;gap:8px;margin-bottom:8px">
+          <div class="dg-title-row">
             <div class="form-group">
               <label class="form-label">图表标题</label>
               <input id="dg-title" class="input" value="系统架构流程图" />
@@ -95,18 +95,18 @@ export function register(uiCtx) {
           </div>
           <div class="form-group">
             <label class="form-label">AI / 需求描述生图（支持从站内文档提取）</label>
-            <div style="display:flex;gap:6px;margin-bottom:6px">
-              <select id="dg-ai-type" class="select" style="width:130px">
+            <div class="dg-ai-row">
+              <select id="dg-ai-type" class="select" style="width:120px">
                 <option value="flowchart">流程图</option>
                 <option value="sequence">时序图</option>
                 <option value="er">ER/类图</option>
                 <option value="mindmap">思维导图</option>
               </select>
-              <input id="dg-ai-prompt" class="input" placeholder="输入流程/架构描述，例如：用户登录后查询知识库并返回RAG结果" style="flex:1" />
+              <input id="dg-ai-prompt" class="input" placeholder="输入流程/架构描述，例如：用户登录后查询知识库并返回RAG结果" style="flex:1;min-width:160px" />
               <button type="button" class="btn btn-sm" id="dg-ai-btn">✨ 生成</button>
             </div>
-            <div style="display:flex;gap:6px">
-              <select id="dg-vault-select" class="select" style="flex:1"><option value="">可选：从记录/知识库导入描述…</option></select>
+            <div class="dg-vault-row">
+              <select id="dg-vault-select" class="select" style="flex:1;min-width:160px"><option value="">可选：从记录/知识库导入描述…</option></select>
               <button type="button" class="btn btn-sm" id="dg-vault-load">载入文本</button>
             </div>
           </div>
@@ -148,8 +148,8 @@ export function register(uiCtx) {
         <div class="card">
           <h3 class="card-title">
             <span>自由架构白板画布</span>
-            <div style="display:flex;gap:8px;align-items:center">
-              <input id="dg-wb-title" class="input" value="自由架构白板草图" style="width:220px" />
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="dg-wb-title" class="input" value="自由架构白板草图" style="width:220px;max-width:100%" />
               <button type="button" class="btn btn-primary btn-sm" id="dg-wb-save">💾 保存白板并生成 PNG/SVG</button>
             </div>
           </h3>
@@ -186,8 +186,20 @@ export function register(uiCtx) {
       <div class="card" style="margin-top:16px">
         <h3 class="card-title">
           <span>3. 图表与白板历史图稿</span>
-          <button type="button" class="btn btn-sm" id="dg-clear-history">🗑️ 清空历史</button>
+          <button type="button" class="btn btn-sm btn-danger" id="dg-clear-history">🗑️ 清空历史</button>
         </h3>
+        <div class="dg-history-toolbar">
+          <input id="dg-hist-q" class="input" placeholder="搜索标题或图型…" style="flex:1;min-width:160px" />
+          <select id="dg-hist-mode" class="select" style="width:130px">
+            <option value="">全部来源</option>
+            <option value="code">代码生图</option>
+            <option value="whiteboard">自由白板</option>
+          </select>
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="dg-hist-select-all" /> 全选
+          </label>
+          <button type="button" class="btn btn-sm btn-danger hidden" id="dg-hist-batch-del">🗑 批量删除 (<span id="dg-hist-sel-count">0</span>)</button>
+        </div>
         <div id="dg-history-list" class="dg-history-list"><div style="font-size:13px;color:var(--color-text-muted)">加载中…</div></div>
       </div>
     `;
@@ -466,7 +478,16 @@ export function register(uiCtx) {
       drawCanvas();
     };
 
-    container.querySelector("#dg-wb-clear").onclick = () => {
+    container.querySelector("#dg-wb-clear").onclick = async () => {
+      if (wbElements.length) {
+        const ok = await uiCtx.confirmDialog({
+          title: "清空画布",
+          message: "确定清空当前白板画布上的所有图元？（可通过撤销恢复）",
+          confirmText: "清空",
+          dangerLevel: "low",
+        });
+        if (!ok) return;
+      }
       pushUndo();
       wbElements = [];
       wbSelectedId = null;
@@ -541,12 +562,20 @@ export function register(uiCtx) {
 
     container.querySelector("#dg-dl-svg").onclick = async () => {
       if (!currentResult?.svg_url) return;
-      await downloadWithAuth(currentResult.svg_url, `${currentResult.title || "diagram"}.svg`);
+      try {
+        await downloadWithAuth(currentResult.svg_url, `${currentResult.title || "diagram"}.svg`);
+      } catch (err) {
+        uiCtx.showToast(err.message || "下载 SVG 失败", "error");
+      }
     };
 
     container.querySelector("#dg-dl-png").onclick = async () => {
       if (!currentResult?.png_url) return;
-      await downloadWithAuth(currentResult.png_url, `${currentResult.title || "diagram"}.png`);
+      try {
+        await downloadWithAuth(currentResult.png_url, `${currentResult.title || "diagram"}.png`);
+      } catch (err) {
+        uiCtx.showToast(err.message || "下载 PNG 失败", "error");
+      }
     };
 
     container.querySelector("#dg-copy-mmd").onclick = async () => {
@@ -594,10 +623,20 @@ export function register(uiCtx) {
     };
 
     container.querySelector("#dg-wb-dl-png").onclick = async () => {
-      if (currentResult?.png_url) await downloadWithAuth(currentResult.png_url, "whiteboard.png");
+      if (!currentResult?.png_url) return;
+      try {
+        await downloadWithAuth(currentResult.png_url, "whiteboard.png");
+      } catch (err) {
+        uiCtx.showToast(err.message || "下载白板 PNG 失败", "error");
+      }
     };
     container.querySelector("#dg-wb-dl-svg").onclick = async () => {
-      if (currentResult?.svg_url) await downloadWithAuth(currentResult.svg_url, "whiteboard.svg");
+      if (!currentResult?.svg_url) return;
+      try {
+        await downloadWithAuth(currentResult.svg_url, "whiteboard.svg");
+      } catch (err) {
+        uiCtx.showToast(err.message || "下载白板 SVG 失败", "error");
+      }
     };
     container.querySelector("#dg-wb-to-vault").onclick = () =>
       saveDiagramToVault(
@@ -606,28 +645,62 @@ export function register(uiCtx) {
         defaultTarget
       );
 
+    const selectedHistoryIds = new Set();
+    const histQEl = container.querySelector("#dg-hist-q");
+    const histModeEl = container.querySelector("#dg-hist-mode");
+    const histSelAllEl = container.querySelector("#dg-hist-select-all");
+    const histBatchDelBtn = container.querySelector("#dg-hist-batch-del");
+    const histSelCountEl = container.querySelector("#dg-hist-sel-count");
+
+    function updateHistoryBatchBar() {
+      const visibleIds = historyItems.map((it) => it.job_id);
+      for (const id of Array.from(selectedHistoryIds)) {
+        if (!visibleIds.includes(id)) selectedHistoryIds.delete(id);
+      }
+      const n = selectedHistoryIds.size;
+      if (histSelCountEl) histSelCountEl.textContent = String(n);
+      if (histBatchDelBtn) histBatchDelBtn.classList.toggle("hidden", n === 0);
+      if (histSelAllEl) histSelAllEl.checked = visibleIds.length > 0 && visibleIds.every((id) => selectedHistoryIds.has(id));
+    }
+
     function renderHistoryList() {
+      updateHistoryBatchBar();
       if (!historyItems.length) {
-        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">暂无图稿历史</div>`;
+        histListEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">暂无匹配的图稿历史</div>`;
         return;
       }
       histListEl.innerHTML = historyItems
         .map(
           (it) => `
             <div class="dg-history-item ${currentResult && currentResult.job_id === it.job_id ? "active" : ""}" data-id="${esc(it.job_id)}">
-              <div>
-                <div style="font-weight:600;font-size:13px">${esc(it.title)}</div>
-                <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.diagram_type)} · ${esc(it.created_at || "")}</div>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <input type="checkbox" class="dg-hist-cb" data-id="${esc(it.job_id)}" ${selectedHistoryIds.has(it.job_id) ? "checked" : ""} />
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:600;font-size:13px;word-break:break-word">${esc(it.title)}</div>
+                  <div style="font-size:12px;color:var(--color-text-muted)">${esc(it.diagram_type)} · ${esc(it.created_at || "")}</div>
+                </div>
               </div>
-              <button type="button" class="btn btn-sm dg-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm dg-edit-btn" data-id="${esc(it.job_id)}">✏️ 重命名</button>
+                <button type="button" class="btn btn-sm btn-danger dg-del-btn" data-id="${esc(it.job_id)}">删除</button>
+              </div>
             </div>
           `
         )
         .join("");
 
+      histListEl.querySelectorAll(".dg-hist-cb").forEach((cb) => {
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) selectedHistoryIds.add(cb.dataset.id);
+          else selectedHistoryIds.delete(cb.dataset.id);
+          updateHistoryBatchBar();
+        };
+      });
+
       histListEl.querySelectorAll(".dg-history-item").forEach((el) => {
         el.onclick = async (e) => {
-          if (e.target.closest(".dg-del-btn")) return;
+          if (e.target.closest(".dg-del-btn, .dg-edit-btn, .dg-hist-cb")) return;
           const found = historyItems.find((x) => x.job_id === el.dataset.id);
           if (!found) return;
           currentResult = found;
@@ -639,7 +712,9 @@ export function register(uiCtx) {
               tabsEl.querySelector('[data-tab="whiteboard"]').click();
               wbActions.classList.remove("hidden");
               drawCanvas();
-            } catch (_) {}
+            } catch (err) {
+              uiCtx.showToast(err.message || "加载白板数据失败", "error");
+            }
           } else {
             titleEl.value = found.title || "";
             codeEl.value = found.code || "";
@@ -647,7 +722,9 @@ export function register(uiCtx) {
               try {
                 svgPrevEl.innerHTML = await fetchAuthText(found.svg_url);
                 exportBar.classList.remove("hidden");
-              } catch (_) {}
+              } catch (err) {
+                uiCtx.showToast(err.message || "加载图稿预览失败", "error");
+              }
             }
             tabsEl.querySelector('[data-tab="code"]').click();
           }
@@ -655,11 +732,42 @@ export function register(uiCtx) {
         };
       });
 
+      histListEl.querySelectorAll(".dg-edit-btn").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const item = historyItems.find((x) => x.job_id === btn.dataset.id);
+          if (!item) return;
+          const nextTitle = window.prompt("输入新的图稿名称：", item.title || "");
+          if (nextTitle === null) return;
+          const trimmed = nextTitle.trim();
+          if (!trimmed) {
+            uiCtx.showToast("名称不能为空", "error");
+            return;
+          }
+          try {
+            await uiCtx.api.patch(`history/${encodeURIComponent(btn.dataset.id)}`, { title: trimmed });
+            if (currentResult && currentResult.job_id === btn.dataset.id) currentResult.title = trimmed;
+            await loadHistory();
+            uiCtx.showToast("已重命名图稿", "success");
+          } catch (err) {
+            uiCtx.showToast(err.message || "重命名失败", "error");
+          }
+        };
+      });
+
       histListEl.querySelectorAll(".dg-del-btn").forEach((btn) => {
         btn.onclick = async (e) => {
           e.stopPropagation();
+          const ok = await uiCtx.confirmDialog({
+            title: "删除图稿",
+            message: "确定删除该图稿历史记录及 SVG/PNG 产物？",
+            confirmText: "删除",
+            dangerLevel: "medium",
+          });
+          if (!ok) return;
           try {
             await uiCtx.api.del(`history/${encodeURIComponent(btn.dataset.id)}`);
+            selectedHistoryIds.delete(btn.dataset.id);
             if (currentResult && currentResult.job_id === btn.dataset.id) {
               currentResult = null;
               svgPrevEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">已删除当前图稿</div>`;
@@ -677,7 +785,13 @@ export function register(uiCtx) {
 
     async function loadHistory() {
       try {
-        const res = await uiCtx.api.get("history");
+        const params = new URLSearchParams();
+        const q = (histQEl?.value || "").trim();
+        const mode = (histModeEl?.value || "").trim();
+        if (q) params.set("q", q);
+        if (mode) params.set("mode", mode);
+        const qs = params.toString();
+        const res = await uiCtx.api.get(qs ? `history?${qs}` : "history");
         historyItems = res?.items || [];
         defaultTheme = res?.default_theme || "slate";
         defaultTarget = res?.default_target || "knowledge";
@@ -689,9 +803,60 @@ export function register(uiCtx) {
       }
     }
 
+    if (histQEl) {
+      let dgTimer = null;
+      histQEl.oninput = () => {
+        clearTimeout(dgTimer);
+        dgTimer = setTimeout(() => loadHistory(), 220);
+      };
+    }
+    if (histModeEl) histModeEl.onchange = () => loadHistory();
+    if (histSelAllEl) {
+      histSelAllEl.onchange = () => {
+        if (histSelAllEl.checked) historyItems.forEach((it) => selectedHistoryIds.add(it.job_id));
+        else selectedHistoryIds.clear();
+        renderHistoryList();
+      };
+    }
+    if (histBatchDelBtn) {
+      histBatchDelBtn.onclick = async () => {
+        const ids = Array.from(selectedHistoryIds);
+        if (!ids.length) return;
+        const ok = await uiCtx.confirmDialog({
+          title: "批量删除图稿",
+          message: `确定删除选中的 ${ids.length} 条图稿历史记录？`,
+          confirmText: "删除",
+          dangerLevel: "medium",
+        });
+        if (!ok) return;
+        try {
+          await uiCtx.api.post("history/batch", { action: "delete", job_ids: ids });
+          if (currentResult && selectedHistoryIds.has(currentResult.job_id)) {
+            currentResult = null;
+            svgPrevEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">点击左侧「编译并渲染图表」即可在此预览 SVG</div>`;
+            exportBar.classList.add("hidden");
+            wbActions.classList.add("hidden");
+          }
+          selectedHistoryIds.clear();
+          await loadHistory();
+          uiCtx.showToast(`已删除 ${ids.length} 条图稿`, "success");
+        } catch (err) {
+          uiCtx.showToast(err.message || "批量删除失败", "error");
+        }
+      };
+    }
+
     container.querySelector("#dg-clear-history").onclick = async () => {
+      const ok = await uiCtx.confirmDialog({
+        title: "清空图表历史",
+        message: "确定清空全部图表与白板历史图稿？",
+        confirmText: "清空",
+        dangerLevel: "medium",
+      });
+      if (!ok) return;
       try {
         await uiCtx.api.del("history");
+        selectedHistoryIds.clear();
         currentResult = null;
         svgPrevEl.innerHTML = `<div style="font-size:13px;color:var(--color-text-muted)">点击左侧「编译并渲染图表」即可在此预览 SVG</div>`;
         exportBar.classList.add("hidden");

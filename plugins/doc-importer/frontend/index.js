@@ -80,6 +80,10 @@ export function register(uiCtx) {
             </h3>
 
             <div class="docimp-warning hidden" id="di-warning-banner"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+              <input id="di-sec-filter" class="input" placeholder="按章节标题或正文关键词过滤…" style="flex:1;min-width:180px" />
+              <span id="di-sec-filter-stat" style="font-size:12px;color:var(--color-text-muted)"></span>
+            </div>
             <div id="di-sections-list" class="docimp-sections-list"></div>
 
             <hr style="border:none;border-top:1px solid var(--color-border);margin:16px 0" />
@@ -171,15 +175,28 @@ export function register(uiCtx) {
     function renderSectionsChecklist() {
       const box = container.querySelector("#di-sections-list");
       const toggleBtn = container.querySelector("#di-toggle-preview");
+      const filterEl = container.querySelector("#di-sec-filter");
+      const statEl = container.querySelector("#di-sec-filter-stat");
       if (toggleBtn) {
         toggleBtn.textContent = compactPreview ? "📖 展开全部正文" : "📐 折叠为摘要";
+      }
+      const kw = (filterEl?.value || "").trim().toLowerCase();
+      const visiblePairs = sectionsState
+        .map((sec, idx) => ({ sec, idx }))
+        .filter(({ sec }) => !kw || (sec.title || "").toLowerCase().includes(kw) || (sec.content || "").toLowerCase().includes(kw));
+      if (statEl) {
+        statEl.textContent = kw ? `匹配 ${visiblePairs.length}/${sectionsState.length} 章` : `共 ${sectionsState.length} 章`;
       }
       if (!sectionsState.length) {
         box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">未能解析出可导入章节。</div>`;
         return;
       }
-      box.innerHTML = sectionsState
-        .map((sec, idx) => {
+      if (!visiblePairs.length) {
+        box.innerHTML = `<div style="color:var(--color-text-muted);font-size:13px">没有匹配筛选关键词的章节。</div>`;
+        return;
+      }
+      box.innerHTML = visiblePairs
+        .map(({ sec, idx }) => {
           const fullText = sec.content || "";
           const isLong = fullText.length > 180;
           const isCollapsed = compactPreview && !sec._expanded && !sec._editing;
@@ -412,6 +429,10 @@ export function register(uiCtx) {
       }
     };
 
+    container.querySelector("#di-sec-filter")?.addEventListener("input", () => {
+      renderSectionsChecklist();
+    });
+
     container.querySelector("#di-clear-batches").onclick = async () => {
       const ok = await uiCtx.confirmDialog({
         title: "清空导入批次历史",
@@ -419,9 +440,13 @@ export function register(uiCtx) {
         confirmText: "确认清空",
       });
       if (!ok) return;
-      await uiCtx.api.del("batches");
-      uiCtx.showToast("批次历史已清空", "info");
-      loadBatches();
+      try {
+        await uiCtx.api.del("batches");
+        uiCtx.showToast("批次历史已清空", "info");
+        await loadBatches();
+      } catch (err) {
+        uiCtx.showToast(err.message || "清空批次历史失败", "error");
+      }
     };
 
     await loadBatches();
@@ -446,8 +471,8 @@ export function register(uiCtx) {
           ? items
               .map(
                 (b) => `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--color-border)">
-                  <strong>${uiCtx.escapeHtml(b.filename || b.title || "导入批次")}</strong>
-                  <span style="color:var(--color-text-muted)">(${b.chunk_count || b.imported_count || 0} 篇)</span>
+                  <strong>${uiCtx.escapeHtml(b.source_name || b.filename || b.title || "导入批次")}</strong>
+                  <span style="color:var(--color-text-muted)">(${Number(b.count ?? b.chunk_count ?? b.imported_count ?? 0)} 篇)</span>
                 </div>`
               )
               .join("")

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -23,6 +24,7 @@ from app.database import Database, get_db
 from app.schemas.auth import ChangePasswordRequest, LoginRequest
 from app.schemas.common import ok_response
 from app.services.integrity_service import IntegrityService
+from app.services.import_tx_service import ImportTxService
 from app.services.llm_service import (
     get_llm_runtime_config,
     test_llm_connection,
@@ -43,6 +45,8 @@ def health_check(request: Request, db: Database = Depends(get_db)) -> Any:
     sqlite_status = "ok"
     fts5_status = "ok"
     writable = False
+    if db.maintenance_gate.is_recovery_locked():
+        return JSONResponse({"status": "recovery_required"}, status_code=503)
 
     try:
         with db.read_conn() as conn:
@@ -53,11 +57,12 @@ def health_check(request: Request, db: Database = Depends(get_db)) -> Any:
         fts5_status = "error"
 
     try:
-        settings.root_path.mkdir(parents=True, exist_ok=True)
-        probe = settings.root_path / f".health.tmp.{os.getpid()}"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
-        writable = True
+        with db.maintenance_gate.writer_guard("health.probe"):
+            settings.root_path.mkdir(parents=True, exist_ok=True)
+            probe = settings.root_path / f".health.tmp.{os.getpid()}"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            writable = True
     except Exception:
         writable = False
 
@@ -168,6 +173,58 @@ def integrity_check(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     return ok_response(IntegrityService(db, request.app.state.settings).check())
+
+
+@router.get("/system/recovery/status")
+def system_recovery_status(
+    request: Request,
+    tx_id: str | None = Query(default=None, pattern=r"^tx-[0-9a-f]{12,32}$"),
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Return read-only status of RECOVERY_REQUIRED.lock and active import transaction."""
+    tx_svc = ImportTxService(db, request.app.state.settings)
+    lock_info = active_tx = transaction = None
+    if os.path.lexists(tx_svc.recovery_lock_path):
+        try:
+            info = json.loads(tx_svc.recovery_lock_path.read_text(encoding="utf-8"))
+            lock_info = {k: info.get(k) for k in ("tx_id", "state", "snapshot_filename", "reason")}
+        except (OSError, ValueError, AttributeError):
+            lock_info = {"raw_present": True}
+    try:
+        if os.path.lexists(tx_svc.active_tx_path):
+            active = tx_svc._read_record(tx_svc.active_tx_path)
+            active_tx = {k: active[k] for k in ("tx_id", "state")}
+        if tx_id and os.path.lexists(tx_svc._state_path(tx_id)):
+            record = tx_svc._read_record(tx_svc._state_path(tx_id))
+            if record["tx_id"] != tx_id:
+                raise ValueError("事务标识冲突")
+            transaction = {"tx_id": tx_id, "state": record["state"]}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise AppError("E-5003", "事务状态无法核验，请检查恢复日志", status_code=503) from exc
+    return ok_response(
+        {
+            "recovery_locked": db.maintenance_gate.is_recovery_locked(),
+            "lock_info": lock_info,
+            "active_tx": active_tx,
+            "transaction": transaction,
+            "gate": db.maintenance_gate.status(),
+        }
+    )
+
+
+@router.post("/system/recovery/unlock")
+async def system_recovery_unlock(
+    request: Request,
+    _user: dict[str, Any] = Depends(require_auth),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    """Unlock RECOVERY_REQUIRED.lock only after full DB, strict integrity, and fingerprint verification."""
+    from starlette.concurrency import run_in_threadpool
+
+    result = await run_in_threadpool(ImportTxService(db, request.app.state.settings).unlock_recovery)
+    request.app.state.start_business()
+    return ok_response(result, message="恢复锁定已核验解除")
 
 
 @router.get("/system/initialize/preview")

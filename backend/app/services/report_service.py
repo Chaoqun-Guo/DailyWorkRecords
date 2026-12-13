@@ -153,7 +153,7 @@ class ReportService:
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db = db
         self.settings = settings
-        self.md = MarkdownRepo(settings.root_path)
+        self.md = MarkdownRepo(settings.root_path, db.maintenance_gate)
 
     def _build_fm(self, row: dict[str, Any]) -> dict[str, Any]:
         fm: dict[str, Any] = {

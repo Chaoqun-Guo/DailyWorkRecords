@@ -18,8 +18,14 @@
   box-shadow: 0 0 0 1px var(--color-primary);
 }
 
+.rss-sidebar-col,
+.rss-main-col {
+  min-width: 0;
+}
+
 .rss-feed-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
@@ -34,6 +40,9 @@
   font-size: 14px;
   text-align: left;
   cursor: pointer;
+  min-width: 0;
+  flex: 1;
+  word-break: break-word;
 }
 
 .rss-feed-name-btn:hover {
@@ -67,8 +76,31 @@
 
 .rss-feed-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+.rss-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.rss-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: 12px;
 }
 
 .rss-article-item {

@@ -1,0 +1,8 @@
+# DailyWorkRecords 项目变更记录
+
+记录跨阶段实际变更。历史实施和验收沿用 [项目状态中的报告索引](docs/PROJECT_STATUS.md)，计划审查沿用[原修订记录](docs/02-architecture/PHASE2_1_B_PLAN_REVIEW_CHANGELOG.md)。本文件从管理权交接开始记录。
+
+| 日期 | 阶段 | 模块 | 类型 | 变更内容 | 影响范围 | 测试状态 | 部署状态 | 报告 |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-14 | Phase 2.1-B | Module 1-R | 剩余缺陷整改 | 查询屏障、租约与启动、文件密钥、双恢复证明、状态关联和防重 | 导入及本地还原可选 tx_id，状态查询可按编号核验，无 Schema 变化，Compose 仅 backend 声明 Secret | VERIFIED_OFFLINE，330 通过、11 排除，用户 NOT_REVIEWED | NOT_DEPLOYED | [最终报告](docs/02-architecture/PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md) |
+| 2026-12-13 | Phase 2.1-B | 接管及 WM1 复核 | 项目治理、只读审计 | 继承原规则和实施成果，建立状态、流程、变更及保护证据，向原风险、债务和矩阵追加复核 | 仅管理文档，API、数据库、服务集成和配置无本次变更 | 隔离回归 274 通过，11 实机未执行，98 警告。WM1 未签收 | 未部署 | [接管报告](docs/02-architecture/CODEX_HANDOVER_REPORT.md) |

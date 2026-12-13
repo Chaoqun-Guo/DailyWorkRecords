@@ -35,6 +35,16 @@ class SessionCreateRequest(BaseModel):
     save_as_record: bool = False
 
 
+class SessionUpdateRequest(BaseModel):
+    summary: str | None = None
+    tags: list[str] | None = None
+
+
+class SessionBatchRequest(BaseModel):
+    action: Literal["delete"] = "delete"
+    session_ids: list[str] = Field(..., min_length=1)
+
+
 def _sessions_path(ctx: PluginContext) -> Path:
     return ctx.data_dir / "sessions.json"
 
@@ -186,16 +196,30 @@ def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
 
     @router.get("/sessions")
-    def list_sessions() -> dict[str, Any]:
-        sessions = _load_sessions(ctx)
-        stats = _compute_stats(sessions, ctx.settings.tz)
+    def list_sessions(q: str = "", mode: str = "") -> dict[str, Any]:
+        all_sessions = _load_sessions(ctx)
+        stats = _compute_stats(all_sessions, ctx.settings.tz)
+        qk = q.strip().lower()
+        mk = mode.strip().lower()
+        shown = all_sessions
+        if mk:
+            shown = [s for s in shown if str(s.get("mode") or "").lower() == mk]
+        if qk:
+            shown = [
+                s
+                for s in shown
+                if qk in str(s.get("summary") or "").lower()
+                or qk in str(s.get("project_name") or "").lower()
+                or qk in str(s.get("task_title") or "").lower()
+                or any(qk in str(t).lower() for t in (s.get("tags") or []))
+            ]
         projects = _fetch_active_projects(ctx)
         tasks = _fetch_open_tasks(ctx)
         return {
             "code": 0,
             "message": "ok",
             "data": {
-                "sessions": sessions,
+                "sessions": shown,
                 "stats": stats,
                 "projects": projects,
                 "tasks": tasks,
@@ -273,6 +297,35 @@ def register(ctx: PluginContext) -> None:
                 "session": entry,
                 "stats": stats,
             },
+        }
+
+    @router.patch("/sessions/{session_id}")
+    def update_session(session_id: str, body: SessionUpdateRequest) -> dict[str, Any]:
+        sessions = _load_sessions(ctx)
+        target = next((s for s in sessions if s.get("session_id") == session_id), None)
+        if not target:
+            raise AppError("E-2001", "专注会话不存在", status_code=404, detail=session_id)
+        if body.summary is not None:
+            target["summary"] = body.summary.strip()
+        if body.tags is not None:
+            target["tags"] = _clean_tags(body.tags)
+        _save_sessions(ctx, sessions)
+        return {"code": 0, "message": "专注会话已更新", "data": {"session": target}}
+
+    @router.post("/sessions/batch")
+    def batch_sessions(body: SessionBatchRequest) -> dict[str, Any]:
+        id_set = {x.strip() for x in body.session_ids if str(x).strip()}
+        if not id_set:
+            raise AppError("E-3001", "请选择至少一条专注会话", status_code=400)
+        sessions = _load_sessions(ctx)
+        filtered = [item for item in sessions if item.get("session_id") not in id_set]
+        removed = len(sessions) - len(filtered)
+        if removed > 0:
+            _save_sessions(ctx, filtered)
+        return {
+            "code": 0,
+            "message": f"已批量删除 {removed} 条专注会话",
+            "data": {"deleted": removed, "stats": _compute_stats(filtered, ctx.settings.tz)},
         }
 
     @router.delete("/sessions/{session_id}")
