@@ -1,11 +1,25 @@
-.venv/
-.git/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.env
-worklog/
-data/
-tests/
-docs/
-.DS_Store
+# Both builds use the repository root. Only expose the COPY inputs.
+**
+!backend/requirements.txt
+!backend/app/**/*.py
+!frontend/**/*.css
+!frontend/**/*.js
+!frontend/icon.svg
+!frontend/index.html
+!frontend/manifest.json
+!plugins/*/plugin.json
+!plugins/*/backend/**/*.py
+!plugins/*/frontend/**/*.js
+!plugins/*/frontend/**/*.css
+!sync/sync.sh
+!sync/filter-rules.txt
+
+# Never re-include runtime or hidden trees through a source pattern.
+**/.*
+**/.*/**
+**/__pycache__/**
+**/data/**
+**/worklog/**
+**/secrets/**
+**/private/**
+**/live-hot-*/**

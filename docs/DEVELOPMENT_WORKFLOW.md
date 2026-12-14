@@ -16,6 +16,8 @@
 
 在仓库根使用 make doctor 检查环境和排除项，make static 检查语法，make offline 运行完整离线回归，make release-check 汇总检查。定向调用 `.venv/bin/python scripts/quality.py test tests/test_file.py`。所有收集与执行均在临时副本。Chrome 专项需本机浏览器和回环端口。工具仅做路径和配置隔离，需审查测试与插件外部 I/O，无法保证安全的用例须在无外网沙箱运行。发布检查不调用生产服务。验证前后均检查工程文件清单与字节摘要，候选发生变化要重新验证。
 
+变更 Dockerfile、构建规则或镜像所需资源时，另运行 `.venv/bin/python -IB scripts/quality.py context`。它要求本地 Unix 套接字，使用内置的 default 或 desktop-linux 上下文，仅把占位文件和过滤规则交给 BuildKit。详情见[构建文件核验](部署与运维手册.md#build-inputs)。普通离线回归和 release-check 不代替这项验证。
+
 ## 验证与证据
 
 1. 先做路径和配置审查。识别真实挂载、历史库和外部服务，检查 Settings 的 WORKLOG_ROOT、WORKLOG_DATA_DIR、WORKLOG_PLUGINS_DIR、WORKLOG_BACKUP_KEY_FILE、构造参数、进程环境、.env、默认值和缓存。核对子进程与导入期副作用。禁止直接复用宿主 .env、生产密钥、工作目录、数据库、插件或同步端。以解析后的路径、嵌套及挂载检查证明隔离。

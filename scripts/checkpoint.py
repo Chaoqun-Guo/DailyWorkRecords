@@ -13,6 +13,9 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "docs/TASK_CHECKPOINT.md"
 STATES = ("COMPLETED", "IMPLEMENTED_UNVERIFIED", "IN_PROGRESS", "PENDING", "BLOCKED", "UNKNOWN")
+RELEASE_FILES = {"Makefile", ".gitignore", ".dockerignore", "backend/Dockerfile",
+                 "docker/sync.Dockerfile", "backend/requirements.txt", "pyproject.toml",
+                 "sync/filter-rules.txt", "frontend/manifest.json", "frontend/icon.svg"}
 
 
 def git(*args):
@@ -42,15 +45,18 @@ def pending_paths(point):
             tree[name] = info.split()[-1]
     names = git("ls-files", "-co", "--exclude-standard", "-z").split("\0")
     for name in sorted(set(names).union(tree)):
-        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", name) or name == "docs/TASK_CHECKPOINT.md":
+        manual = name in tree and re.fullmatch(r"docs/[\w（）.~\-]+\.md", name)
+        if name == "docs/TASK_CHECKPOINT.md" or not (manual or re.fullmatch(r"[a-zA-Z0-9_./-]+", name)):
             continue
-        if name not in tree and not name.startswith(("scripts/", "backend/app/", ".agents/", "frontend/",
-                                                     "tests/", "sync/", "docs/02-architecture/PHASE2_1_B_")):
+        if (name not in tree and name not in RELEASE_FILES
+                and not name.startswith(("scripts/", "backend/app/", ".agents/", "frontend/",
+                                         "tests/", "sync/", "docs/02-architecture/PHASE2_1_B_"))):
             continue
         path = ROOT / name
-        if ({"data", "worklog", "private", "secrets"}.intersection(path.parts)
-                or path.suffix not in (".md", ".py", ".js", ".html", ".css", ".sh", ".yml", ".yaml")
-                and name not in ("Makefile", ".gitignore")):
+        if Path(name).is_absolute() or {"data", "worklog", "private", "secrets", ".."}.intersection(Path(name).parts):
+            continue
+        if (path.suffix not in (".md", ".py", ".js", ".html", ".css", ".sh", ".yml", ".yaml")
+                and name not in RELEASE_FILES and not re.fullmatch(r"plugins/[^/]+/plugin\.json", name)):
             continue
         if not path.is_file() or path.resolve() != path or name not in tree:
             yield name

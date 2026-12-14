@@ -13,6 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ("backend/app", "frontend", "plugins", "sync", "scripts", "tests",
+         ".dockerignore", "backend/Dockerfile", "backend/requirements.txt", "docker/sync.Dockerfile",
          "pyproject.toml", "docker-compose.yml", ".env.example")
 FORBIDDEN = {"worklog", "data", "secrets", ".env", ".git", ".venv", "__pycache__"}
 EXT = {".py", ".js", ".css", ".json", ".html", ".svg", ".txt", ".sh", ".template"}
@@ -70,6 +71,46 @@ def copy_workspace(dst):
     return files
 
 
+def verify_build_context(dst, files):
+    """Explicit local-only check. BuildKit receives empty fixtures and the ignore rules."""
+    context = subprocess.check_output(["docker", "context", "show"], text=True).strip()
+    host = subprocess.check_output(["docker", "context", "inspect", "--format",
+                                    "{{.Endpoints.docker.Host}}", context], text=True).strip()
+    if context not in {"desktop-linux", "default"} or not host.startswith("unix://"):
+        raise SystemExit("A local Docker socket and built-in builder are required")
+    required = {name for name in files if name.startswith(("backend/app/", "frontend/", "plugins/"))}
+    required.update({"backend/requirements.txt", "sync/sync.sh", "sync/filter-rules.txt"})
+    excluded = {
+        "data/worklog.db", "worklog/priv.md", "backend/data/worklog.db", "backend/data/foo.json",
+        "backend/app/data/example.json", "plugins/a/data/local.json", "plugins/a/secret.key",
+        "secrets/key.pem", "plugins/a/__pycache__/xx.pyc", "frontend/.env", "frontend/.env.example",
+        "frontend/x.db-wal", "backend/app/old.dwrbackup", "plugins/private/example.js",
+        "live-hot-mock/foo.py", "tests/test.py", "docs/foo.md", ".git/config", "sync/local.env",
+        "sync/.secret", "backend/app/.hidden.py", "plugins/a/.git/ignore.js", "plugins/a/example.sqlite",
+        "frontend/debug.log", "plugins/a/worklog/fake.json", "plugins/a/secrets/key.json",
+        "frontend/config.tmp", "plugins/x/backend/data/a.py", "plugins/x/backend/.git/a.py",
+        "plugins/x/frontend/.hidden.js", "plugins/x/frontend/live-hot-test/a.js",
+        "frontend/js/worklog/name.js", "backend/app/secrets/example.py", "backend/app/private/example.py",
+        "plugins/x/backend/__pycache__/a.py", "backend/app/.hidden/sub/test.py", "frontend/js/.hidden/one.js",
+    }
+    if not required.issubset(files) or required & excluded:
+        raise SystemExit("Missing or conflicting build inputs")
+    src, out = dst / "synthetic", dst / "export"
+    for name in required | excluded:
+        path = src / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    shutil.copyfile(dst / ".dockerignore", src / ".dockerignore")
+    (src / "Dockerfile").write_text("FROM scratch\nCOPY . /\n")
+    subprocess.run(["docker", "--context", context, "buildx", "build", "--builder", context,
+                    "--pull=false", "--network=none", "--output", f"type=local,dest={out}", "."],
+                   cwd=src, check=True)
+    found = {str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()}
+    if found != required:
+        raise SystemExit(f"Context missing {len(required - found)}, unexpected {len(found - required)}")
+    print(f"Build context OK: {len(required)} required, {len(excluded)} excluded")
+
+
 def run(kind, targets):
     preflight()
     if targets and (kind != "test" or any(not re.fullmatch(r"tests/test_[a-z0-9_]+\.py(?:::[a-zA-Z0-9_]+)*", t)
@@ -103,6 +144,8 @@ assert not s.sync_enabled and not s.webdav_url and not s.llm_api_key
 assert not s.backup_key_file_path.exists() and not (d/'backend/data').exists()
 print("preflight OK")
 """)
+        if kind == "context":
+            verify_build_context(dst, files)
         if kind in ("static", "release"):
             for name in files:
                 if name.endswith(".py"):
@@ -129,7 +172,7 @@ print("preflight OK")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=["doctor", "static", "test", "collect", "offline", "compose", "release"])
+    parser.add_argument("kind", choices=["doctor", "static", "test", "collect", "offline", "compose", "release", "context"])
     parser.add_argument("targets", nargs="*")
     args = parser.parse_args()
     try:
