@@ -1,8 +1,10 @@
-"""Live Docker system & end-to-end business workflow tests against localhost:8080/8081."""
+"""Live Docker tests. Require an explicit target and separate opt-in for writes."""
 
 from __future__ import annotations
 
 import json
+import os
+import stat
 import uuid
 from pathlib import Path
 from typing import Generator
@@ -13,42 +15,58 @@ import pytest
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
 
-def _load_dotenv() -> dict[str, str]:
-    env_path = ROOT_DIR / ".env"
-    if not env_path.is_file():
-        return {}
+def _live_settings(filename: str | None, *, writes: bool) -> dict[str, str]:
+    if not filename:
+        raise pytest.UsageError("Live tests require --dwr-live-config outside the repository")
+    env_path = Path(filename)
+    if not env_path.is_absolute() or env_path.resolve().is_relative_to(ROOT_DIR) or env_path.is_symlink():
+        raise pytest.UsageError("Use a separate absolute live configuration path outside the repository")
     out: dict[str, str] = {}
-    for line in env_path.read_text(encoding="utf-8").splitlines():
+    fd = os.open(env_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            raise pytest.UsageError("Live configuration must be an owner-only regular file")
+        lines = stream.read().splitlines()
+    for line in lines:
         if "=" in line and not line.strip().startswith("#"):
             k, v = line.split("=", 1)
+            if k.strip() in out:
+                raise pytest.UsageError("Duplicate live setting")
             out[k.strip()] = v.strip()
+    if not out.get("WORKLOG_ADMIN_PASSWORD"):
+        raise pytest.UsageError("Missing live admin password")
+    for field in (("WORKLOG_PORT", "WEBDAV_PORT") if writes else ("WORKLOG_PORT",)):
+        port = out.get(field, "")
+        if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535):
+            raise pytest.UsageError(f"Explicit valid {field} required")
+        out[field] = str(int(port))
+    if writes and (out["WORKLOG_PORT"] == out["WEBDAV_PORT"] or not out.get("WEBDAV_PASS")):
+        raise pytest.UsageError("Write tests require a separate WebDAV port and password")
     return out
 
 
+@pytest.fixture
+def live_ctx(request: pytest.FixtureRequest):
+    if (request.node.name != "test_system_docker_health_config_and_assets_live"
+            and not request.config.getoption("--dwr-live-writes")):
+        raise pytest.UsageError("Write tests require --dwr-live-writes on a disposable target")
+    return request.getfixturevalue("_live_connection")
+
+
 @pytest.fixture(scope="module")
-def live_ctx() -> Generator[tuple[httpx.Client, dict[str, str], dict[str, str]], None, None]:
-    env = _load_dotenv()
-    password = env.get("WORKLOG_ADMIN_PASSWORD", "")
-    if not password:
-        pytest.skip("WORKLOG_ADMIN_PASSWORD missing in .env")
-
-    client = httpx.Client(base_url="http://localhost:8080", timeout=45.0)
-    try:
+def _live_connection(request: pytest.FixtureRequest) -> Generator[tuple[httpx.Client, dict[str, str], dict[str, str]], None, None]:
+    env = _live_settings(request.config.getoption("--dwr-live-config"),
+                         writes=request.config.getoption("--dwr-live-writes"))
+    with httpx.Client(base_url=f"http://127.0.0.1:{env['WORKLOG_PORT']}", timeout=45.0, trust_env=False) as client:
         health = client.get("/api/v1/system/health")
-        if health.status_code != 200:
-            pytest.skip(f"Live backend unhealthy: {health.status_code}")
-    except httpx.RequestError as exc:
-        client.close()
-        pytest.skip(f"Live Docker deployment not reachable on localhost:8080 ({type(exc).__name__})")
-
-    login = client.post("/api/v1/auth/login", json={"password": password})
-    assert login.status_code == 200, "Failed admin login against live backend"
-    token = login.json()["data"]["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
-    try:
+        assert health.status_code == 200, "Live backend unhealthy"
+        login = client.post("/api/v1/auth/login", json={"password": env["WORKLOG_ADMIN_PASSWORD"]})
+        assert login.status_code == 200, "Failed admin login against live backend"
+        token = login.json()["data"]["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
         yield client, headers, env
-    finally:
-        client.close()
 
 
 @pytest.mark.system
@@ -66,9 +84,12 @@ def test_system_docker_health_config_and_assets_live(
     assert health["worklog_writable"] is True
 
     cfg = c.get("/api/v1/system/config", headers=hdr).json()["data"]
-    cfg_dump = json.dumps(cfg)
-    assert env.get("WEBDAV_PASS", "__unused__") not in cfg_dump
-    assert env.get("LLM_API_KEY", "__unused__") not in cfg_dump
+    if {"webdav_pass", "llm_api_key", "admin_password"}.intersection(cfg):
+        pytest.fail("Raw secret field in system config")
+    cfg_dump = json.dumps(cfg, ensure_ascii=False)
+    for key in ("WEBDAV_PASS", "LLM_API_KEY", "WORKLOG_ADMIN_PASSWORD"):
+        if env.get(key) and env[key] in cfg_dump:
+            pytest.fail(f"Config disclosed {key}")
 
     for asset in (
         "/",
@@ -98,7 +119,7 @@ def test_system_webdav_bidirectional_pull_merge_and_search_live(
 ) -> None:
     """Test real multi-container WebDAV remote-preview -> pull-merge -> FTS5 search -> cleanup."""
     c, hdr, env = live_ctx
-    webdav_url = "http://localhost:8081"
+    webdav_url = f"http://127.0.0.1:{env['WEBDAV_PORT']}"
     auth = (env.get("WEBDAV_USER", "worklog"), env.get("WEBDAV_PASS", ""))
 
     probe_id = str(uuid.uuid4())
@@ -111,32 +132,59 @@ def test_system_webdav_bidirectional_pull_merge_and_search_live(
         f"系统测试穿透验证关键字 {probe_token}\n"
     )
 
-    with httpx.Client(base_url=webdav_url, auth=auth, timeout=20.0) as wd:
-        wd.request("MKCOL", "/records")
-        wd.request("MKCOL", "/records/2026-11-18")
-        put_res = wd.put(f"/{rel_path}", content=md_body.encode("utf-8"))
-        assert put_res.status_code in (200, 201, 204), f"WebDAV PUT failed: {put_res.status_code}"
+    def check_preview(expected: list[str]) -> None:
+        response = c.get("/api/v1/sync/remote-preview", headers=hdr)
+        response.raise_for_status()
+        data = response.json()["data"]
+        if ([item["rel_path"] for item in data["remote_only"]] != expected
+                or any(data[k] for k in ("remote_newer", "conflicts_potential", "local_only"))):
+            raise AssertionError("Unexpected workspace differences, refusing test merge or sync")
 
-    try:
-        prev = c.get("/api/v1/sync/remote-preview", headers=hdr)
-        assert prev.status_code == 200, prev.text
-        remote_only_paths = [it["rel_path"] for it in prev.json()["data"]["remote_only"]]
-        assert rel_path in remote_only_paths
+    check_preview([])
+    body = md_body.encode("utf-8")
+    with httpx.Client(base_url=webdav_url, auth=auth, timeout=20.0, trust_env=False) as wd:
+        for folder in ("/records", "/records/2026-11-18"):
+            created = wd.request("MKCOL", folder)
+            assert created.status_code in (201, 405)
+        put = wd.put(f"/{rel_path}", content=body, headers={"If-None-Match": "*"})
+        if put.status_code != 201:
+            raise AssertionError(f"Probe creation not confirmed: {put.status_code}")
+        etag = put.headers.get("ETag")
+        if not etag:
+            current = wd.get(f"/{rel_path}")
+            if current.status_code == 200 and current.content == body:
+                etag = current.headers.get("ETag")
+        if not etag or not etag.startswith('"') or not etag.endswith('"'):
+            raise AssertionError("No strong probe ETag. Stop for manual review")
+        pulled = False
+        try:
+            check_preview([rel_path])
+            pull = c.post("/api/v1/sync/pull-merge", headers=hdr)
+            if pull.status_code != 200 or pull.json()["data"]["pulled"] != 1:
+                raise AssertionError("Probe pull not confirmed")
+            pulled = True
+            srch = c.get("/api/v1/search", params={"q": probe_token}, headers=hdr)
+            assert srch.status_code == 200
+            assert srch.json()["data"]["total"] >= 1
+        finally:
+            # Never remove a collection, a replacement file or an unconfirmed local record.
+            removed = wd.delete(f"/{rel_path}", headers={"If-Match": etag})
+            if removed.status_code not in (200, 204):
+                raise AssertionError(f"Probe cleanup not confirmed: {removed.status_code}")
+            if pulled:
+                path = f"/api/v1/records/{probe_id}"
+                current = c.get(path, headers=hdr)
+                current.raise_for_status()
+                record = current.json()["data"]
+                if (record["id"] != probe_id
+                        or record["content"].strip() != f"系统测试穿透验证关键字 {probe_token}"):
+                    raise AssertionError("Local probe changed. Stop for manual review")
+                c.delete(path, headers=hdr).raise_for_status()
+                c.delete(f"/api/v1/trash/record/{probe_id}/permanent", headers=hdr).raise_for_status()
 
-        pull = c.post("/api/v1/sync/pull-merge", headers=hdr)
-        assert pull.status_code == 200, pull.text
-
-        srch = c.get("/api/v1/search", params={"q": probe_token}, headers=hdr)
-        assert srch.status_code == 200
-        assert srch.json()["data"]["total"] >= 1
-    finally:
-        c.delete(f"/api/v1/records/{probe_id}", headers=hdr)
-        c.delete(f"/api/v1/trash/record/{probe_id}/permanent", headers=hdr)
-        with httpx.Client(base_url=webdav_url, auth=auth, timeout=20.0) as wd:
-            wd.delete(f"/{rel_path}")
-            wd.delete("/records/2026-11-18/")
-        c.post("/api/v1/sync/trigger", headers=hdr)
-
+    check_preview([])
+    trigger = c.post("/api/v1/sync/trigger", headers=hdr)
+    assert trigger.status_code == 200
     chk = c.get("/api/v1/system/integrity-check", headers=hdr).json()["data"]
     assert chk["is_consistent"] is True
 

@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from app.config import reset_settings_cache
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("DailyWorkRecords live verification")
+    group.addoption("--dwr-live-config", help="Explicit private settings file for an approved loopback target")
+    group.addoption("--dwr-live-writes", action="store_true", help="Allow write tests on an approved disposable stack")
+
+
 @pytest.fixture()
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     worklog_dir = tmp_path / "worklog"
