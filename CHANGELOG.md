@@ -8,3 +8,4 @@
 | 2026-12-13 | Phase 2.1-B | 接管及 WM1 复核 | 项目治理、只读审计 | 继承原规则和实施成果，建立状态、流程、变更及保护证据，向原风险、债务和矩阵追加复核 | 仅管理文档，API、数据库、服务集成和配置无本次变更 | 隔离回归 274 通过，11 实机未执行，98 警告。WM1 未签收 | 未部署 | [接管报告](docs/02-architecture/CODEX_HANDOVER_REPORT.md) |
 | 2026-12-14 | 工程自治 | ENG-01 | 工程规则与隔离入口 | 七个技能、续执行、隔离门禁、独立本地恢复分支 | 开发流程，无生产变更 | 规则发现和 14 项定向通过 | NOT_DEPLOYED | [检查点](docs/TASK_CHECKPOINT.md) |
 | 2026-12-14 | Phase 2.1-B | WM2～5 本地候选 | 事务恢复、迁移、调度和数据一致性 | 插件升级、通知与 SMTP、初始化、回收站、附件、标签、同步、索引及 UI。新增显式 v1 迁移入口 | VERIFIED_OFFLINE，391 通过，11 排除，253 警告，签收 NOT_REVIEWED | NOT_DEPLOYED，WM5-03 BLOCKED | [综合验收](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |
+| 2026-12-14 | Phase 2.1-B | 发布准备与断点 | 修复构建过滤及检查点漏报 | 收紧两个镜像的构建输入，合成验证 314 项保留和 37 项排除，扩展发布摘要和路径检查 | bc5ab16 离线 392 通过，11 排除，253 警告 | NOT_DEPLOYED，WM5-03 BLOCKED | [补验](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |
