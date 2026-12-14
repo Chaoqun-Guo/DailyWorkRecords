@@ -97,3 +97,10 @@
 | **R21B-016** | **P2 / 潜在风险** | `plugins/manager.py:1040-1117` (`install_zip`) | 校验了 5MB 压缩包体积、路径穿越与符号链接，但未校验解压后单文件与总大小限制及重复条目 | 为 `install_zip` 补充解压总上限 (`20MB`) 与重复路径名拒绝 | 否 / 否 | 构造重复文件名或解压膨胀插件包验证被拒 |
 | **R21B-017** | **P2 / 潜在风险** | `system_init_service.py:150,237,595`, `routers/system.py:192-197` | 清理错键名 `dashboard:layout`（实际 `dashboard:modules`）、漏 `plugins:nav_prefs`；省略确认字段时绕过确认 | 修正键名清单，强制要求必须提供 `confirm_text` 或 `admin_password` 校验 | 否 / 否 | 验证省略确认字段被 400 拒绝且正确重置模块布局键 |
 | **R21B-018** | **P2 / 代码质量** | `backup_service.py:538-588` vs `trash_service.py` vs `record_service.py:383-444`, `database.py:152-164` | 3 处重复回收站删除/恢复逻辑口径不一；`record_relations` 表全库只写不读 | 合并收口为统一 `TrashService` 清理接口；待 Phase 3/4 评估后停写废弃 `record_relations` | 否 / 否 | 统一调用方后运行现有回收站全套回归测试 |
+
+
+## 2026-12-14 综合复核
+
+[更新矩阵](PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm5-offline)及[验收报告](PHASE2_1_B_OFFLINE_ACCEPTANCE.md)记录 R21B-001～018 和 DEF-B2-01～09 的本地控制点。插件并发、迁移、附件意图日志、合并撤销及报告级联已验证至离线范围。生产的 Secret、历史包、存量库迁移和真实同步仍未验收。
+
+用户确认本地空工作区为主动初始化结果。远端仍保留旧内容，SOURCE_EMPTY 已阻断同步。保持原状，禁止将远端自动视为恢复源或删除目标。新旧数据共存和远端留存策略需要单独确认。同步脚本变更不会随仅重建 backend 生效。

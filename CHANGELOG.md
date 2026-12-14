@@ -7,3 +7,4 @@
 | 2026-12-14 | Phase 2.1-B | Module 1-R | 剩余缺陷整改 | 查询屏障、租约与启动、文件密钥、双恢复证明、状态关联和防重 | 导入及本地还原可选 tx_id，状态查询可按编号核验，无 Schema 变化，Compose 仅 backend 声明 Secret | VERIFIED_OFFLINE，330 通过、11 排除，用户 NOT_REVIEWED | NOT_DEPLOYED | [最终报告](docs/02-architecture/PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md) |
 | 2026-12-13 | Phase 2.1-B | 接管及 WM1 复核 | 项目治理、只读审计 | 继承原规则和实施成果，建立状态、流程、变更及保护证据，向原风险、债务和矩阵追加复核 | 仅管理文档，API、数据库、服务集成和配置无本次变更 | 隔离回归 274 通过，11 实机未执行，98 警告。WM1 未签收 | 未部署 | [接管报告](docs/02-architecture/CODEX_HANDOVER_REPORT.md) |
 | 2026-12-14 | 工程自治 | ENG-01 | 工程规则与隔离入口 | 七个技能、续执行、隔离门禁、独立本地恢复分支 | 开发流程，无生产变更 | 规则发现和 14 项定向通过 | NOT_DEPLOYED | [检查点](docs/TASK_CHECKPOINT.md) |
+| 2026-12-14 | Phase 2.1-B | WM2～5 本地候选 | 事务恢复、迁移、调度和数据一致性 | 插件升级、通知与 SMTP、初始化、回收站、附件、标签、同步、索引及 UI。新增显式 v1 迁移入口 | VERIFIED_OFFLINE，391 通过，11 排除，253 警告，签收 NOT_REVIEWED | NOT_DEPLOYED，WM5-03 BLOCKED | [综合验收](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |

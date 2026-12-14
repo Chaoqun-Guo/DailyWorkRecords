@@ -1,15 +1,15 @@
-# 任务检查点 · WM5 · IN_PROGRESS
+# 任务检查点 · WM5 · COMPLETED
 
-最后更新 2026-12-14T21:48:18+08:00。当前阶段及目标见下方最后一条流水和[需求池](PRODUCT_BACKLOG.md)中 WM5 行。
+最后更新 2026-12-14T21:51:46+08:00。当前阶段及目标见下方最后一条流水和[需求池](PRODUCT_BACKLOG.md)中 WM5 行。
 
 - 用户原始需求摘要：综合离线回归与恢复。
 - 授权：按 [AGENTS.md](../AGENTS.md) 实施、隔离测试、审查、文档及本地提交。禁止未授权生产变更、真实数据操作、外传、收费、Push、破坏性 Git 及重大决策变更。异地延期。
-- Git：main HEAD e946a16e24471e824702bffc9e45a86754a606db。最近本地恢复点 codex/phase21b-local 8774f42ab6b83e990531aa8222ee532d8d2097f9。基线 52715da。索引独立，工程恢复点不含生产数据。
-- 变更文件：本轮已归档路径用 git diff --name-only 52715da 8774f42ab6b83e990531aa8222ee532d8d2097f9，未归档文件需逐字节对照该树并查 git status -uall（含 main 未跟踪项）。详见流水。
-- 未归档工程文件（筛选快照，不含检查点自身）为 README.md、backend/app/exceptions.py、backend/app/main.py、backend/app/plugins/manager.py、backend/app/repositories/attachment_repo.py、backend/app/repositories/record_repo.py、backend/app/routers/backup.py、backend/app/routers/knowledge.py、backend/app/routers/system.py、backend/app/services/attachment_service.py、backend/app/services/attachment_tx_service.py、backend/app/services/backup_service.py、backend/app/services/file_batch.py、backend/app/services/import_tx_service.py、backend/app/services/integrity_service.py、backend/app/services/project_service.py、backend/app/services/record_service.py、backend/app/services/relation_audit.py、backend/app/services/sync_service.py、backend/app/services/system_init_service.py、backend/app/services/tag_service.py、backend/app/services/trash_service.py、frontend/js/components/modal.js、frontend/js/pages/settings.js、scripts/checkpoint.py、scripts/quality.py、sync/sync.sh、tests/import_recovery.html、tests/test_attachment_tx.py、tests/test_consistency_and_init_trash.py、tests/test_import_recovery_browser.py、tests/test_mixed_recovery.py、tests/test_subproject_d.py、tests/test_sync_safety.py、tests/test_system_init.py。以 Git 全量清单核实其他文件及模式变化。
+- Git：main HEAD e946a16e24471e824702bffc9e45a86754a606db。最近本地恢复点 codex/phase21b-local fc3ee4b5431933708d809b7120016f2c8aa15d3b。基线 52715da。索引独立，工程恢复点不含生产数据。
+- 变更文件：本轮已归档路径用 git diff --name-only 52715da fc3ee4b5431933708d809b7120016f2c8aa15d3b，未归档文件需逐字节对照该树并查 git status -uall（含 main 未跟踪项）。详见流水。
+- 未归档工程文件（筛选快照，不含检查点自身）为 CHANGELOG.md、docs/01-audit/TECH_DEBT.md、docs/02-architecture/PHASE2_1_B_BATCH2_RISK_REGISTER.md、docs/02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md、docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md、docs/02-architecture/PHASE2_1_B_RISK_REGISTER.md、docs/DECISIONS.md、docs/DEVELOPMENT_WORKFLOW.md、docs/PRODUCT_BACKLOG.md、docs/PROJECT_STATUS.md。以 Git 全量清单核实其他文件及模式变化。
 - 已完成及测试：见流水和[项目状态](PROJECT_STATUS.md)。待办与未完成测试以最近结果及[矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md)为准。只有开始记录的操作均视为 UNKNOWN，复验前不得登记通过。
 - 决策：沿用[决策索引](DECISIONS.md)。生产只读取证，隔离副本运行测试。阻塞：本步骤无已确认阻塞。生产操作需单独授权，异地资源待定。
-- 下一步：提交核对后的工程文件，再核准保护证据、矩阵、报告
+- 下一步：提交后复核状态并保存生产授权停止点
 
 ## 操作流水（上海时间）
 
@@ -44,3 +44,9 @@
 - 2026-12-14T17:01:36+08:00 · WM5 · IN_PROGRESS · 同步阻断及损坏事务冻结反例 2 passed，8 warnings。首轮已有较早副本正在测试，结果仅供定位。现开始 make release-check 最新副本，新增候选源文件一致性复核。
 - 2026-12-14T17:02:12+08:00 · WM5 · IN_PROGRESS · 较早 ab27f954 快照 make release-check 收集 399，388 passed 11 deselected 253 warnings，312.05s。候选 77d30eb9 正在回归，结果 UNKNOWN。准备修改用户、部署、开发手册与决策记录。
 - 2026-12-14T21:48:18+08:00 · WM5 · IN_PROGRESS · 续执行核验 main e946a16、恢复点 8774f42、149 M、92 未跟踪、无暂存。make release-check 退出 0，402 收集，391 passed 11 deselected 253 warnings 307.55s，Python 与 JS 语法及 Compose 通过，0 drift。准备复核 378 文件摘要并归档实现。
+- 2026-12-14T21:48:38+08:00 · WM5 · IN_PROGRESS · 378 文件 SHA 汇总与通过的 77d30eb9 相同。39 文件提交 fc3ee4b，工作树与暂存保持。复核运行数据与容器仅取只读摘要。
+- 2026-12-14T21:49:08+08:00 · WM5 · BLOCKED · 只读复核发现生产工作区与历史元数据基线不符，定时同步 SOURCE_EMPTY 阻断。容器原 ID 未重启，WebDAV 与备份摘要未变。生产保护验收 BLOCKED。已提示用户，停止发布、同步、恢复与测试，先只读取证。
+- 2026-12-14T21:49:43+08:00 · WM5 · IN_PROGRESS · 只读日志确认生产容器有经认证的选择性初始化，与合成用例操作范围不同。产品负责人确认是主动清空并要求保留空工作区。解除归因待核实阻塞，原基线保留为历史证据。SOURCE_EMPTY 仍阻断同步，不恢复、不推送、不清理。
+- 2026-12-14T21:50:57+08:00 · WM5 · IN_PROGRESS · 已写 PHASE2_1_B_OFFLINE_ACCEPTANCE.md，区分历史、离线结果、用户确认的生产变化与未运行门禁。准备对齐原矩阵、风险登记、需求池及状态页。
+- 2026-12-14T21:51:27+08:00 · WM5 · IN_PROGRESS · PROJECT_STATUS、工作流、需求池、决策、变更、风险、债务和综合矩阵已更新。准备校验增量链接、工程摘要及未提交文件。
+- 2026-12-14T21:51:46+08:00 · WM5 · COMPLETED · 76 处新增本地链接无缺失，工程 378 文件摘要复核一致。ENG-01、WM1～4 和 WM5 离线验收完成。保留已确认空工作区，生产发布未授权。即将提交 11 份验收与管理文档。

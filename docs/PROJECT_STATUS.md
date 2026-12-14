@@ -2,7 +2,9 @@
 
 更新于 2026-12-14（上海时间）。本页是跨会话入口。先读 [AGENTS.md](../AGENTS.md) 和 [开发流程](DEVELOPMENT_WORKFLOW.md)，再核对实际工作树、运行环境和本轮授权。
 
-**Phase 2.1-B 正在连续推进离线治理。** 2026-12-14 起由 Codex 自主交付，产品负责人保留生产及高风险决定。模块一 VERIFIED_OFFLINE，用户 NOT_REVIEWED，生产 NOT_DEPLOYED。[模块一证据](02-architecture/PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md)与[交接报告](02-architecture/CODEX_HANDOVER_REPORT.md)保留历史时点。按[需求池](PRODUCT_BACKLOG.md)继续，不需新 Prompt。
+**Phase 2.1-B 离线技术验收完成。** [综合报告](02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md)和[当前矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm5-offline)覆盖工程自治、WM1～4、WM5 离线范围。391 项通过。用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。WM5-03 BLOCKED，生产操作需要独立授权。
+
+**保留空工作区。** 2026-12-14 用户确认已主动初始化生产业务内容。21:48 只读核对本地文件、附件和业务记录已清空，数据库版本 0。WebDAV 活跃区 28 文件、归档 657，定时同步因 SOURCE_EMPTY 停止推送。不得自动同步、恢复或清理。下方历史数据只用于对照。
 
 ## 版本与工作树
 
@@ -29,12 +31,12 @@
 ## 当前进度与依赖
 
 - [九项当前矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm1-r)及 G01～G20 见最终报告。接管时的 IN_PROGRESS 和依赖阻塞记录仅用于追溯。
-- 二、三已具备来自模块一的离线技术前置条件，已授权自主实施。四依赖一、三，五依赖一至四。保留 [统一计划 §4](02-architecture/PHASE2_1_B_COMPREHENSIVE_IMPLEMENTATION_PLAN.md)。
+- 模块二、三依赖模块一，模块四依赖一、三，模块五离线验证已覆盖一至四。保留 [统一计划 §4](02-architecture/PHASE2_1_B_COMPREHENSIVE_IMPLEMENTATION_PLAN.md)。
 - 原始风险入口为[总登记](02-architecture/PHASE2_1_B_RISK_REGISTER.md)、[Batch 2 登记与接管补充](02-architecture/PHASE2_1_B_BATCH2_RISK_REGISTER.md)和[技术债务](01-audit/TECH_DEBT.md)。以原编号追踪，禁止将单次回归通过当作风险销项。
 
-## 生产实测摘要
+## 历史生产实测摘要
 
-2026-12-14 复核容器仍为原部署。生产数据库、worklog、附件、备份和 WebDAV 两区保持基线。热点插件自动刷新两份缓存，同步日志和状态更新。工作树 Compose 仅 backend 声明密钥。下面为交接当日记录。
+2026-12-14 16:56 初始化前复核容器仍为原部署。生产数据库、worklog、附件、备份和 WebDAV 两区保持基线。热点插件自动刷新两份缓存，同步日志和状态更新。工作树 Compose 仅 backend 声明密钥。下面为交接当日记录。
 
 | 对象 | 2026-12-13 只读采样结果 |
 |---|---|
@@ -49,4 +51,8 @@ OFFSITE-01 至 03（目标接入、上传、异地恢复演练）均为 DEFERRED
 
 ## 当前工作与下一步
 
-[检查点](TASK_CHECKPOINT.md)记录最近操作。ENG-01 已验证，Codex 0.177.3 实测加载根指令和七项项目技能，独立续执行验证能识别中断步骤。make doctor、static、compose 通过，工程与路径定向 14 通过。WM2、WM3 已启动。依次核验 WM2、WM3、WM4、WM5 离线门禁。生产 WM5-03 待单独授权。管理、测试及代码变更以本地 codex/phase21b-local 分支保存，工作树仍在 main。历史工程基线 52715da，最近版本用 git log -1 codex/phase21b-local 核验。异地延期不变。
+[检查点](TASK_CHECKPOINT.md)为单一动态入口。ENG-01 已验证。Codex 0.177.3 实测加载根指令和七项技能，独立任务与中断续执行验证通过。工程与路径定向 14 项通过。最终 make release-check 收集 402，离线 391 通过，11 实机排除，253 警告。核验摘要见综合报告。
+
+保留 main e946a16 及其原有工作树，未改暂存。继承工程基线 52715da，机制 68159c2，插件及通知后端 8774f42，最终离线候选 fc3ee4b。用 git log -1 codex/phase21b-local 查最新本地版本。使用 git diff --name-status 52715da codex/phase21b-local 核实交付路径，再与检查点、当前源码实查比对。
+
+当前没有剩余已授权离线实施项。后续收到简短续执行指令时先核验真实状态及新增授权。有缺口先补安全项。生产迁移、服务重建、真实历史包解密及实机测试待独立授权。空工作区须保留。同步策略未决，异地继续延期。

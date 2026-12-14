@@ -123,3 +123,25 @@ NEW-n 对应 R21B-NEW-n。模块整体 IN_PROGRESS，WM2/WM3 集成验收 BLOCKE
 | WM1-09 | IN_PROGRESS | 补故障窗口、浏览器、全量回归 | FAULT 表、专项、离线全集 | VERIFIED_OFFLINE | NOT_REVIEWED |
 
 DEF-B2-02 和 06 仅更新本模块锁序与互斥证据。模块二插件安装事务、模块三迁移及模块四附件事务未实施。正式用户验收、生产 Secret 和容器内历史归档验证仍待办理。
+
+
+<a id="wm5-offline"></a>
+## 2026-12-14 综合离线复核
+
+本节更新上方各时点记录。复核版本 fc3ee4b，详见[综合证据](PHASE2_1_B_OFFLINE_ACCEPTANCE.md)。VERIFIED_OFFLINE 限本地技术范围，用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。
+
+| 工作包 | 关联条目 | 证据 | 技术状态 |
+|---|---|---|---|
+| WM1-01～09 | R21B-002、003、004、008，DEF-B2-01～05、07，NEW-1～3 | [1-R 验收](PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md)，导入回滚、连接、路径、密钥、浏览器及全量回归 | VERIFIED_OFFLINE，DEF-B2-03、NEW-2 实机部分 BLOCKED |
+| WM2-01～05 | R21B-016、DEF-B2-02、06 | test_plugin_zip_tx 的限额、双故障、互斥、重启恢复及 SDK 回归 | VERIFIED_OFFLINE |
+| WM3-01、06 | R21B-006、DEF-B2-09 | test_notifications_reliability 旧包、无损迁移、幂等与故障测试 | VERIFIED_OFFLINE |
+| WM3-02～05 | R21B-010、011、012、014、015 | 同文件的告警、重试、摘要与 SMTP，test_subproject_c 和设置页 | VERIFIED_OFFLINE |
+| WM4-01、05 | R21B-017 | test_system_init、test_consistency_and_init_trash 和浏览器双校验 | VERIFIED_OFFLINE |
+| WM4-02、05 | R21B-013、018 | test_trash_all_entities、记录回归及项目报告路径、分享和版本清理 | VERIFIED_OFFLINE |
+| WM4-03、05 | R21B-001、007 | test_subproject_d、test_sync_safety 和文件撤销与强杀测试 | VERIFIED_OFFLINE |
+| WM4-04、05 | R21B-005、009，DEF-B2-08 | test_attachment_tx、标签、外键、索引及恢复冲突 | VERIFIED_OFFLINE |
+| WM5-01、02 | 全量与组合演练 | 402 收集，391 通过，11 实机排除，253 警告。test_mixed_recovery 通过 | VERIFIED_OFFLINE |
+| WM5-03 | 生产验证 | 未授权生产发布、备份、迁移、真实历史解密、live 联调或主动同步 | BLOCKED |
+| WM5-04 | 证据和基线核对 | 原基线 28 文件、14 附件行后由用户主动初始化清空，按用户要求保留空状态。WebDAV 28/657 未变，SOURCE_EMPTY 阻断。旧数据不变条件不再成立 | 只读差异复核完成，生产未验收 |
+
+TD-001、003、007 继续 OUT_OF_SCOPE。TD-002 仅标签写回覆盖，插件权限债务仍开放。TD-004 的导入、同步合并与本地备份保护已离线验证。TD-005、006、008 对应回收站级联、标签写回、项目报告往返与重建通过离线测试。OFFSITE-01～03 继续 DEFERRED_WAITING_FOR_RESOURCES，延期决定不等于技术通过。

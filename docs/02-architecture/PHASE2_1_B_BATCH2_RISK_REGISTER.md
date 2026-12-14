@@ -49,3 +49,10 @@
 | DEF-B2-08/09 | 状态不变 | 归模块四和三，未启动 |
 
 异地三项仍 DEFERRED_WAITING_FOR_RESOURCES。本轮无生产部署授权。
+
+
+## 2026-12-14 综合复核
+
+[更新矩阵](PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm5-offline)及[验收报告](PHASE2_1_B_OFFLINE_ACCEPTANCE.md)记录 R21B-001～018 和 DEF-B2-01～09 的本地控制点。插件并发、迁移、附件意图日志、合并撤销及报告级联已验证至离线范围。生产的 Secret、历史包、存量库迁移和真实同步仍未验收。
+
+用户确认本地空工作区为主动初始化结果。远端仍保留旧内容，SOURCE_EMPTY 已阻断同步。保持原状，禁止将远端自动视为恢复源或删除目标。新旧数据共存和远端留存策略需要单独确认。同步脚本变更不会随仅重建 backend 生效。
