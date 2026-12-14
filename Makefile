@@ -3,8 +3,12 @@
 dev:
 	PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port $${WORKLOG_PORT:-8080}
 
-test:
-	.venv/bin/pytest tests/ -v
+.PHONY: doctor static collect offline compose release-check
+doctor static test collect offline compose:
+	.venv/bin/python -IB scripts/quality.py $@
+
+release-check:
+	.venv/bin/python -IB scripts/quality.py release
 
 up:
 	docker compose up -d --build

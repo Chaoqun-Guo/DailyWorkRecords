@@ -5,7 +5,7 @@ description: Remediation workspace governance enforcing AGENTS.md, GEMINI.md, an
 # Remediation Governance Rules
 
 ## 1. Governance Hierarchy
-- **Global engineering & data contracts**: `AGENTS.md` and `GEMINI.md` at repository root apply across the entire workspace.
+- **Global engineering & data contracts**: `AGENTS.md` at repository root governs current engineering and permissions. GEMINI.md provides historical context.
 - **Remediation program scope & phase gates**: `REMEDIATION_SCOPE.md` governs all remediation work from Phase 0 through Phase 5.
 - **Evidence-first rule**: Never assume implementation matches documentation (`AGENTS.md` §2, `GEMINI.md`). Always inspect actual code under `backend/`, `frontend/`, `plugins/`, `sync/`, `docker/`, and `tests/` before proposing changes or updating architecture docs.
 

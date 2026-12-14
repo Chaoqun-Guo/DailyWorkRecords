@@ -14,4 +14,4 @@ When executing `/system-audit` or any Phase 1 audit task:
 3. **Permitted Output Destination Only**:
    - Audit findings and evidence reports may ONLY be written to `docs/remediation/` (e.g., `docs/remediation/audit-report.md`) or presented directly in chat artifacts/responses.
 4. **Halt Before Phase 2/3**:
-   - Complete all audit verification, cite exact file paths and symbol/line evidence, and wait for explicit user approval before entering architecture modifications or implementation.
+   - Complete all audit verification, cite exact file paths and symbol/line evidence, and stop standalone audits with findings. An already authorized engineering workflow may then resume under AGENTS.md.

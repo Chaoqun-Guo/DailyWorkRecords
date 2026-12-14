@@ -69,17 +69,19 @@ make dev
 
 ## 常用运维与研发命令
 
-```bash
-# 运行全部 pytest 自动化测试（含本地单元/集成与在线系统测试）
-make test
+[开发流程](docs/DEVELOPMENT_WORKFLOW.md) · [状态](docs/PROJECT_STATUS.md) · [检查点](docs/TASK_CHECKPOINT.md)。make test 仅在临时副本执行离线测试。
 
-# 仅运行离线测试套件（无需 Docker 容器启动）
-.venv/bin/pytest tests/ -m "not system and not e2e" -v
+```bash
+# 先检查隔离前提，再在独立临时副本收集与验证
+make doctor
+make static
+make offline
+.venv/bin/python -IB scripts/quality.py test tests/test_engineering_gates.py
 
 # 快速创建新插件骨架
 .venv/bin/python scripts/new_plugin.py --id my-helper --name "我的插件" --preset full
 
-# 启停 Docker Compose 服务
+# 生产启停需另行明确授权
 make up
 make down
 make logs

@@ -25,3 +25,13 @@ data/
 .DS_Store
 .vscode/
 .idea/
+
+# Local secrets, snapshots and database sidecars
+secrets/
+*.key
+*.pem
+*.sqlite*
+*.db-journal
+*.dwrbackup
+.env.*
+!.env.example

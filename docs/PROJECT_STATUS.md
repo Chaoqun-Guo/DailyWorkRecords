@@ -2,7 +2,7 @@
 
 更新于 2026-12-14（上海时间）。本页是跨会话入口。先读 [AGENTS.md](../AGENTS.md) 和 [开发流程](DEVELOPMENT_WORKFLOW.md)，再核对实际工作树、运行环境和本轮授权。
 
-**Phase 2.1-B 模块一已完成本轮离线技术核验，等待用户正式验收。** WM1-01～09 为 VERIFIED_OFFLINE，用户 NOT_REVIEWED，生产 NOT_DEPLOYED。[最终报告](02-architecture/PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md)记录真实故障位置、分组结果和生产保护证据。[原交接报告](02-architecture/CODEX_HANDOVER_REPORT.md)保留接管时点记录。
+**Phase 2.1-B 正在连续推进离线治理。** 2026-12-14 起由 Codex 自主交付，产品负责人保留生产及高风险决定。模块一 VERIFIED_OFFLINE，用户 NOT_REVIEWED，生产 NOT_DEPLOYED。[模块一证据](02-architecture/PHASE2_1_B_MODULE1_R_FINAL_ACCEPTANCE.md)与[交接报告](02-architecture/CODEX_HANDOVER_REPORT.md)保留历史时点。按[需求池](PRODUCT_BACKLOG.md)继续，不需新 Prompt。
 
 ## 版本与工作树
 
@@ -29,7 +29,7 @@
 ## 当前进度与依赖
 
 - [九项当前矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm1-r)及 G01～G20 见最终报告。接管时的 IN_PROGRESS 和依赖阻塞记录仅用于追溯。
-- 二、三已具备来自模块一的离线技术前置条件，尚未获准实施。四依赖一、三，五依赖一至四。保留 [统一计划 §4](02-architecture/PHASE2_1_B_COMPREHENSIVE_IMPLEMENTATION_PLAN.md)。
+- 二、三已具备来自模块一的离线技术前置条件，已授权自主实施。四依赖一、三，五依赖一至四。保留 [统一计划 §4](02-architecture/PHASE2_1_B_COMPREHENSIVE_IMPLEMENTATION_PLAN.md)。
 - 原始风险入口为[总登记](02-architecture/PHASE2_1_B_RISK_REGISTER.md)、[Batch 2 登记与接管补充](02-architecture/PHASE2_1_B_BATCH2_RISK_REGISTER.md)和[技术债务](01-audit/TECH_DEBT.md)。以原编号追踪，禁止将单次回归通过当作风险销项。
 
 ## 生产实测摘要
@@ -47,8 +47,6 @@
 
 OFFSITE-01 至 03（目标接入、上传、异地恢复演练）均为 DEFERRED_WAITING_FOR_RESOURCES。用户确认延期，延期决定 ACCEPTED，三项技术成果尚未签收，未据此推定 WAIVED_BY_USER。待异地机器或存储和独立外传授权。
 
-## 下一次会话与停止点
+## 当前工作与下一步
 
-1. 等待用户正式验收。未获下一项授权前停在模块一。
-2. 生产部署仍须模块五门禁与独立授权，包括实际 Secret 挂载、容器内历史归档兼容、单 Worker、恢复与回退验证。未获生产数据变更、清理或对外上传授权。
-3. 后续按 [CHANGELOG.md](../CHANGELOG.md) 登记，保留原工作树和历史证据。
+[检查点](TASK_CHECKPOINT.md)记录最近操作。ENG-01 已验证，Codex 0.177.3 实测加载根指令和七项项目技能，独立续执行验证能识别中断步骤。make doctor、static、compose 通过，工程与路径定向 14 通过。WM2、WM3 已启动。依次核验 WM2、WM3、WM4、WM5 离线门禁。生产 WM5-03 待单独授权。管理、测试及代码变更以本地 codex/phase21b-local 分支保存，工作树仍在 main。历史工程基线 52715da，最近版本用 git log -1 codex/phase21b-local 核验。异地延期不变。

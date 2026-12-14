@@ -1,6 +1,6 @@
 ---
 name: system-audit
-description: Execute a strict read-only Phase 0/Phase 1 system audit of DailyWorkRecords against AGENTS.md, GEMINI.md, and REMEDIATION_SCOPE.md without modifying business code, databases, or user data. Activate when the user invokes /system-audit or asks to audit the codebase, workflows, plugins, or data integrity before remediation.
+description: Execute a strict read-only Phase 0/Phase 1 system audit of DailyWorkRecords against AGENTS.md, GEMINI.md, and REMEDIATION_SCOPE.md without modifying business code, databases, or user data. Activate when the user invokes /system-audit or asks specifically for a read-only baseline audit before remediation.
 ---
 
 # System Audit Workflow (Phase 1 — Read-Only)
@@ -8,15 +8,15 @@ description: Execute a strict read-only Phase 0/Phase 1 system audit of DailyWor
 Execute a comprehensive, evidence-grounded audit of the Personal Work & Knowledge Management System (`DailyWorkRecords`) while keeping all source code, databases, user Markdown files, and remote backups **100% untouched**.
 
 > [!CAUTION]
-> **STRICT READ-ONLY MODE**: During this workflow, NEVER modify files in `backend/`, `frontend/`, `plugins/`, `sync/`, `docker/`, `tests/`, `./worklog/`, or `./data/`. Do NOT run destructive `git` commands, DB writes, or WebDAV uploads/overwrites. Audit deliverables may ONLY be written under `docs/remediation/` (after confirming with the user if persisting to repo) or returned as structured output.
+> **STRICT READ-ONLY MODE**: During this workflow, NEVER modify files in `backend/`, `frontend/`, `plugins/`, `sync/`, `docker/`, `tests/`, `./worklog/`, or `./data/`. Do NOT run destructive `git` commands, DB writes, or WebDAV uploads/overwrites. Audit deliverables may ONLY be written under `docs/remediation/` or returned as structured output.
 
 ## Scope & Governance Inputs
 
 Read before auditing:
-- [AGENTS.md](../../AGENTS.md)
-- [GEMINI.md](../../GEMINI.md)
-- [REMEDIATION_SCOPE.md](../../REMEDIATION_SCOPE.md)
-- [Governance Baseline](../../docs/remediation/GOVERNANCE_BASELINE.md)
+- [AGENTS.md](../../../AGENTS.md)
+- [GEMINI.md](../../../GEMINI.md)
+- [REMEDIATION_SCOPE.md](../../../REMEDIATION_SCOPE.md)
+- [Governance Baseline](../../../docs/remediation/GOVERNANCE_BASELINE.md)
 
 ## Audit Execution Steps
 
@@ -52,4 +52,4 @@ Compile findings strictly from observed file paths, line ranges, symbol names, a
 3. **Architecture, Contract, Data Integrity & Plugin Risks** (prioritized `P0` / `P1` / `P2`)
 4. **Proposed Phase 2 Architecture & Phase 3–5 Remediation Plan**
 
-Wait for explicit user confirmation before transitioning out of read-only audit into Phase 2/3 changes.
+Standalone read-only audits stop with findings. For an already authorized engineering task, return findings to its implementation workflow.
