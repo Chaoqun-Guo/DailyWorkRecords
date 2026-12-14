@@ -90,7 +90,7 @@ class BackupService:
             operation="import_zip",
         )
 
-    def rebuild_index(self) -> dict[str, Any]:
+    def rebuild_index(self, *, transaction_conn=None, repair_proven_dangling_fks=False) -> dict[str, Any]:
         """16-step full SQLite + FTS5 rebuild from canonical Markdown files."""
         start_t = time.monotonic()
         root, _ = assert_safe_workspace_target(
@@ -99,6 +99,16 @@ class BackupService:
             require_explicit_target=False,
             require_same_workspace=True,
         )
+        from app.services.relation_audit import ATT_URL, repair, scan
+        if repair_proven_dangling_fks:
+            if transaction_conn is not None or repair_proven_dangling_fks is not True:
+                raise AppError("E-3001", "修复需要独立维护窗口", status_code=400)
+            return repair(self)
+        dangling, errors = scan(root)
+        if dangling or errors:
+            logger.warning("Index rebuild blocked", extra={"data": {"relations": len(dangling)}})
+            return {"rebuilt": False, "dangling_relations": dangling, "errors": errors,
+                    "duration_ms": int((time.monotonic() - start_t) * 1000)}
         ensure_worklog_dirs(root)
         self.db.rebuilding = True
         errors: list[dict[str, str]] = []
@@ -116,12 +126,15 @@ class BackupService:
 
         try:
             # Step 1: Ensure schema & auth config exist (handles wiped worklog.db)
-            self.db.init_schema()
-            ensure_auth_initialized(self.db, self.settings)
+            from contextlib import nullcontext
+            if transaction_conn is None:
+                self.db.init_schema()
+                ensure_auth_initialized(self.db, self.settings)
 
             ts_now = now_iso(self.settings.tz)
 
-            with self.db.transaction() as conn:
+            with (self.db.transaction() if transaction_conn is None else nullcontext(transaction_conn)) as conn:
+                previous = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM attachments")}
                 # Clear rebuildable tables while preserving app_config and sync_status
                 for tbl in (
                     "wikilinks",
@@ -372,9 +385,9 @@ class BackupService:
                     )
                     tags = [str(t) for t in (fm.get("tags") or [])]
                     synced_tags = TagRepo.sync_record_tags(conn, rid, tags, ts_now)
-                    RecordRepo.sync_relations(conn, rid, proj_id, task_id, prob_id, ts_now)
-                    for att_id in (fm.get("attachments") or []):
-                        attachment_record_map[str(att_id)] = rid
+                    for att_id in [*(fm.get("attachments") or []), *ATT_URL.findall(body)]:
+                        if attachment_record_map.setdefault(str(att_id), rid) != rid:
+                            raise AppError("E-4007", "附件关联多个记录，索引保持原样", status_code=409)
                     if not is_del:
                         RecordRepo.sync_fts(conn, rid, fm.get("title", ""), body, synced_tags)
                         record_bodies.append((rid, body))
@@ -384,6 +397,7 @@ class BackupService:
                 rep_files = list((root / "reports").rglob("*.md")) + list(
                     (root / "projects").glob("*/summaries/*.md")
                 )
+                rep_files.extend((root / "trash/projects").glob("*/summaries/*.md"))
                 for rep_f in rep_files:
                     parsed = _safe_read(rep_f)
                     if not parsed:
@@ -472,12 +486,15 @@ class BackupService:
 
                 # Step 12: Rebuild attachments
                 for af in (root / "attachments").rglob("*"):
-                    if not af.is_file() or ".tmp" in af.name:
+                    if not af.is_file() or ".tmp" in af.name or ".conflict-" in af.name:
                         continue
                     att_id = af.stem
                     ext = af.suffix.lower()
                     mime = DEFAULT_MIME_BY_EXT.get(ext) or mimetypes.guess_type(af.name)[0] or "application/octet-stream"
                     rel = af.relative_to(root).as_posix()
+                    old = previous.get(att_id, {})
+                    if old.get("file_path") != rel:
+                        old = {}
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO attachments
@@ -487,12 +504,12 @@ class BackupService:
                         (
                             att_id,
                             attachment_record_map.get(att_id),
-                            af.name,
+                            old.get("original_name", af.name),
                             af.name,
                             rel,
-                            mime,
+                            old.get("mime_type", mime),
                             af.stat().st_size,
-                            ts_now,
+                            old.get("created_at", ts_now),
                         ),
                     )
                     counts["attachments"] += 1
@@ -529,62 +546,14 @@ class BackupService:
 
             elapsed_ms = int((time.monotonic() - start_t) * 1000)
             logger.info("SQLite index rebuilt", extra={"data": {**counts, "duration_ms": elapsed_ms}})
-            return {**counts, "errors": errors, "duration_ms": elapsed_ms}
+            return {**counts, "errors": errors, "duration_ms": elapsed_ms,
+                    "rebuilt": True, "dangling_relations": []}
         finally:
             self.db.rebuilding = False
 
     def cleanup_trash(self, older_than_days: int = 30) -> dict[str, Any]:
-        with self.db.maintenance_gate.writer_guard("backup.cleanup_trash"):
-            cutoff = (now_dt(self.settings.tz) - timedelta(days=older_than_days)).isoformat()
-        removed = 0
-        tbl_meta = {
-            "records": ("record", "records_fts"),
-            "tasks": ("task", "tasks_fts"),
-            "projects": ("project", None),
-            "problems": ("problem", "problems_fts"),
-            "knowledge_articles": ("knowledge", "knowledge_fts"),
-        }
-        with self.db.transaction() as conn:
-            for tbl, (etype, fts_tbl) in tbl_meta.items():
-                if older_than_days == 0:
-                    rows = conn.execute(
-                        f"SELECT id, file_path FROM {tbl} WHERE is_deleted = 1"
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        f"SELECT id, file_path FROM {tbl} WHERE is_deleted = 1 AND (deleted_at IS NULL OR deleted_at <= ?)",
-                        (cutoff,),
-                    ).fetchall()
-                for r in rows:
-                    rid = r["id"]
-                    target = safe_join(self.settings.root_path, r["file_path"])
-                    if tbl == "projects":
-                        pdir = target.parent
-                        if pdir.is_dir():
-                            shutil.rmtree(pdir)
-                    elif target.is_file():
-                        target.unlink()
-                    ver_dir = self.settings.root_path / "versions" / rid
-                    if ver_dir.is_dir():
-                        shutil.rmtree(ver_dir)
-                    if fts_tbl:
-                        conn.execute(f"DELETE FROM {fts_tbl} WHERE id = ?", (rid,))
-                    if etype in ("record", "knowledge", "report"):
-                        conn.execute(
-                            "DELETE FROM share_links WHERE entity_type = ? AND entity_id = ?",
-                            (etype, rid),
-                        )
-                    conn.execute(
-                        "DELETE FROM record_versions WHERE entity_type = ? AND record_id = ?",
-                        (etype, rid),
-                    )
-                    conn.execute(
-                        "DELETE FROM wikilinks WHERE source_type = ? AND source_id = ?",
-                        (etype, rid),
-                    )
-                    conn.execute(f"DELETE FROM {tbl} WHERE id = ?", (rid,))
-                    removed += 1
-        return {"removed": removed, "older_than_days": older_than_days}
+        from app.services.trash_service import TrashService
+        return TrashService(self.db, self.settings).cleanup(older_than_days)
 
     def _backups_dir(self) -> Path:
         """Return and ensure the local backup archives directory under data_path."""
@@ -746,7 +715,9 @@ class BackupService:
 
     def run_scheduled_backup(self, now_override: datetime | None = None) -> dict[str, Any]:
         """Execute scheduled daily local backup if enabled, at target HH:MM, and not yet run today."""
-        with self.db.maintenance_gate.writer_guard("backup.run_scheduled_backup"):
+        from app.plugins.install_tx import plugin_lock
+
+        with self.db.maintenance_gate.writer_guard("backup.run_scheduled_backup"), plugin_lock(self.settings, shared=True):
             sched = self.get_backup_schedule()
             dt = now_override or now_dt(self.settings.tz)
             today = dt.date().isoformat()

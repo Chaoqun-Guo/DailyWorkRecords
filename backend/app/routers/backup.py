@@ -78,7 +78,15 @@ async def import_backup(
 
 @router.post("/rebuild-index")
 def rebuild_index(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    return ok_response(_svc(request, db).rebuild_index())
+    from app.services.file_batch import mutation
+    service = _svc(request, db)
+    with mutation(service, "index.rebuild"):
+        result = service.rebuild_index()
+        if not result["rebuilt"]:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=409, content={**ok_response(result), "code": "E-4007",
+                                "message": "发现悬空关联或无法读取的文件，保留原索引"})
+        return ok_response(result)
 
 
 @router.delete("/trash/cleanup")

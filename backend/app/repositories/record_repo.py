@@ -70,30 +70,6 @@ class RecordRepo:
         return dict(row) if row else None
 
     @staticmethod
-    def sync_relations(
-        conn: sqlite3.Connection,
-        record_id: str,
-        project_id: str | None,
-        task_id: str | None,
-        problem_id: str | None,
-        created_at: str,
-    ) -> None:
-        conn.execute("DELETE FROM record_relations WHERE record_id = ?", (record_id,))
-        for target_type, target_id in (
-            ("project", project_id),
-            ("task", task_id),
-            ("problem", problem_id),
-        ):
-            if target_id:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO record_relations (record_id, target_type, target_id, created_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (record_id, target_type, target_id, created_at),
-                )
-
-    @staticmethod
     def sync_fts(
         conn: sqlite3.Connection, record_id: str, title: str, content: str, tags: list[str]
     ) -> None:

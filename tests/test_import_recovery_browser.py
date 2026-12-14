@@ -38,12 +38,13 @@ Browser test
                 return self.reply(200, "text/html; charset=utf-8", Path(__file__).with_name("import_recovery.html").read_bytes())
             if self.path == "/sample.zip":
                 return self.reply(200, "application/zip", zipped.getvalue())
-            if not self.path.startswith(("/js/", "/api/v1/system/recovery/status")):
+            if not self.path.startswith(("/js/", "/api/v1/")):
                 return self.send_error(404)
             self.forward()
 
         def do_POST(self):
-            if not self.path.startswith(("/api/v1/auth/verify-password", "/api/v1/backup/import?")):
+            if not self.path.startswith(("/api/v1/auth/verify-password", "/api/v1/backup/import?",
+                                         "/api/v1/system/initialize", "/api/v1/notifications/channels")):
                 return self.send_error(404)
             self.forward()
 
@@ -78,3 +79,7 @@ Browser test
     assert result.returncode == 0, result.stderr[-300:]
     assert 'data-result="passed"' in result.stdout, result.stdout[:350]
     assert (isolated_env["worklog"] / "records/2026-12/browser.md").is_file()
+    channels = client.get("/api/v1/notifications/channels", headers=auth_headers).json()["data"]["items"]
+    assert len(channels) == 1 and not channels[0]["is_enabled"]
+    assert not channels[0]["config"]["use_starttls"]
+    assert len(list((isolated_env["data"] / "backups/system").glob("*.dwrbackup"))) >= 2

@@ -8,8 +8,10 @@
 
 ### 1.1 初始化与启动
 
+仅在全新的隔离副本中启动开发服务。使用独立的工作目录、数据目录、插件目录、密钥文件和端口，关闭外部同步。共享生产挂载的仓库仅使用下方隔离门禁。现有 SQLite 的版本升级见[运维手册](部署与运维手册.md)。
+
 ```bash
-cp .env.example .env
+test -e .env || cp .env.example .env
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
 
@@ -69,21 +71,25 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port
 | `system` | 真实 Docker 多容器（`:8080` + `:8081` WebDAV + `sync`）联调验证 | 需 `docker compose up -d` |
 | `e2e` | 真实部署环境下跨模块完整业务生命周期端到端测试 | 需 `docker compose up -d` |
 
-常用测试命令：
+在项目根按[工作流](DEVELOPMENT_WORKFLOW.md)执行离线门禁。收集数以本次实际输出为准。测试临时副本与候选工作树的源码都必须保持一致。实机套件包含真实写入、删除及同步，须另行授权并确认目标。
 
 ```bash
-# 运行全部 163 项测试（包含离线与在线 system/e2e）
+make doctor
+make static
+make compose
+make collect
 make test
-
-# 仅运行离线测试（153 项，无需启动 Docker）
-.venv/bin/pytest tests/ -m "not system and not e2e" -v
-
-# 仅运行在线多容器系统 & E2E 测试（10 项）
-.venv/bin/pytest tests/test_system_e2e_live.py -v
-
-# 单独校验全部前端/插件 JS 语法（注意必须用 \; 逐个文件传入 node --check）
-find frontend/js plugins -name '*.js' -exec node --check {} \;
+.venv/bin/python -IB scripts/quality.py test tests/test_consistency_and_init_trash.py
+make release-check
 ```
+
+### 接口与插件兼容性
+
+- `POST /api/v1/system/initialize` 必填 resources、confirm_text 和 admin_password。确认词为 INIT。成功时 recovery_point 为已验真的加密归档文件名，首次空工作区可为 null。
+- `POST /api/v1/notifications/trigger` 返回 sent_count、failed_count、total_channels 和 results。没有启用渠道返回 409，全部投递失败返回 502，部分成功要看逐渠道状态。SMTP 在 use_ssl 为 false 时默认启用 use_starttls。
+- `POST /api/v1/backup/rebuild-index` 遇悬空关联返回 409，data.dangling_relations 列明实体、路径、字段和缺失目标。内部维护参数 repair_proven_dangling_fks 默认关闭，HTTP 和自动导入均不会触发修复。
+- 插件标签合并和 HTTP 标签改名共用 TagService。插件升级失败会尝试回退旧版本。插件列表出现 recovery_failed 时保留恢复资料，调用者不得绕过隔离重装。
+- 后台通知事件支持 plugin_event、sync_alert、backup_alert、system_alert。调度以本地时区运行，处理重试、冷却和并发互斥。外部投递与本地事务无法原子提交，异常退出可能产生重复投递。
 
 ---
 

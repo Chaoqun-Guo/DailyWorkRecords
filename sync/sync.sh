@@ -199,6 +199,13 @@ run_sync_cycle() {
     return 75
   fi
 
+  if [ -e "$SYNC_LOG_DIR/files-pending.json" ] || [ -L "$SYNC_LOG_DIR/files-pending.json" ]; then
+    log_msg "SYNC BLOCKED [FILES_PENDING]: incomplete workspace operation"
+    cleanup_cycle
+    trap - EXIT INT TERM
+    return 75
+  fi
+
   printf '{"holder":"worklog-sync","pid":%s,"acquired_at":"%s"}\n' "$$" "$STARTED_AT" > "$LOCK_META_FILE"
   rm -f "$TRIGGER_FILE"
 

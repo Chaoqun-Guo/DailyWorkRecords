@@ -44,12 +44,14 @@
 
 ## 快速启动
 
+以下命令只用于新建的隔离工作区。已有工作区先看[部署与升级条件](docs/部署与运维手册.md)，保留原配置及数据。启动不会自动迁移旧库。新建部署须先准备仅后端可读的系统备份密钥文件。生产发布、迁移、真实数据操作与同步分别授权。
+
 ### 方式一：Docker Compose 一键部署（推荐）
 
 系统包含三个协同容器：`worklog-backend`（`:8080` Web + API）、`worklog-webdav`（`:8081` 本地内置 WebDAV 服务，可用于测试或局域网同步）、`worklog-sync`（只读挂载 `./worklog` 执行 rclone 自动上行同步）。
 
 ```bash
-cp .env.example .env
+test -e .env || cp .env.example .env
 # 强烈建议修改 .env 中的 WORKLOG_SECRET_KEY、WORKLOG_ADMIN_PASSWORD 与 WEBDAV_PASS
 docker compose up -d --build
 ```
@@ -59,7 +61,7 @@ docker compose up -d --build
 ### 方式二：本地 Python 开发启动
 
 ```bash
-cp .env.example .env
+test -e .env || cp .env.example .env
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
 make dev

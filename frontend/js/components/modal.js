@@ -131,6 +131,7 @@ export function confirmDialog({
   dangerLevel = "low",
   requireWord,
   requirePassword,
+  returnVerification = false,
 }) {
   const effectiveWord = requireWord !== undefined ? requireWord : dangerLevel === "high" ? "DELETE" : "";
   const effectivePassword = requirePassword !== undefined ? requirePassword : dangerLevel === "high";
@@ -163,9 +164,9 @@ export function confirmDialog({
           requireWord: effectiveWord,
           requirePassword: effectivePassword,
           okBtnSelector: "#confirm-ok-btn",
-          onVerified: () => {
+          onVerified: (proof) => {
             close();
-            resolve(true);
+            resolve(returnVerification ? proof : true);
           },
         });
       },

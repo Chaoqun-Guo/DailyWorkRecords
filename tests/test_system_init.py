@@ -90,7 +90,7 @@ def test_selective_init_preserves_unchecked_and_fk_consistency(
     res = client.post(
         "/api/v1/system/initialize",
         headers=auth_headers,
-        json={"resources": ["projects", "tasks"]},
+        json={"resources": ["projects", "tasks"], "confirm_text": "INIT", "admin_password": "test-pass-123"},
     )
     assert res.status_code == 200
     data = res.json()["data"]
@@ -155,6 +155,8 @@ def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
         "/api/v1/system/initialize",
         headers=auth_headers,
         json={
+            "confirm_text": "INIT",
+            "admin_password": "test-pass-123",
             "resources": [
                 "records",
                 "trash",

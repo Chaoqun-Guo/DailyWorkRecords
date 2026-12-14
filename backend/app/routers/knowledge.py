@@ -25,6 +25,7 @@ from app.services.knowledge_service import KnowledgeService
 from app.services.llm_service import LLMService
 from app.services.rag_service import RagService
 from app.utils.time_utils import now_iso
+from app.services.tag_service import TagService
 
 router = APIRouter(
     prefix="/api/v1/knowledge", tags=["Knowledge"], dependencies=[Depends(require_auth)]
@@ -54,19 +55,17 @@ def create_tag(
 
 @router.put("/tags/{tag_id}")
 def update_tag(
-    tag_id: int, body: TagUpdate, db: Database = Depends(get_db)
+    tag_id: int, body: TagUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    with db.transaction() as conn:
-        tag = TagRepo.update_tag(conn, tag_id, body.name, body.color)
+    tag = TagService(db, request.app.state.settings).change(tag_id, name=body.name, color=body.color)
     return ok_response(tag)
 
 
 @router.delete("/tags/{tag_id}")
 def delete_tag(
-    tag_id: int, merge_into_id: int | None = None, db: Database = Depends(get_db)
+    tag_id: int, request: Request, merge_into_id: int | None = None, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    with db.transaction() as conn:
-        TagRepo.delete_or_merge_tag(conn, tag_id, merge_into_id)
+    TagService(db, request.app.state.settings).change(tag_id, delete=True, merge_into=merge_into_id)
     return ok_response(None, message="标签已处理")
 
 

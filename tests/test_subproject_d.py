@@ -309,7 +309,7 @@ def test_remote_preview_and_pull_merge_full_lifecycle(
     assert saved_manifest["files"]["records/2026-11-30/remote new.md"]["local_sha256"] == _sha256(remote_new_bytes)
 
 
-def test_pull_merge_mid_batch_failure_persists_manifest_and_rebuilds_index(
+def test_pull_merge_mid_batch_failure_preserves_original_workspace_and_retry(
     webdav_env, monkeypatch: pytest.MonkeyPatch
 ):
     from app.config import get_settings
@@ -374,22 +374,15 @@ def test_pull_merge_mid_batch_failure_persists_manifest_and_rebuilds_index(
         svc.pull_merge()
     assert exc_info.value.code == "E-5002"
 
-    # 1st file persisted in sync-manifest.json
-    manifest_after_500 = json.loads((logs_dir / "sync-manifest.json").read_text(encoding="utf-8"))
-    assert "records/2026-11-30/a-first.md" in manifest_after_500["files"]
-    assert (
-        manifest_after_500["files"]["records/2026-11-30/a-first.md"]["local_sha256"]
-        == _sha256(first_bytes)
-    )
-    assert "records/2026-11-30/b-second.md" not in manifest_after_500["files"]
+    def assert_unchanged():
+        assert not (logs_dir / "sync-manifest.json").exists()
+        assert not list((env["worklog"] / "records").rglob("*.md"))
+        for endpoint in ("records", "search?q=MidBatchFirst500", "search?q=MidBatchSecondNetErr"):
+            response = tc.get("/api/v1/" + endpoint, headers=headers)
+            assert response.status_code == 200
+            assert response.json()["data"]["items"] == []
 
-    # 1st file immediately indexed in SQLite (/records & /search without manual rebuild)
-    recs_1 = tc.get("/api/v1/records", headers=headers)
-    assert recs_1.status_code == 200
-    assert any(r["id"] == "rec-mid-1" for r in recs_1.json()["data"]["items"])
-    sr_1 = tc.get("/api/v1/search?q=MidBatchFirst500", headers=headers)
-    assert sr_1.status_code == 200
-    assert any(i["id"] == "rec-mid-1" for i in sr_1.json()["data"]["items"])
+    assert_unchanged()
 
     # Case 2: 2nd file raises network error during GET via HTTP API
     propfind_net = {
@@ -430,13 +423,17 @@ def test_pull_merge_mid_batch_failure_persists_manifest_and_rebuilds_index(
     assert resp.status_code == 502
     assert resp.json()["code"] == "E-5002"
 
-    manifest_after_net = json.loads((logs_dir / "sync-manifest.json").read_text(encoding="utf-8"))
-    assert "records/2026-11-30/b-second.md" in manifest_after_net["files"]
-    assert "records/2026-11-30/c-third.md" not in manifest_after_net["files"]
-
-    sr_2 = tc.get("/api/v1/search?q=MidBatchSecondNetErr", headers=headers)
-    assert sr_2.status_code == 200
-    assert any(i["id"] == "rec-mid-2" for i in sr_2.json()["data"]["items"])
+    assert_unchanged()
+    _patch_httpx_client(monkeypatch, _FakeWebDAVTransport(propfind_500, {
+        "/dav/worklog/records/2026-11-30/a-first.md": first_bytes,
+        "/dav/worklog/records/2026-11-30/b-second.md": second_bytes,
+    }))
+    assert svc.pull_merge()["pulled"] == 2
+    assert svc.pull_merge()["unchanged"] == 2
+    assert len(json.loads((logs_dir / "sync-manifest.json").read_text())["files"]) == 2
+    for query, rid in (("MidBatchFirst500", "rec-mid-1"), ("MidBatchSecondNetErr", "rec-mid-2")):
+        sr = tc.get("/api/v1/search?q=" + query, headers=headers)
+        assert sr.status_code == 200 and any(i["id"] == rid for i in sr.json()["data"]["items"])
 
 
 def test_webdav_loop_protection_and_error_redaction(

@@ -119,6 +119,11 @@ print("preflight OK")
             execute(sys.executable, "-B", *PYTEST, *(targets or ["tests"]), "-m", "not system and not e2e")
         if any(not (dst / name).is_file() or digest(dst / name) != sha for name, sha in files.items()):
             raise SystemExit("Test copy source drift")
+        current = {os.fsdecode(n) for n in git("ls-files", "-co", "--exclude-standard", "-z",
+                                               "--", *SCOPE).split(b"\0") if n}
+        if set(files) != current or any((ROOT / name).resolve() != ROOT / name
+                                        or digest(ROOT / name) != sha for name, sha in files.items()):
+            raise SystemExit("Candidate changed during verification. Re-run the affected gate.")
         print("Gate passed", kind, "source drift 0")
 
 

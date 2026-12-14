@@ -620,6 +620,8 @@ class ImportTxService:
                 _fault_hook("BEFORE_DB_REBUILD", state)
 
             rebuild_stats = BackupService(self.db, self.settings).rebuild_index()
+            if rebuild_stats.get("rebuilt") is False:
+                raise AppError("E-4004", "导入含不可核验的关联，已中止", status_code=409)
             self._restore_unchanged_attachment_metadata(orig_att_map)
             state["db_committed"] = True
             self._persist_state(state, keep_active=True)

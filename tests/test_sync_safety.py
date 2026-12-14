@@ -493,3 +493,13 @@ def test_backend_sync_service_lock_toctou_and_redaction(
     assert res["conflicted"] == 1
     assert target.read_text(encoding="utf-8") == "concurrent-local-edit"
     assert (isolated_env["worklog"] / res["conflict_files"][0]).read_bytes() == b"remote-new-content"
+
+
+def test_pending_workspace_transaction_blocks_sync(tmp_path):
+    harness = _setup_sync_harness(tmp_path)
+    pending = harness["log_dir"] / "files-pending.json"
+    pending.write_text("{}")
+    result = _run_sync(harness["env"])
+    assert result.returncode == 75
+    assert pending.read_text() == "{}"
+    assert not (harness["log_dir"] / "sync-baseline.json").exists()

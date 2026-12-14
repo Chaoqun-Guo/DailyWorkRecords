@@ -246,12 +246,11 @@ def system_initialize(
 ) -> dict[str, Any]:
     """Selectively initialize checked system resources across SQLite and disk."""
     settings: Settings = request.app.state.settings
-    if body.confirm_text is not None and body.confirm_text.strip() != "INIT":
+    if body.confirm_text != "INIT":
         from app.exceptions import AppError
 
         raise AppError("E-3001", "二次确认关键词必须为 INIT", status_code=400)
-    if body.admin_password is not None:
-        verify_admin_password(db, settings, body.admin_password)
+    verify_admin_password(db, settings, body.admin_password)
     plugin_manager = getattr(request.app.state, "plugin_manager", None)
     res = SystemInitService(db, settings).initialize(
         list(body.resources), plugin_manager=plugin_manager
@@ -274,8 +273,8 @@ class LLMConfigTestRequest(BaseModel):
 
 class SystemInitializeRequest(BaseModel):
     resources: list[InitResourceId] = Field(..., min_length=1)
-    confirm_text: str | None = None
-    admin_password: str | None = None
+    confirm_text: str
+    admin_password: str = Field(..., min_length=1, repr=False)
 
 
 @router.get("/system/llm-config")

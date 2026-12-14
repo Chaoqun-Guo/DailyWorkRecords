@@ -43,10 +43,13 @@ class AttachmentRepo:
     @staticmethod
     def bind_to_record(conn: sqlite3.Connection, att_ids: list[str], record_id: str) -> None:
         for att_id in att_ids:
-            conn.execute(
-                "UPDATE attachments SET record_id = ? WHERE id = ?",
-                (record_id, att_id),
+            changed = conn.execute(
+                "UPDATE attachments SET record_id = ? WHERE id = ? AND (record_id IS NULL OR record_id = ?)",
+                (record_id, att_id, record_id),
             )
+            if changed.rowcount != 1:
+                from app.exceptions import AppError
+                raise AppError("E-4007", "附件不存在或已绑定其他记录", status_code=409)
 
     @staticmethod
     def delete(conn: sqlite3.Connection, att_id: str) -> None:

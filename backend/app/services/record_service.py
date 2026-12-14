@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
+
+from app.services.file_batch import mutation
 import uuid
 from typing import Any
 
@@ -131,6 +134,15 @@ class RecordService:
         return data
 
     def create_record(self, req: RecordCreate) -> dict[str, Any]:
+        with mutation(self, "record.create_record") as batch:
+            return self._create_record(batch, req)
+
+    @staticmethod
+    def _attachment_ids(explicit, body):
+        inline = re.findall(r"/api/v1/attachments/([0-9a-fA-F-]{36})(?![\w-])", body)
+        return list(dict.fromkeys([*explicit, *inline]))
+
+    def _create_record(self, batch, req):
         rec_id = str(uuid.uuid4())
         ts = now_iso(self.settings.tz)
         rec_date = req.record_date or today_str(self.settings.tz)
@@ -160,19 +172,12 @@ class RecordService:
             "updated_at": ts,
             "file_path": file_path,
         }
-        fm = self._build_frontmatter(row, tags, req.attachments)
-        # 1. Markdown atomic write first (Constraint B-1)
-        self.md.write_entity(file_path, fm, req.content)
-
-        # 2. SQLite metadata & FTS5 update
-        with self.db.transaction() as conn:
+        attachments = self._attachment_ids(req.attachments, req.content)
+        batch.entity(file_path, self._build_frontmatter(row, tags, attachments), req.content)
+        with batch.transaction() as conn:
             RecordRepo.insert(conn, row)
             synced_tags = TagRepo.sync_record_tags(conn, rec_id, tags, ts)
-            RecordRepo.sync_relations(
-                conn, rec_id, row["project_id"], row["task_id"], row["problem_id"], ts
-            )
-            if req.attachments:
-                AttachmentRepo.bind_to_record(conn, req.attachments, rec_id)
+            AttachmentRepo.bind_to_record(conn, attachments, rec_id)
             WikilinkRepo.sync_links(conn, "record", rec_id, req.content, ts)
             RecordRepo.sync_fts(conn, rec_id, row["title"], req.content, synced_tags)
 
@@ -221,6 +226,10 @@ class RecordService:
         return items, total
 
     def update_record(self, record_id: str, req: RecordUpdate) -> dict[str, Any]:
+        with mutation(self, "record.update_record") as batch:
+            return self._update_record(batch, record_id, req)
+
+    def _update_record(self, batch, record_id, req):
         with self.db.read_conn() as conn:
             existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
             if not existing:
@@ -241,14 +250,14 @@ class RecordService:
         new_prob = req.problem_id if req.problem_id is not None else existing["problem_id"]
         base_tags = req.tags if req.tags is not None else old_tags
         new_tags = _merge_tags(base_tags, new_body)
-        new_atts = req.attachments if req.attachments is not None else old_att_ids
+        new_atts = self._attachment_ids(req.attachments if req.attachments is not None else old_att_ids, new_body)
 
         # Save version snapshot if title or body changed
         content_changed = (new_body != old_body) or (new_title != existing["title"])
 
         new_file_path = _compute_record_path(new_status, new_date, record_id)
         if new_file_path != existing["file_path"]:
-            self.md.move_entity(existing["file_path"], new_file_path)
+            batch.put(existing["file_path"], None)
 
         updated_row = {
             **existing,
@@ -263,12 +272,13 @@ class RecordService:
             "file_path": new_file_path,
         }
         new_fm = self._build_frontmatter(updated_row, new_tags, new_atts)
-        self.md.write_entity(new_file_path, new_fm, new_body)
+        batch.entity(new_file_path, {**old_fm, **new_fm}, new_body)
 
-        with self.db.transaction() as conn:
+        with batch.transaction() as conn:
             if content_changed:
                 ver_num = RecordRepo.next_version_number(conn, "record", record_id)
-                snap_path = self.md.save_version_snapshot(record_id, ver_num, old_fm, old_body)
+                snap_path = f"versions/{record_id}/v{ver_num}.md"
+                batch.entity(snap_path, old_fm, old_body)
                 RecordRepo.add_version(
                     conn,
                     "record",
@@ -281,16 +291,10 @@ class RecordService:
                 )
             RecordRepo.update(conn, record_id, updated_row)
             synced_tags = TagRepo.sync_record_tags(conn, record_id, new_tags, ts)
-            RecordRepo.sync_relations(
-                conn,
-                record_id,
-                updated_row["project_id"],
-                updated_row["task_id"],
-                updated_row["problem_id"],
-                ts,
-            )
-            if req.attachments is not None:
-                AttachmentRepo.bind_to_record(conn, req.attachments, record_id)
+            for removed in set(old_att_ids) - set(new_atts):
+                conn.execute("UPDATE attachments SET record_id=NULL WHERE id=? AND record_id=?",
+                             (removed, record_id))
+            AttachmentRepo.bind_to_record(conn, new_atts, record_id)
             WikilinkRepo.sync_links(conn, "record", record_id, new_body, ts)
             RecordRepo.sync_fts(conn, record_id, new_title, new_body, synced_tags)
 
@@ -369,53 +373,30 @@ class RecordService:
         return self.update_record(record_id, update_req)
 
     def soft_delete(self, record_id: str) -> None:
+        with mutation(self, "record.soft_delete") as batch:
+            return self._soft_delete(batch, record_id)
+
+    def _soft_delete(self, batch, record_id):
         with self.db.read_conn() as conn:
             existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
         if not existing:
             raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
 
         ts = now_iso(self.settings.tz)
-        trash_path = self.md.move_to_trash(existing["file_path"], "records", record_id)
-        with self.db.transaction() as conn:
+        trash_path = f"trash/records/{record_id}.md"
+        batch.put(trash_path, self.md.resolve_rel(existing["file_path"]).read_bytes())
+        batch.put(existing["file_path"], None)
+        with batch.transaction() as conn:
             RecordRepo.mark_deleted(conn, record_id, ts, trash_path)
         logger.info("Record moved to trash", extra={"data": {"record_id": record_id}})
 
     def restore_record(self, record_id: str) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            existing = RecordRepo.get_by_id(conn, record_id, include_deleted=True)
-        if not existing:
-            raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
-        if not existing["is_deleted"]:
-            raise AppError("E-2003", "该记录未处于回收站中", status_code=400)
-
-        target_path = _compute_record_path(
-            existing["status"], existing["record_date"], record_id
-        )
-        restored_path = self.md.restore_from_trash(existing["file_path"], target_path)
-        _, body = self.md.read_entity(restored_path)
-        ts = now_iso(self.settings.tz)
-
-        with self.db.transaction() as conn:
-            RecordRepo.mark_restored(conn, record_id, restored_path, ts)
-            tags = TagRepo.get_record_tag_names(conn, record_id)
-            RecordRepo.sync_fts(conn, record_id, existing["title"], body, tags)
-            restored_row = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
-
-        assert restored_row is not None
-        return self._enrich_record(restored_row, include_content=True)
+        from app.services.trash_service import TrashService
+        return TrashService(self.db, self.settings).restore("record", record_id)
 
     def permanent_delete(self, record_id: str) -> None:
-        with self.db.read_conn() as conn:
-            existing = RecordRepo.get_by_id(conn, record_id, include_deleted=True)
-        if not existing:
-            raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
-        if not existing["is_deleted"]:
-            raise AppError("E-2003", "仅支持彻底删除回收站内的记录", status_code=400)
-
-        self.md.delete_permanently(existing["file_path"], entity_id=record_id)
-        with self.db.transaction() as conn:
-            RecordRepo.delete_permanent(conn, record_id)
-        logger.info("Record permanently deleted", extra={"data": {"record_id": record_id}})
+        from app.services.trash_service import TrashService
+        TrashService(self.db, self.settings).permanent_delete("record", record_id)
 
     def list_trash(self, page: int = 1, page_size: int = 20) -> tuple[list[dict[str, Any]], int]:
         with self.db.read_conn() as conn:

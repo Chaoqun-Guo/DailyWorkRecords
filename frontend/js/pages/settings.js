@@ -18,6 +18,10 @@ const CHANNEL_TYPE_META = {
 const EVENT_TYPE_LABELS = {
   daily_summary: "每日汇总",
   overdue_reminder: "任务提醒",
+  plugin_event: "插件事件",
+  sync_alert: "同步告警",
+  backup_alert: "备份告警",
+  system_alert: "系统告警",
   test: "测试发送",
 };
 
@@ -548,6 +552,11 @@ function openChannelModal(existing, onSaved) {
             <input id="ch-use-ssl" type="checkbox" ${cfg.use_ssl !== false ? "checked" : ""} />
             使用 SSL/TLS 加密连接
           </label>
+          <label class="settings-check-label">
+            <input id="ch-starttls" type="checkbox" ${cfg.use_starttls !== false ? "checked" : ""} />
+            未启用 SSL 时使用 STARTTLS
+          </label>
+          <small>同时关闭两项会明文传输账号和邮件内容。</small>
         </div>
         <div class="grid-2">
           <div class="form-group">
@@ -635,6 +644,7 @@ function openChannelModal(existing, onSaved) {
             smtp_host: smtpHost,
             smtp_port: smtpPort,
             use_ssl: useSsl,
+            use_starttls: box.querySelector("#ch-starttls").checked,
             smtp_user: smtpUser,
             from_email: fromEmail,
             to_email: toEmail,
@@ -834,7 +844,7 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
             <div class="settings-row-meta">
               ${escapeHtml(p.description || "")}
               ${perms ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${perms}</div>` : ""}
-              ${p.load_error ? `<div style="color:var(--color-danger);margin-top:4px">错误: ${escapeHtml(p.load_error)}</div>` : ""}
+              ${p.load_error ? `<div style="color:var(--color-danger);margin-top:4px">错误: ${p.recovery_failed ? "恢复失败，插件已隔离，需检查恢复记录" : escapeHtml(p.load_error)}</div>` : ""}
             </div>
           </div>
         </div>
@@ -1478,9 +1488,13 @@ export async function renderSettings(container, { query } = {}) {
         dangerLevel: "medium",
       });
       if (!ok) return;
-      const res = await api.post("/backup/rebuild-index");
-      showToast(`索引重建完成：${res.records} 条记录，耗时 ${res.duration_ms}ms`, "success");
-      renderSettings(container);
+      try {
+        const res = await api.post("/backup/rebuild-index");
+        showToast(`索引重建完成：${res.records} 条记录，耗时 ${res.duration_ms}ms`, "success");
+        renderSettings(container);
+      } catch (err) {
+        showToast(escapeHtml(err.message || "索引重建失败"), "error");
+      }
     };
 
     container.querySelector("#set-integrity").onclick = async () => {
@@ -1696,7 +1710,7 @@ export async function renderSettings(container, { query } = {}) {
           res.total_channels === 0 || res.failed_count > 0 ? "warning" : "success";
         showToast(`已推送 ${res.sent_count}/${res.total_channels} 个渠道`, level);
       } catch (err) {
-        showToast(err.message, "error");
+        showToast(escapeHtml(err.message), "error");
       } finally {
         triggerBtns.forEach((btn) => {
           if (btn.isConnected) {
@@ -2602,13 +2616,15 @@ export async function renderSettings(container, { query } = {}) {
         confirmText: "确认初始化",
         dangerLevel: "high",
         requireWord: "INIT",
+        returnVerification: true,
       });
       if (!ok || !sysInitRunBtn.isConnected) return;
       await runWithGuard(sysInitRunBtn, "初始化中…", async () => {
         try {
           const res = await api.post("/system/initialize", {
             resources: chosen,
-            confirm_text: "INIT",
+            confirm_text: ok.word,
+            admin_password: ok.password,
           });
           await refreshLookups();
           if (chosen.includes("plugins_data") || chosen.includes("custom_plugins")) {

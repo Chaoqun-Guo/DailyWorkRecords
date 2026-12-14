@@ -13,6 +13,9 @@ import logging
 from pathlib import Path
 import re
 import threading
+import tempfile
+
+from app.services.file_batch import FileBatch, read, sha
 from typing import Any, Iterator
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -625,108 +628,81 @@ class SyncService:
         return safe_join(root, candidate.relative_to(root).as_posix())
 
     def pull_merge(self) -> dict[str, Any]:
-        """Download remote WebDAV files and merge into local worklog under exclusive lock with TOCTOU checks."""
-        base_url = self._require_webdav_enabled()
+        """Stage every download before the first live write. Recheck under L2."""
+        base = self._require_webdav_enabled()
         with self.db.maintenance_gate.writer_guard("sync.pull_merge"):
-            with self._sync_lock("pull-merge"):
-                remote_files = self._list_remote_files()
-                local_files = self._list_local_files()
-                manifest = self._read_manifest()
-                manifest_files: dict[str, Any] = manifest.setdefault("files", {})
-
-                root = self.settings.root_path
-                auth = self._webdav_auth()
-
-                pulled = 0
-                updated = 0
-                conflicted = 0
-                unchanged = 0
-                conflict_files: list[str] = []
-                completed = False
-                rebuilt = False
-
+            if self._is_sync_lock_held():
+                raise AppError("E-4007", "同步锁已被占用", status_code=409)
+            staging = self.settings.data_path / "sync_staging"
+            if staging.resolve() != staging:
+                raise AppError("E-4003", "非法暂存路径", status_code=403)
+            staging.mkdir(mode=0o700, exist_ok=True)
+            original = self._list_local_files()
+            remote = self._list_remote_files()
+            with tempfile.TemporaryDirectory(dir=staging) as tmp:
+                files = {}
                 try:
-                    try:
-                        with httpx.Client(auth=auth, follow_redirects=True, timeout=30.0) as client:
-                            for rel in sorted(remote_files):
-                                r_info = remote_files[rel]
-                                target = safe_join(root, rel)
-                                dl_url = base_url + urllib.parse.quote(rel, safe="/")
-                                resp = client.get(dl_url)
-                                if resp.status_code >= 400:
-                                    raise self._webdav_error(
-                                        "下载 WebDAV 文件失败", f"{rel} HTTP {resp.status_code}"
-                                    )
-                                remote_bytes = resp.content
-                                remote_sha = _sha256_bytes(remote_bytes)
+                    with httpx.Client(auth=self._webdav_auth(), follow_redirects=True, timeout=30) as client:
+                        for i, rel in enumerate(sorted(remote)):
+                            safe_join(self.settings.root_path, rel)
+                            resp = client.get(base + urllib.parse.quote(rel, safe="/"))
+                            if resp.status_code != 200:
+                                raise self._webdav_error("下载 WebDAV 文件失败", f"HTTP {resp.status_code}")
+                            data = resp.content
+                            digest = sha(data)
+                            info = remote[rel]
+                            if (info.get("sha256") and info["sha256"] != digest
+                                    or info.get("size") not in (None, len(data))):
+                                raise self._webdav_error("远端文件校验失败", rel)
+                            path = Path(tmp) / str(i)
+                            atomic_write_bytes(path, data)
+                            files[rel] = (path, digest)
+                except httpx.HTTPError as exc:
+                    raise self._webdav_error("下载 WebDAV 文件失败", exc) from exc
+                with self._sync_lock("pull-merge"):
+                    return self._apply_downloads(files, remote, original)
 
-                                l_info = local_files.get(rel)
-                                if l_info is None:
-                                    if target.is_file():
-                                        # Newly created locally during pull -> avoid silent overwrite
-                                        conflict_target = self._next_conflict_path(target)
-                                        atomic_write_bytes(conflict_target, remote_bytes)
-                                        conflict_files.append(conflict_target.relative_to(root).as_posix())
-                                        conflicted += 1
-                                    else:
-                                        atomic_write_bytes(target, remote_bytes)
-                                        manifest_files[rel] = {
-                                            "remote_etag": r_info["etag"],
-                                            "remote_size": len(remote_bytes),
-                                            "local_sha256": remote_sha,
-                                        }
-                                        pulled += 1
-                                    continue
+    def _apply_downloads(self, files, remote, original):
+        batch = FileBatch(self.db, self.settings)
+        manifest = self._read_manifest()
+        items = manifest["files"]
+        conflicts = []
+        result = dict(pulled=0, updated=0, conflicted=0, unchanged=0,
+                      rebuilt=False, conflict_files=conflicts)
+        for rel, (path, digest) in files.items():
+            data = read(path)
+            if sha(data) != digest:
+                raise AppError("E-5001", "暂存文件校验失败", status_code=500)
+            target = batch.target(rel)
+            live = sha(read(target))
+            start = original.get(rel, {}).get("sha256")
+            if live == digest:
+                result["unchanged"] += 1
+            elif live != start or live and live != items.get(rel, {}).get("local_sha256"):
+                conflict = self._next_conflict_path(target).relative_to(self.settings.root_path).as_posix()
+                if conflict in files:
+                    raise AppError("E-4007", "冲突副本路径已被占用", status_code=409)
+                batch.put(conflict, data)
+                conflicts.append(conflict)
+                result["conflicted"] += 1
+                continue
+            else:
+                batch.put(rel, data)
+                result["pulled" if live is None else "updated"] += 1
+            items[rel] = dict(remote_etag=remote[rel].get("etag"), remote_size=len(data), local_sha256=digest)
 
-                                local_sha = l_info["sha256"]
-                                if remote_sha == local_sha:
-                                    manifest_files[rel] = {
-                                        "remote_etag": r_info["etag"],
-                                        "remote_size": len(remote_bytes),
-                                        "local_sha256": local_sha,
-                                    }
-                                    unchanged += 1
-                                    continue
+        def rebuild(conn):
+            if result["pulled"] or result["updated"]:
+                stats = BackupService(self.db, self.settings).rebuild_index(transaction_conn=conn)
+                if stats["errors"] or stats.get("dangling_relations"):
+                    raise AppError("E-5003", "同步索引校验失败，整批回退", status_code=409)
+                result["rebuilt"] = True
 
-                                m_entry = manifest_files.get(rel)
-                                live_sha = _sha256_bytes(target.read_bytes()) if target.is_file() else ""
-                                if (
-                                    isinstance(m_entry, dict)
-                                    and local_sha == m_entry.get("local_sha256")
-                                    and live_sha == local_sha
-                                ):
-                                    atomic_write_bytes(target, remote_bytes)
-                                    manifest_files[rel] = {
-                                        "remote_etag": r_info["etag"],
-                                        "remote_size": len(remote_bytes),
-                                        "local_sha256": remote_sha,
-                                    }
-                                    updated += 1
-                                else:
-                                    conflict_target = self._next_conflict_path(target)
-                                    atomic_write_bytes(conflict_target, remote_bytes)
-                                    conflict_files.append(conflict_target.relative_to(root).as_posix())
-                                    conflicted += 1
-                        completed = True
-                    except AppError:
-                        raise
-                    except httpx.HTTPError as exc:
-                        raise self._webdav_error("下载 WebDAV 文件失败", exc) from exc
-                finally:
-                    if completed or pulled > 0 or updated > 0 or unchanged > 0:
-                        self._write_manifest(manifest)
-                    if pulled > 0 or updated > 0:
-                        BackupService(self.db, self.settings).rebuild_index()
-                        rebuilt = True
-
-                return {
-                    "pulled": pulled,
-                    "updated": updated,
-                    "conflicted": conflicted,
-                    "unchanged": unchanged,
-                    "rebuilt": rebuilt,
-                    "conflict_files": conflict_files,
-                }
+        manifest["updated_at"] = now_iso(self.settings.tz)
+        batch.put(None, json.dumps(manifest, ensure_ascii=False, indent=2).encode())
+        with batch.transaction(after_apply=rebuild):
+            pass
+        return result
 
     def get_conflict_diff(self, conflict_rel: str) -> dict[str, Any]:
         """Compute line-by-line diff between original file and conflict copy."""

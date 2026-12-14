@@ -13,10 +13,10 @@ function render() {
   bindImports(host, reload);
   check($("#set-zip-import-mode").value === "merge", "default merge");
 }
-function confirm() {
+function confirm(word = "RESTORE") {
   const ok = $("#confirm-ok-btn");
   check(ok.disabled, "confirmation required");
-  for (const [id,value] of [["word","RESTORE"],["pw","test-pass-123"]]) {
+  for (const [id,value] of [["word",word],["pw","test-pass-123"]]) {
     const node = $("#confirm-" + id + "-input");
     node.value = value;
     node.dispatchEvent(new Event("input"));
@@ -42,6 +42,32 @@ try {
   confirm();
   await first;
   check($(".toast-success") && !sessionStorage.length, "real import");
+  const {renderSettings} = await import("/js/pages/settings.js");
+  await renderSettings(host);
+  $("#set-channel-add").click();
+  $("#ch-type").value = "email";
+  $("#ch-type").onchange();
+  check($("#ch-starttls").checked, "default TLS");
+  for (const [id,v] of Object.entries({name:"smtp","smtp-host":"mail.invalid","smtp-user":"from@example.org",
+                                      "smtp-pass":"synthetic","to-email":"to@example.org"})) {
+    $("#ch-" + id).value = v;
+  }
+  for (const id of ["use-ssl","starttls","enabled"]) $("#ch-" + id).checked = false;
+  await $("#ch-save").onclick();
+  check(!$("#ch-save"), "channel saved");
+  async function until(selector) {
+    for (let i=0; i<350 && !$(selector); i++) await new Promise(done => setTimeout(done,10));
+    check($(selector), selector);
+  }
+  await until("[data-init-res=system_prefs]");
+  $("[data-init-res=system_prefs]").click();
+  $("#sys-init-run").click();
+  confirm("INIT");
+  await until(".toast-success:last-child");
+  for (let i=0; i<350 && !$("#toast-container").innerText.includes("资源初始化"); i++)
+    await new Promise(done => setTimeout(done,10));
+  check($("#toast-container").innerText.includes("资源初始化"), "confirmed reset");
+  await until("#sys-init-run");
   for (const kind of ["rollback", "409", "503", "timeout", "network", "missing", "unknown", "failed", "wrong", "key"]) {
     sessionStorage.clear();
     $("#toast-container").innerHTML = "";

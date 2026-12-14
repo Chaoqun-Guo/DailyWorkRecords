@@ -430,34 +430,18 @@ class _PluginDatabaseProxy:
 class _PluginTagSDK:
     """Safe tag listing and merging SDK wrapper."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, settings: Settings) -> None:
         self._db = db
+        self._settings = settings
 
     def list_tags(self) -> list[dict[str, Any]]:
         with self._db.read_conn() as conn:
             return TagRepo.list_tags(conn)
 
     def merge_tags(self, source_tag_id: int, target_tag_id: int) -> dict[str, Any]:
-        src_id = int(source_tag_id)
-        tgt_id = int(target_tag_id)
-        if src_id == tgt_id:
-            raise AppError("E-3001", "源标签与目标标签不能相同", status_code=400)
-        with self._db.transaction() as conn:
-            src_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (src_id,)).fetchone()
-            if not src_row:
-                raise AppError("E-2001", f"源标签不存在: {src_id}", status_code=404)
-            tgt_row = conn.execute("SELECT id, name FROM tags WHERE id = ?", (tgt_id,)).fetchone()
-            if not tgt_row:
-                raise AppError("E-2001", f"目标标签不存在: {tgt_id}", status_code=404)
-            src_name = str(src_row["name"])
-            tgt_name = str(tgt_row["name"])
-            TagRepo.delete_or_merge_tag(conn, src_id, tgt_id)
-        return {
-            "source_tag_id": src_id,
-            "target_tag_id": tgt_id,
-            "source_name": src_name,
-            "target_name": tgt_name,
-        }
+        from app.services.tag_service import TagService
+        return TagService(self._db, self._settings).change(
+            int(source_tag_id), delete=True, merge_into=int(target_tag_id))
 
 
 class _PluginHttpSDK:
@@ -803,7 +787,7 @@ class PluginContext:
             {"knowledge:read", "knowledge:write", "records:read", "records:write", "tags:read", "tags:write"},
             "tags",
         )
-        return _PluginTagSDK(self._raw_db)
+        return _PluginTagSDK(self._raw_db, self.settings)
 
     @property
     def http(self) -> _PluginHttpSDK:

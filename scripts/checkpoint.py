@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -32,6 +33,35 @@ def publish(dest, text):
         os.close(fd)
 
 
+def pending_paths(point):
+    """Compare engineering blobs even when main still treats them as untracked."""
+    tree = {}
+    for entry in git("ls-tree", "-rz", point).split("\0"):
+        if "\t" in entry:
+            info, name = entry.split("\t", 1)
+            tree[name] = info.split()[-1]
+    names = git("ls-files", "-co", "--exclude-standard", "-z").split("\0")
+    for name in sorted(set(names).union(tree)):
+        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", name) or name == "docs/TASK_CHECKPOINT.md":
+            continue
+        if name not in tree and not name.startswith(("scripts/", "backend/app/", ".agents/", "frontend/",
+                                                     "tests/", "sync/", "docs/02-architecture/PHASE2_1_B_")):
+            continue
+        path = ROOT / name
+        if ({"data", "worklog", "private", "secrets"}.intersection(path.parts)
+                or path.suffix not in (".md", ".py", ".js", ".html", ".css", ".sh", ".yml", ".yaml")
+                and name not in ("Makefile", ".gitignore")):
+            continue
+        if not path.is_file() or path.resolve() != path or name not in tree:
+            yield name
+            continue
+        data = path.read_bytes()
+        digest = hashlib.new("sha256" if len(tree[name]) == 64 else "sha1",
+                             f"blob {len(data)}\0".encode() + data).hexdigest()
+        if digest != tree[name]:
+            yield name
+
+
 def record(task, status, event, next_step):
     if not re.fullmatch(r"[A-Z][A-Z0-9-]{1,40}", task) or status not in STATES:
         raise ValueError("invalid task/status")
@@ -49,6 +79,7 @@ def record(task, status, event, next_step):
         now = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
         ref = "codex/phase21b-local"
         point = git("rev-parse", ref)
+        pending = "、".join(pending_paths(point)) or "未发现候选路径"
         rows = (ROOT / "docs/PRODUCT_BACKLOG.md").read_text().splitlines()
         goal = next((r.split("|")[2].strip() for r in rows if r.startswith(f"| {task} |")), "")
         if not goal:
@@ -61,6 +92,7 @@ def record(task, status, event, next_step):
 - 授权：按 [AGENTS.md](../AGENTS.md) 实施、隔离测试、审查、文档及本地提交。禁止未授权生产变更、真实数据操作、外传、收费、Push、破坏性 Git 及重大决策变更。异地延期。
 - Git：{git('branch', '--show-current')} HEAD {git('rev-parse','HEAD')}。最近本地恢复点 {ref} {point}。基线 52715da。索引独立，工程恢复点不含生产数据。
 - 变更文件：本轮已归档路径用 git diff --name-only 52715da {point}，未归档文件需逐字节对照该树并查 git status -uall（含 main 未跟踪项）。详见流水。
+- 未归档工程文件（筛选快照，不含检查点自身）为 {pending}。以 Git 全量清单核实其他文件及模式变化。
 - 已完成及测试：见流水和[项目状态](PROJECT_STATUS.md)。待办与未完成测试以最近结果及[矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md)为准。只有开始记录的操作均视为 UNKNOWN，复验前不得登记通过。
 - 决策：沿用[决策索引](DECISIONS.md)。生产只读取证，隔离副本运行测试。阻塞：{"见最后一条及下一步" if status == "BLOCKED" else "本步骤无已确认阻塞"}。生产操作需单独授权，异地资源待定。
 - 下一步：{next_step}

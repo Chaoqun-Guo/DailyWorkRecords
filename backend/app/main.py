@@ -48,6 +48,9 @@ from app.routers import (
     trash,
 )
 from app.plugins.manager import PluginManager
+from app.plugins.install_tx import PluginRuntimeGuard
+from app.services.attachment_tx_service import AttachmentTxService
+from app.services.file_batch import FileBatch, mutation
 from app.services.backup_service import BackupService
 from app.services.import_tx_service import ImportTxService
 from app.services.llm_service import hydrate_llm_settings
@@ -122,6 +125,7 @@ def _is_maintenance_write_route(method: str, path: str) -> bool:
         "/api/v1/backup/import",
         "/api/v1/backup/system-archives",
         "/api/v1/system/recovery/unlock",
+        "/api/v1/system/initialize",
     ):
         return True
     if re.fullmatch(r"/api/v1/backup/archives/[^/]+/restore", path):
@@ -140,12 +144,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         _assert_single_worker_runtime()
         startup_recovery = ImportTxService(db, settings).recover_on_startup()
+        if not startup_recovery.get("recovery_locked"):
+            db.check_schema_compatibility()
+            attachment = AttachmentTxService(db, settings).recover_on_startup()
+            if attachment.get("recovery_locked"):
+                startup_recovery = attachment
+        batch = FileBatch(db, settings)
+        if not startup_recovery.get("recovery_locked") and os.path.lexists(batch.marker):
+            try:
+                with db.maintenance_gate.maintenance_guard("file_batch.recover"), mutation(batch, "recover"):
+                    batch.recover()
+            except AppError:
+                if not db.maintenance_gate.is_recovery_locked():
+                    raise
+                startup_recovery = {"status": "failed", "recovery_locked": True}
         _app.state.startup_recovery = startup_recovery
-        # Extension hook for Module 4: AttachmentTxService.recover_on_startup() will run here.
         scheduler_task = None
 
         def start_business():
             nonlocal scheduler_task
+            fresh = db.check_schema_compatibility() == "empty"
             if scheduler_task is not None:
                 return
             with db.maintenance_gate.writer_guard("startup"):
@@ -153,7 +171,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 db.init_schema()
                 ensure_auth_initialized(db, settings)
                 hydrate_llm_settings(db, settings)
+                # Empty databases can receive plugin presets on the first mount.
+                # Never exempt pre-existing files, or a previously initialized database.
+                pdata = settings.data_path / "plugins"
+                pristine = fresh and not any(pdata.rglob("*"))
                 plugin_manager.mount_plugins(_app)
+                if pristine:
+                    from app.services.system_init_service import plugin_fingerprints
+                    plugin_manager.initial_presets = plugin_fingerprints(pdata)
             scheduler_task = asyncio.create_task(_scheduler_loop())
 
         async def _scheduler_loop() -> None:
@@ -239,6 +264,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.maintenance_gate = db.maintenance_gate
     app.state.plugin_manager = plugin_manager
+    app.add_middleware(PluginRuntimeGuard, manager=plugin_manager)
     app.state.started_at = time.monotonic()
 
     @app.middleware("http")

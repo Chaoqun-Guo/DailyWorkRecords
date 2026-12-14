@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import Settings
+from app.services.relation_audit import ATT_URL, scan
 from app.database import Database
 from app.utils.markdown_utils import parse_markdown
 
@@ -72,7 +73,7 @@ class IntegrityService:
             for p in sub_dir.rglob("*.md"):
                 if ".tmp" in p.name or ".conflict-" in p.name:
                     continue
-                if p.name == "milestones.md" and sub == "projects":
+                if p.name == "milestones.md" and (sub == "projects" or p.is_relative_to(root / "trash/projects")):
                     continue
                 rel = p.relative_to(root).as_posix()
                 try:
@@ -81,10 +82,12 @@ class IntegrityService:
                     disk_md_files.append(rel)
                     corrupted_frontmatter.append({"file_path": rel, "error": str(exc)})
                     continue
-                if sub == "projects" and p.parent.name == "summaries" and fm.get("type") == "summary":
+                if (sub == "projects" or p.is_relative_to(root / "trash/projects")) and p.parent.name == "summaries" and fm.get("type") == "summary":
                     continue
                 disk_md_files.append(rel)
 
+        dangling, _ = scan(root)
+        broken_relations.extend(dangling)
         unindexed = sorted(set(disk_md_files) - indexed_paths)
         is_consistent = (
             not missing_files
@@ -98,6 +101,7 @@ class IntegrityService:
             "missing_files_in_disk": missing_files,
             "unindexed_files_in_disk": unindexed,
             "broken_relations": broken_relations,
+            "dangling_relations": dangling,
             "corrupted_frontmatter": corrupted_frontmatter,
         }
 
@@ -243,7 +247,7 @@ class IntegrityService:
             for p in sorted(sub_dir.rglob("*.md")):
                 if ".tmp" in p.name or ".conflict-" in p.name or os.path.islink(p):
                     continue
-                if p.name == "milestones.md" and sub == "projects":
+                if p.name == "milestones.md" and (sub == "projects" or p.is_relative_to(root / "trash/projects")):
                     continue
                 rel = p.relative_to(root).as_posix()
                 try:
@@ -253,7 +257,7 @@ class IntegrityService:
                     corrupted_frontmatter.append({"file_path": rel, "error": str(exc)})
                     continue
 
-                if sub == "projects" and p.parent.name == "summaries" and fm.get("type") == "summary":
+                if (sub == "projects" or p.is_relative_to(root / "trash/projects")) and p.parent.name == "summaries" and fm.get("type") == "summary":
                     continue
 
                 disk_md_files.append(rel)
@@ -299,6 +303,10 @@ class IntegrityService:
                                 {"file_path": rel, "ref": aid_s, "reason": "missing_attachment_id"}
                             )
 
+                for aid in ATT_URL.findall(body):
+                    if aid not in att_id_to_path:
+                        broken_attachment_refs.append(
+                            {"file_path": rel, "ref": aid, "reason": "missing_attachment_id"})
                 for match in _ATT_PATH_REF_RE.findall(body):
                     ref_full = (root / match).resolve()
                     if not ref_full.is_relative_to(root) or not ref_full.is_file():
@@ -306,6 +314,8 @@ class IntegrityService:
                             {"file_path": rel, "ref": match, "reason": "missing_attachment_file"}
                         )
 
+        dangling, _ = scan(root)
+        broken_relations.extend(dangling)
         unindexed = sorted(set(disk_md_files) - indexed_paths)
 
         if expected_manifest:
@@ -364,6 +374,7 @@ class IntegrityService:
             "missing_files_in_disk": missing_files,
             "unindexed_files_in_disk": unindexed,
             "broken_relations": broken_relations,
+            "dangling_relations": dangling,
             "corrupted_frontmatter": corrupted_frontmatter,
             "duplicate_ids": duplicate_ids,
             "missing_attachment_files": missing_attachment_files,

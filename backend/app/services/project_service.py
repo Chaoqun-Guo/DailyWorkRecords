@@ -163,14 +163,8 @@ class ProjectService:
         return self.update_project(project_id, ProjectUpdate(status="archived"))
 
     def soft_delete(self, project_id: str) -> None:
-        with self.db.read_conn() as conn:
-            existing = ProjectRepo.get_by_id(conn, project_id)
-        if not existing:
-            raise AppError("E-2001", "项目不存在", status_code=404)
-        ts = now_iso(self.settings.tz)
-        trash_path = self.md.move_to_trash(existing["file_path"], "projects", existing["slug"])
-        with self.db.transaction() as conn:
-            ProjectRepo.mark_deleted(conn, project_id, ts, trash_path)
+        from app.services.trash_service import TrashService
+        TrashService(self.db, self.settings).move_project(project_id, restore=False)
 
     def _resolve_milestone_source(
         self,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import shutil
 import sqlite3
@@ -146,8 +147,12 @@ _NOTIFICATION_CONFIG_KEYS = (
     "overdue_reminder_time",
     "last_daily_push_date",
     "last_overdue_push_date",
+    "notification_state_daily_summary",
+    "notification_state_overdue_reminder",
+    "notification_state_sync_alert",
+    "notification_state_backup_alert",
 )
-_SYSTEM_PREF_KEYS = ("llm:runtime_config", "dashboard:layout")
+_SYSTEM_PREF_KEYS = ("system:llm_config", "dashboard:modules", "plugins:nav_prefs")
 
 
 def _clear_dir_contents(directory: Path, recreate: bool = True) -> None:
@@ -183,7 +188,7 @@ def _remove_version_dirs(versions_root: Path, entity_ids: list[str]) -> None:
             shutil.rmtree(vdir, ignore_errors=True)
 
 
-def _strip_frontmatter_keys(md: MarkdownRepo, rel_paths: list[str], keys: tuple[str, ...]) -> None:
+def _strip_frontmatter_keys(md: MarkdownRepo, rel_paths: list[str], keys: dict[str, set[str]]) -> None:
     """Clear deleted foreign-key references from remaining Markdown frontmatter."""
     for rel in rel_paths:
         target = md.root / rel
@@ -195,11 +200,17 @@ def _strip_frontmatter_keys(md: MarkdownRepo, rel_paths: list[str], keys: tuple[
             continue
         changed = False
         for k in keys:
-            if k in fm and fm[k] is not None:
+            if fm.get(k) and fm[k] in keys[k]:
                 fm.pop(k, None)
                 changed = True
         if changed:
             md.write_entity(rel, fm, body)
+
+
+def plugin_fingerprints(root: Path) -> dict:
+    """Capture only the initial files created while mounting a pristine workspace."""
+    return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
+            for p in root.rglob("*") if p.is_file() and p.resolve() == p}
 
 
 class SystemInitService:
@@ -234,7 +245,7 @@ class SystemInitService:
                 "system_prefs": (
                     conn.execute("SELECT COUNT(*) FROM sync_status").fetchone()[0]
                     + conn.execute(
-                        "SELECT COUNT(*) FROM app_config WHERE key IN (?, ?)",
+                        "SELECT COUNT(*) FROM app_config WHERE key IN (?, ?, ?)",
                         _SYSTEM_PREF_KEYS,
                     ).fetchone()[0]
                 ),
@@ -282,7 +293,6 @@ class SystemInitService:
             raise AppError("E-3001", "请至少选择一项要初始化的资源", status_code=400)
 
         t0 = time.monotonic()
-        sel_set = set(selected)
         root, _ = assert_safe_workspace_target(
             self.settings,
             operation="system_initialize",
@@ -290,6 +300,49 @@ class SystemInitService:
             require_explicit_target=False,
             require_same_workspace=True,
         )
+        from app.services.system_backup_service import SystemBackupService
+        from app.services.sync_service import SyncService
+
+        from app.services.import_tx_service import ImportTxService
+        with (self.db.maintenance_gate.maintenance_guard("system.initialize") as lease,
+              ImportTxService(self.db, self.settings)._import_tx_lock("system.initialize")):
+            with SyncService(self.db, self.settings)._sync_lock("system-initialize"):
+                recovery_point = None
+                if self._needs_backup(root, plugin_manager):
+                    backup = SystemBackupService(self.db, self.settings)
+                    created = backup.create_system_backup(maintenance_lease=lease)
+                    recovery_point, blob = backup.read_system_backup(created["filename"])
+                    if hashlib.sha256(blob).hexdigest() != created["sha256"]:
+                        raise AppError("E-5003", "初始化恢复点校验失败", status_code=503)
+                    verified = backup.inspect_system_backup(blob)
+                    if not verified.get("valid") or not verified.get("logical_sha256"):
+                        raise AppError("E-5003", "恢复点无法通过完整性核验", status_code=503)
+                result = self._reset(selected, root, plugin_manager, t0)
+                result["recovery_point"] = recovery_point
+                return result
+
+    def _needs_backup(self, root: Path, plugin_manager) -> bool:
+        for row in self.preview()["resources"]:
+            if not row["count"]:
+                continue
+            if row["id"] == "plugins_data":
+                initial = getattr(plugin_manager, "initial_presets", None)
+                if initial and initial == plugin_fingerprints(self.settings.data_path / "plugins"):
+                    continue
+            return True
+        with self.db.read_conn() as conn:
+            for table in ("attachments", "notification_logs", "tags", "record_versions"):
+                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    return True
+            if conn.execute("SELECT 1 FROM app_config WHERE key LIKE 'plugin:%' "
+                            "OR key LIKE 'plugins:%' OR key LIKE 'auto_backup_%' "
+                            "OR key LIKE 'notification_state_%' OR key LIKE 'daily_summary_%' "
+                            "OR key LIKE 'overdue_reminder_%' LIMIT 1").fetchone():
+                return True
+        return any(p.is_file() for p in root.rglob("*") if p.name != ".gitkeep")
+
+    def _reset(self, selected, root, plugin_manager, t0):
+        sel_set = set(selected)
         versions_root = root / "versions"
         removed_counts: dict[str, int] = {r: 0 for r in selected}
 
@@ -317,9 +370,27 @@ class SystemInitService:
         know_ids_to_clean: list[str] = []
         rep_ids_to_clean: list[str] = []
         att_files_to_unlink: list[str] = []
-        remaining_fk_paths: list[tuple[str, tuple[str, ...]]] = []
-
+        deleted = {}
+        report_files = []
         with self.db.transaction() as conn:
+            for kind in ("task", "problem", "project"):
+                table = kind + "s"
+                deleted[kind + "_id"] = {r["id"] for r in conn.execute(f"SELECT id, is_deleted FROM {table}")
+                                          if ("trash" if r["is_deleted"] else table) in sel_set}
+            for report in conn.execute("SELECT id, file_path, project_id FROM report_metadata").fetchall():
+                rel = report["file_path"]
+                if not rel.startswith(("projects/", "trash/projects/")):
+                    continue
+                if "reports" in sel_set:
+                    report_files.append(self.md.resolve_rel(rel))
+                elif report["project_id"] in deleted["project_id"]:
+                    rid = report["id"]
+                    rep_ids_to_clean.append(rid)
+                    conn.execute("DELETE FROM reports_fts WHERE id=?", (rid,))
+                    conn.execute("DELETE FROM record_versions WHERE entity_type='report' AND record_id=?", (rid,))
+                    conn.execute("DELETE FROM share_links WHERE entity_type='report' AND entity_id=?", (rid,))
+                    conn.execute("DELETE FROM report_metadata WHERE id=?", (rid,))
+
             if "records" in sel_set:
                 rec_ids_to_clean = [
                     r["id"]
@@ -386,9 +457,6 @@ class SystemInitService:
                     )
                     _chunked_exec(conn, "DELETE FROM tasks_fts WHERE id IN ({ph})", task_ids)
                     conn.execute("DELETE FROM tasks WHERE is_deleted = 0")
-                    if "records" not in sel_set:
-                        for row in conn.execute("SELECT file_path FROM records WHERE is_deleted = 0").fetchall():
-                            remaining_fk_paths.append((row["file_path"], ("task_id",)))
 
             if "projects" in sel_set:
                 proj_ids = [
@@ -418,17 +486,6 @@ class SystemInitService:
                         proj_ids,
                     )
                     conn.execute("DELETE FROM projects WHERE is_deleted = 0")
-                    for tbl, key in (
-                        ("records", "records"),
-                        ("tasks", "tasks"),
-                        ("problems", "problems"),
-                        ("knowledge_articles", "knowledge"),
-                        ("report_metadata", "reports"),
-                    ):
-                        if key not in sel_set:
-                            where = "" if tbl == "report_metadata" else "WHERE is_deleted = 0"
-                            for row in conn.execute(f"SELECT file_path FROM {tbl} {where}").fetchall():
-                                remaining_fk_paths.append((row["file_path"], ("project_id",)))
 
             if "problems" in sel_set:
                 prob_ids = [
@@ -457,9 +514,6 @@ class SystemInitService:
                     )
                     _chunked_exec(conn, "DELETE FROM problems_fts WHERE id IN ({ph})", prob_ids)
                     conn.execute("DELETE FROM problems WHERE is_deleted = 0")
-                    if "records" not in sel_set:
-                        for row in conn.execute("SELECT file_path FROM records WHERE is_deleted = 0").fetchall():
-                            remaining_fk_paths.append((row["file_path"], ("problem_id",)))
 
             if "knowledge" in sel_set:
                 know_ids_to_clean = [
@@ -602,7 +656,7 @@ class SystemInitService:
                 removed_counts["system_prefs"] = (
                     conn.execute("DELETE FROM sync_status").rowcount
                     + conn.execute(
-                        "DELETE FROM app_config WHERE key IN (?, ?)", _SYSTEM_PREF_KEYS
+                        "DELETE FROM app_config WHERE key IN (?, ?, ?)", _SYSTEM_PREF_KEYS
                     ).rowcount
                 )
 
@@ -638,17 +692,19 @@ class SystemInitService:
             _remove_version_dirs(versions_root, know_ids_to_clean)
         if "reports" in sel_set:
             _clear_dir_contents(root / "reports", recreate=True)
-            _remove_version_dirs(versions_root, rep_ids_to_clean)
         if "trash" in sel_set:
             _clear_dir_contents(root / "trash", recreate=True)
             _remove_version_dirs(versions_root, know_ids_to_clean)
 
-        if remaining_fk_paths:
-            by_path: dict[str, set[str]] = {}
-            for rel, keys in remaining_fk_paths:
-                by_path.setdefault(rel, set()).update(keys)
-            for rel, keys in by_path.items():
-                _strip_frontmatter_keys(self.md, [rel], tuple(keys))
+        for path in report_files:
+            path.unlink(missing_ok=True)
+        if rep_ids_to_clean:
+            _remove_version_dirs(versions_root, rep_ids_to_clean)
+        if any(deleted.values()):
+            with self.db.read_conn() as conn:
+                paths = [row[0] for table in ("records", "tasks", "problems", "knowledge_articles", "report_metadata")
+                         for row in conn.execute(f"SELECT file_path FROM {table}")]
+            _strip_frontmatter_keys(self.md, paths, deleted)
 
         if "plugins_data" in sel_set:
             pdata_dir = self.settings.data_path / "plugins"
@@ -674,7 +730,10 @@ class SystemInitService:
             if bdir.is_dir():
                 zips = sum(1 for p in bdir.iterdir() if p.is_file() and p.suffix.lower() == ".zip")
                 removed_counts["backups"] = max(removed_counts["backups"], zips)
-            _clear_dir_contents(bdir, recreate=True)
+                # The encrypted preflight archive and prior system backups must survive.
+                for path in bdir.iterdir():
+                    if path.is_file() and path.suffix.lower() == ".zip":
+                        path.unlink()
 
         if "system_prefs" in sel_set:
             self.settings.llm_api_key = ""
