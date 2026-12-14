@@ -1,8 +1,8 @@
 # DailyWorkRecords 项目状态
 
-更新于 2026-12-14（上海时间）。本页是跨会话入口。先读 [AGENTS.md](../AGENTS.md) 和 [开发流程](DEVELOPMENT_WORKFLOW.md)，再核对实际工作树、运行环境和本轮授权。
+更新于 2026-12-15（上海时间）。本页是跨会话入口。先读 [AGENTS.md](../AGENTS.md) 和 [开发流程](DEVELOPMENT_WORKFLOW.md)，再核对实际工作树、运行环境和本轮授权。
 
-**Phase 2.1-B 离线技术验收完成。** [综合报告](02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md)和[当前矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm5-offline)覆盖工程自治、WM1～4、WM5 离线范围。403 项通过。用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。WM5-03 BLOCKED，生产操作需要独立授权。
+**Phase 2.1-B 离线技术验收完成。** [综合报告](02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md)和[当前矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md#wm5-offline)覆盖工程自治、WM1～4、WM5 离线范围。408 项通过。用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。WM5-03 BLOCKED，生产操作需要独立授权。
 
 **保留空工作区。** 2026-12-14 用户确认已主动初始化生产业务内容。21:48 只读核对本地文件、附件和业务记录已清空，数据库版本 0。WebDAV 活跃区 28 文件、归档 657，定时同步因 SOURCE_EMPTY 停止推送。不得自动同步、恢复或清理。下方历史数据只用于对照。
 
@@ -51,8 +51,8 @@ OFFSITE-01 至 03（目标接入、上传、异地恢复演练）均为 DEFERRED
 
 ## 当前工作与下一步
 
-[检查点](TASK_CHECKPOINT.md)为单一动态入口。ENG-01 已验证。Codex 0.177.3 实测加载根指令和七项技能，独立任务与中断续执行验证通过。工程与路径定向 14 项通过。实机测试入口保护补验后，make release-check 收集 414，离线 403 通过，11 实机排除，253 警告。核验摘要见综合报告。
+[检查点](TASK_CHECKPOINT.md)为单一动态入口。ENG-01 已验证。Codex 0.177.3 实测加载根指令和七项技能，独立任务与中断续执行验证通过。工程与路径定向 14 项通过。WebDAV 隔离补验后，make release-check 收集 419，离线 408 通过，11 实机排除，253 警告。核验摘要见综合报告。
 
-保留 main e946a16 及其原有工作树，未改暂存。继承工程基线 52715da，机制 68159c2，插件及通知后端 8774f42，业务候选 fc3ee4b，构建与检查点修订 bc5ab16，实机测试入口与清理保护 ad13b1f。独立合成构建检查保留 314 项，排除全部 37 个反例。用 git log -1 codex/phase21b-local 查最新本地版本。使用 git diff --name-status 52715da codex/phase21b-local 核实交付路径，再与检查点、当前源码实查比对。
+保留 main e946a16 及其原有工作树，未改暂存。继承工程基线 52715da，机制 68159c2，插件及通知后端 8774f42，业务候选 fc3ee4b，构建与检查点修订 bc5ab16，实机测试入口与清理保护 ad13b1f，探针排他锁与真实 rclone 隔离测试 f92ea67。独立合成构建检查保留 314 项，排除全部 37 个反例。用 git log -1 codex/phase21b-local 查最新本地版本。使用 git diff --name-status 52715da codex/phase21b-local 核实交付路径，再与检查点、当前源码实查比对。
 
-当前没有剩余已授权离线实施项。后续收到简短续执行指令时先核验真实状态及新增授权。有缺口先补安全项。生产迁移、服务重建、真实历史包解密及实机测试待独立授权。空工作区须保留。实机写测试限独立授权且可丢弃的隔离目标，须核准[实机前置条件](部署与运维手册.md#live-target)。模拟验证不能证明实际 WebDAV 支持条件删除。同步策略未决，异地继续延期。
+当前没有剩余已授权离线实施项。后续收到简短续执行指令时先核验真实状态及新增授权。有缺口先补安全项。生产迁移、服务重建、真实历史包解密及实机测试待独立授权。空工作区须保留。实机写测试限独立授权且可丢弃的隔离目标，须核准[实机前置条件](部署与运维手册.md#live-target)。本地缓存 rclone v1.76.0 未执行单独的 HTTP 写删条件，已在禁网容器核验排他锁保护与服务层合并。未验证生产实例。同步策略未决，异地继续延期。

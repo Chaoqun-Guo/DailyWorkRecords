@@ -10,3 +10,4 @@
 | 2026-12-14 | Phase 2.1-B | WM2～5 本地候选 | 事务恢复、迁移、调度和数据一致性 | 插件升级、通知与 SMTP、初始化、回收站、附件、标签、同步、索引及 UI。新增显式 v1 迁移入口 | VERIFIED_OFFLINE，391 通过，11 排除，253 警告，签收 NOT_REVIEWED | NOT_DEPLOYED，WM5-03 BLOCKED | [综合验收](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |
 | 2026-12-14 | Phase 2.1-B | 发布准备与断点 | 修复构建过滤及检查点漏报 | 收紧两个镜像的构建输入，合成验证 314 项保留和 37 项排除，扩展发布摘要和路径检查 | bc5ab16 离线 392 通过，11 排除，253 警告 | NOT_DEPLOYED，WM5-03 BLOCKED | [补验](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |
 | 2026-12-14 | Phase 2.1-B | WM5 实机测试准备 | 修正默认连接和共享目录删除 | 显式配置与写操作开关，条件创建、差异校验及单文件清理，无业务 API 或数据库变化 | ad13b1f 离线 403 通过，11 实机排除，253 警告 | NOT_DEPLOYED，WM5-03 BLOCKED | [补验](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |
+| 2026-12-15 | Phase 2.1-B | WM5 WebDAV 验证 | 探针排他锁与独立容器回归 | 修正仅靠 HTTP 版本条件的保护，验证同名保留、竞争写删、合并、索引及路径复用 | f92ea67 离线 408 通过，11 实机排除，253 警告，独立 rclone 验证通过 | NOT_DEPLOYED，WM5-03 BLOCKED | [补验](docs/02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md) |

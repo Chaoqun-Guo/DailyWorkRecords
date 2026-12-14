@@ -9,7 +9,7 @@
 | WM2 | 插件事务 | P0 | VERIFIED_OFFLINE | WM1 | plugins/manager，完整回退 | test_plugin_zip_tx | 2026-12-14 |
 | WM3 | 调度和兼容迁移 | P0 | VERIFIED_OFFLINE | WM1 | notification_service，锁及无损迁移 | test_notifications_reliability | 2026-12-14 |
 | WM4 | 文件、索引和事务治理 | P0 | VERIFIED_OFFLINE | WM1、3 | services，三方实证恢复与一致性 | test_consistency_and_init_trash | 2026-12-14 |
-| WM5 | 综合离线回归与恢复 | P0 | VERIFIED_OFFLINE | WM1～4 | 混合演练、实机入口与 WebDAV 探针保护 | 完整离线套件及 test_live_safety | 2026-12-14 |
+| WM5 | 综合离线回归与恢复 | P0 | VERIFIED_OFFLINE | WM1～4 | 混合演练、实机入口与 WebDAV 探针保护 | 完整离线套件、test_live_safety 及独立 webdav 门禁 | 2026-12-15 |
 | WM5-03 | 生产验证 | P0 | BLOCKED | 离线门禁及独立授权 | 单 Worker、迁移、Secret 和备份兼容性 | live，未运行 | — |
 
 [当期证据](02-architecture/PHASE2_1_B_OFFLINE_ACCEPTANCE.md)覆盖 WM5-01、02 和 04 的离线复核。原生产数据保持条件因用户有意初始化已变化。保留本地空状态，停止点为 WM5-03。OFFSITE-01～03 按原计划延期。

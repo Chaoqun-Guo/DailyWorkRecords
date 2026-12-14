@@ -126,9 +126,9 @@ DEF-B2-02 和 06 仅更新本模块锁序与互斥证据。模块二插件安装
 
 
 <a id="wm5-offline"></a>
-## 2026-12-14 综合离线复核
+## 2026-12-14 综合离线复核及 12 月 15 日补验
 
-本节更新上方各时点记录。复核版本 fc3ee4b，详见[综合证据](PHASE2_1_B_OFFLINE_ACCEPTANCE.md)。VERIFIED_OFFLINE 限本地技术范围，用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。
+本节更新上方各时点记录。业务版本 fc3ee4b，测试版本 f92ea67，详见[综合证据](PHASE2_1_B_OFFLINE_ACCEPTANCE.md)。VERIFIED_OFFLINE 限本地技术范围，用户功能签收 NOT_REVIEWED，生产 NOT_DEPLOYED。
 
 | 工作包 | 关联条目 | 证据 | 技术状态 |
 |---|---|---|---|
@@ -140,8 +140,8 @@ DEF-B2-02 和 06 仅更新本模块锁序与互斥证据。模块二插件安装
 | WM4-02、05 | R21B-013、018 | test_trash_all_entities、记录回归及项目报告路径、分享和版本清理 | VERIFIED_OFFLINE |
 | WM4-03、05 | R21B-001、007 | test_subproject_d、test_sync_safety 和文件撤销与强杀测试 | VERIFIED_OFFLINE |
 | WM4-04、05 | R21B-005、009，DEF-B2-08 | test_attachment_tx、标签、外键、索引及恢复冲突 | VERIFIED_OFFLINE |
-| WM5-01、02 | 全量与组合演练 | ad13b1f 收集 414，403 通过，11 实机排除，253 警告。混合恢复通过。构建过滤另验 314 项输入和 37 项排除 | VERIFIED_OFFLINE |
-| WM5-03 | 生产验证 | 11 项入口及探针保护用例仅离线通过。未授权生产发布、备份、迁移、真实历史解密、live 联调或主动同步 | BLOCKED |
+| WM5-01、02 | 全量与组合演练 | f92ea67 收集 419，408 通过，11 实机排除，253 警告。混合恢复通过。构建过滤另验 314 项输入和 37 项排除 | VERIFIED_OFFLINE |
+| WM5-03 | 生产验证 | 16 项入口及探针保护测试与独立 rclone 容器验证通过，生产尚未验证。未授权生产发布、备份、迁移、真实历史解密、live 联调或主动同步 | BLOCKED |
 | WM5-04 | 证据和基线核对 | 原基线 28 文件、14 附件行后由用户主动初始化清空，按用户要求保留空状态。WebDAV 28/657 未变，SOURCE_EMPTY 阻断。旧数据不变条件不再成立 | 只读差异复核完成，生产未验收 |
 
 TD-001、003、007 继续 OUT_OF_SCOPE。TD-002 仅标签写回覆盖，插件权限债务仍开放。TD-004 的导入、同步合并与本地备份保护已离线验证。TD-005、006、008 对应回收站级联、标签写回、项目报告往返与重建通过离线测试。OFFSITE-01～03 继续 DEFERRED_WAITING_FOR_RESOURCES，延期决定不等于技术通过。
