@@ -7,7 +7,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import BaseModel, Field
 
+from starlette.concurrency import run_in_threadpool
+
 from app.auth import require_auth
+from app.utils.safe_archive import ZipPolicy, read_upload_bounded
 from app.plugins.manager import PluginManager, get_plugin_manager
 from app.schemas.common import ok_response
 
@@ -131,8 +134,8 @@ async def install_plugin_zip(
     mgr: PluginManager = Depends(get_plugin_manager),
 ) -> dict[str, Any]:
     """Validate, unpack, and hot-mount a custom plugin ZIP archive into custom_plugins."""
-    raw_bytes = await file.read()
-    info = mgr.install_zip(raw_bytes, overwrite=overwrite)
+    raw_bytes = await read_upload_bounded(file, ZipPolicy.for_plugin().max_archive_bytes)
+    info = await run_in_threadpool(mgr.install_zip, raw_bytes, overwrite=overwrite)
     return ok_response(info, message=f"插件「{info['name']}」已安装并热加载")
 
 

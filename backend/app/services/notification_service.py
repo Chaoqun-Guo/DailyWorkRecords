@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import hmac
 import json
@@ -38,6 +39,7 @@ logger = logging.getLogger("worklog.services.notifications")
 
 _MASK_PLACEHOLDER = "●●●●●"
 _WEBHOOK_TYPES: set[str] = {"feishu", "dingtalk", "webhook"}
+_LOG_EVENTS = {"daily_summary", "overdue_reminder", "test", "plugin_event", "sync_alert", "backup_alert", "system_alert"}
 
 _SCHEDULE_KEYS = [
     "daily_summary_enabled",
@@ -144,6 +146,9 @@ class NotificationService:
             use_ssl_raw = raw_config.get("use_ssl", True)
             if not isinstance(use_ssl_raw, bool):
                 raise AppError("E-3001", "use_ssl 必须为布尔值", status_code=400)
+            use_starttls = raw_config.get("use_starttls", True)
+            if not isinstance(use_starttls, bool):
+                raise AppError("E-3001", "use_starttls 必须为布尔值", status_code=400)
 
             encrypted_pass = self._resolve_secret_for_save(
                 raw_secret,
@@ -160,6 +165,7 @@ class NotificationService:
                 "from_email": from_email,
                 "to_email": to_email,
                 "use_ssl": use_ssl_raw,
+                "use_starttls": use_starttls,
             }
 
         raise AppError("E-3001", f"不支持的渠道类型: {channel_type}", status_code=400)
@@ -198,6 +204,7 @@ class NotificationService:
                 "from_email": cfg.get("from_email") or cfg.get("smtp_user", ""),
                 "to_email": cfg.get("to_email", ""),
                 "use_ssl": bool(cfg.get("use_ssl", True)),
+                "use_starttls": cfg.get("use_starttls", True) is not False,
                 "smtp_pass_masked": mask_secret(plain_pass),
                 "smtp_pass_configured": bool(plain_pass),
             }
@@ -451,7 +458,8 @@ class NotificationService:
                 server.send_message(msg)
         else:
             with smtplib.SMTP(host, port, timeout=15) as server:
-                server.starttls()
+                if cfg.get("use_starttls", True) is not False:
+                    server.starttls()
                 if password:
                     server.login(user, password)
                 server.send_message(msg)
@@ -493,14 +501,22 @@ class NotificationService:
             "id": f"nlog_{uuid.uuid4().hex[:12]}",
             "channel_id": row["id"],
             "channel_name": row["name"],
-            "event_type": event_type,
+            # Plugin-specific topics stay in webhook payloads, while SQLite uses
+            # the constrained category (e.g. workflow-pipelines sends pipeline:*).
+            "event_type": event_type if event_type in _LOG_EVENTS else "plugin_event",
             "status": status,
             "summary": title,
             "error_message": err_msg,
             "created_at": now_iso(self.settings.tz),
         }
-        with self.db.transaction() as conn:
-            NotificationRepo.insert_log(conn, log_row)
+        try:
+            with self.db.transaction() as conn:
+                NotificationRepo.insert_log(conn, log_row)
+        except Exception as exc:
+            logger.error("Notification log unavailable", extra={"data": {
+                "channel_id": row["id"], "event_type": event_type,
+                "delivery_status": status, "error_type": type(exc).__name__,
+            }})
 
         return status == "success", err_msg
 
@@ -511,12 +527,13 @@ class NotificationService:
     def build_daily_summary(self, target_date: str | None = None) -> tuple[str, str]:
         target_date = target_date or today_str(self.settings.tz)
         with self.db.read_conn() as conn:
+            conn.execute("BEGIN")  # one snapshot for counts and all sections
             records, records_total = RecordRepo.list_records(
                 conn,
                 start_date=target_date,
                 end_date=target_date,
                 page=1,
-                page_size=100,
+                page_size=-1,  # SQLite LIMIT -1 means all matching records.
             )
             done_tasks = [
                 dict(r)
@@ -533,7 +550,7 @@ class NotificationService:
                     (target_date,),
                 ).fetchall()
             ]
-            doing_tasks, doing_total = TaskRepo.list_tasks(conn, status="doing", page=1, page_size=100)
+            doing_tasks, doing_total = TaskRepo.list_tasks(conn, status="doing", page=1, page_size=-1)
             resolved_problems = [
                 dict(r)
                 for r in conn.execute(
@@ -644,7 +661,7 @@ class NotificationService:
     # ------------------------------------------------------------------
 
     def _dispatch_to_enabled_channels(
-        self, event_type: EventType, title: str, markdown_text: str
+        self, event_type: str, title: str, markdown_text: str
     ) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             channels = NotificationRepo.list_enabled_channels(conn)
@@ -742,47 +759,120 @@ class NotificationService:
             NotificationRepo.set_config_values(conn, pairs, ts)
         return self.get_schedule()
 
+    def _alert_fingerprint(self, event):
+        """Do not copy raw paths, remote errors or secrets into outgoing messages."""
+        path = (self.settings.logs_path / "sync-state.json" if event == "sync_alert"
+                else self.settings.data_path / "backups/system/.last_backup_status.json")
+        if not path.is_file() or path.is_symlink():
+            return None
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(65537)
+            if len(raw) > 65536:
+                raise ValueError
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+        except (OSError, ValueError, RecursionError):
+            logger.warning("Invalid status file", extra={"data": {"event_type": event}})
+            return None
+        if data.get("status") == "success":
+            return ""
+        if data.get("status") not in ("failed", "error", "blocked"):
+            return None
+        reason = data.get("error_code") or data.get("error_message") or data.get("detail") or "unknown"
+        return hashlib.sha256(str(reason).encode("utf-8", "replace")).hexdigest()
+
+    def _run_scheduled_event(self, event: str, dt: datetime, date_key: str | None):
+        today, now = dt.date().isoformat(), dt.timestamp()
+        fingerprint = today if date_key else self._alert_fingerprint(event)
+        if fingerprint is None:
+            return "skipped"
+        key = f"notification_state_{event}"
+        ts = dt.isoformat()
+        with self.db.transaction() as conn:
+            cfg = NotificationRepo.get_config_map(conn, [key, *_SCHEDULE_KEYS])
+            if date_key:
+                target = cfg.get(event + "_time", "21:00" if event == "daily_summary" else "09:30")
+                if (cfg.get(event + "_enabled", "false").lower() != "true"
+                        or dt.strftime("%H:%M") < target or cfg.get(date_key, "") >= today):
+                    return "skipped"
+            elif not fingerprint:
+                # A new failure after a confirmed recovery is a new incident.
+                if key in cfg:
+                    conn.execute("DELETE FROM app_config WHERE key=?", (key,))
+                return "skipped"
+            previous = cfg.get(key)
+            state = json.loads(previous) if previous else {}
+            if state.get("fingerprint") != fingerprint:
+                state = {"fingerprint": fingerprint, "failures": 0}
+            if now < state.get("next", 0):
+                return "deferred"
+            # Compare-and-swap inside BEGIN IMMEDIATE. A stale claim from a
+            # terminated worker is reclaimable once its kernel lock is gone.
+            claim = json.dumps({**state, "owner": uuid.uuid4().hex})
+            changed = conn.execute("""
+                INSERT INTO app_config(key,value,updated_at) VALUES (?,?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+                WHERE app_config.value=?
+            """, (key, claim, ts, previous))
+            if changed.rowcount != 1:
+                return "skipped"
+
+        # No database lock during delivery. Failures, including builder failures,
+        # never consume the date. No due tasks is an intentional completed check.
+        completed = False
+        try:
+            if event == "daily_summary":
+                title, body = self.build_daily_summary(today)
+            elif event == "overdue_reminder":
+                title, body, has_items = self.build_overdue_reminder(today)
+                if not has_items:
+                    completed = True
+                    return "skipped_no_items"
+            else:
+                title = "同步失败告警" if event == "sync_alert" else "系统备份失败告警"
+                body = f"请在 Worklog 设置中检查运行状态。错误指纹 {fingerprint[:12]}"
+            result = self._dispatch_to_enabled_channels(event, title, body)
+            completed = result["sent_count"] > 0 or (date_key is not None and result["total_channels"] == 0)
+            return result
+        finally:
+            if completed:
+                state.update(failures=0, next=0 if date_key else now + 3600)
+            else:
+                failures = min(state["failures"] + 1, 7)
+                state.update(failures=failures, next=now + min(1800, 30 * 2 ** (failures - 1)))
+            with self.db.transaction() as conn:
+                updated = conn.execute("UPDATE app_config SET value=?, updated_at=? WHERE key=? AND value=?",
+                                       (json.dumps(state), ts, key, claim))
+                if updated.rowcount != 1:
+                    raise RuntimeError("Notification schedule claim lost")
+                if completed and date_key:
+                    NotificationRepo.set_config_values(conn, {date_key: today}, ts)
+
     def run_pending_schedules(self, now_override: datetime | None = None) -> dict[str, Any]:
-        with self.db.maintenance_gate.writer_guard("notification.run_pending_schedules"):
-            dt = now_override or now_dt(self.settings.tz)
-            hhmm = dt.strftime("%H:%M")
-            today = dt.date().isoformat()
-            sched = self.get_schedule()
-
-            summary: dict[str, Any] = {
-                "date": today,
-                "time": hhmm,
-                "daily_summary": "skipped",
-                "overdue_reminder": "skipped",
-            }
-
-            if (
-                sched["daily_summary_enabled"]
-                and hhmm == sched["daily_summary_time"]
-                and sched["last_daily_push_date"] != today
-            ):
-                with self.db.transaction() as conn:
-                    NotificationRepo.set_config_values(
-                        conn, {"last_daily_push_date": today}, now_iso(self.settings.tz)
-                    )
-                title, md = self.build_daily_summary(today)
-                summary["daily_summary"] = self._dispatch_to_enabled_channels("daily_summary", title, md)
-
-            if (
-                sched["overdue_reminder_enabled"]
-                and hhmm == sched["overdue_reminder_time"]
-                and sched["last_overdue_push_date"] != today
-            ):
-                title, md, has_items = self.build_overdue_reminder(today)
-                with self.db.transaction() as conn:
-                    NotificationRepo.set_config_values(
-                        conn, {"last_overdue_push_date": today}, now_iso(self.settings.tz)
-                    )
-                if has_items:
-                    summary["overdue_reminder"] = self._dispatch_to_enabled_channels(
-                        "overdue_reminder", title, md
-                    )
-                else:
-                    summary["overdue_reminder"] = "skipped_no_items"
-
-            return summary
+        dt = now_override or now_dt(self.settings.tz)
+        events = {
+            "daily_summary": "last_daily_push_date", "overdue_reminder": "last_overdue_push_date",
+            "sync_alert": None, "backup_alert": None,
+        }
+        summary = dict.fromkeys(events, "skipped")
+        summary.update(date=dt.date().isoformat(), time=dt.strftime("%H:%M"))
+        # A bounded, nonblocking process lock prevents concurrent long deliveries
+        # without retaining a SQLite writer or depending on an expiring lease.
+        with self.db.maintenance_gate.writer_guard("notification.run_pending_schedules"), (
+            self.settings.data_path / ".notifications.lock"
+        ).open("a+b") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return summary
+            for event, date_key in events.items():
+                try:
+                    summary[event] = self._run_scheduled_event(event, dt, date_key)
+                except Exception as exc:
+                    summary[event] = "failed"
+                    logger.error("Notification schedule failed", extra={"data": {
+                        "event_type": event, "error_type": type(exc).__name__,
+                    }})
+        return summary

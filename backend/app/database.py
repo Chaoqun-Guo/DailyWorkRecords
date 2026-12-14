@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import os
+import re
 import sqlite3
 import threading
 import time
 import weakref
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -17,10 +18,56 @@ from fastapi import Request
 
 from app.exceptions import AppError
 
+CURRENT_SCHEMA_VERSION = 1
+_ADDED_EVENTS = ", 'plugin_event', 'sync_alert', 'backup_alert', 'system_alert'"
+NOTIFICATION_LOGS_DDL = f"""CREATE TABLE notification_logs (
+    id              TEXT PRIMARY KEY,
+    channel_id      TEXT,
+    channel_name    TEXT NOT NULL,
+    event_type      TEXT NOT NULL CHECK (event_type IN ('daily_summary', 'overdue_reminder', 'test'{_ADDED_EVENTS})),
+    status          TEXT NOT NULL CHECK (status IN ('success', 'failed')),
+    summary         TEXT DEFAULT '',
+    error_message   TEXT DEFAULT '',
+    created_at      TEXT NOT NULL
+)"""
+
+
+class SchemaMigrationRequiredError(RuntimeError):
+    """Never run a migration as a side effect of starting the server."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"{reason}。请先运行 python -m app.cli.migrate --action migrate-schema --verify-only，"
+                         "确认版本并获授权后再去掉 --verify-only 执行迁移")
+
+
+def _ddl_tokens(sql):
+    # Preserve SQL literals exactly. Never infer compatibility from keywords in a comment.
+    return [s if s.startswith("'") else s.lower()
+            for s in re.findall(r"'(?:''|[^'])*'|\w+|[^\s]", sql.replace('"notification_logs"', 'notification_logs'))]
+
+
+def notification_schema_state(conn) -> str:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version not in (0, CURRENT_SCHEMA_VERSION):
+        raise SchemaMigrationRequiredError(f"不支持的 user_version={version}，禁止降级")
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='notification_logs'").fetchone()
+    if not row:
+        if not version and not conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+            return "empty"
+        raise SchemaMigrationRequiredError("非空库缺少 notification_logs，请核验恢复点")
+    ddl = _ddl_tokens(row[0])
+    if ddl == _ddl_tokens(NOTIFICATION_LOGS_DDL):
+        return "current" if version == CURRENT_SCHEMA_VERSION else "version_mismatch"
+    if ddl == _ddl_tokens(NOTIFICATION_LOGS_DDL.replace(_ADDED_EVENTS, "")):
+        return "legacy"
+    raise SchemaMigrationRequiredError("未知 notification_logs 表结构，拒绝自动重建")
+
+
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
+BEGIN IMMEDIATE;
 
 CREATE TABLE IF NOT EXISTS projects (
     id              TEXT PRIMARY KEY,
@@ -351,16 +398,7 @@ CREATE TABLE IF NOT EXISTS notification_channels (
     updated_at      TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS notification_logs (
-    id              TEXT PRIMARY KEY,
-    channel_id      TEXT,
-    channel_name    TEXT NOT NULL,
-    event_type      TEXT NOT NULL CHECK (event_type IN ('daily_summary', 'overdue_reminder', 'test')),
-    status          TEXT NOT NULL CHECK (status IN ('success', 'failed')),
-    summary         TEXT DEFAULT '',
-    error_message   TEXT DEFAULT '',
-    created_at      TEXT NOT NULL
-);
+""" + NOTIFICATION_LOGS_DDL + """;
 
 CREATE INDEX IF NOT EXISTS idx_notification_logs_created ON notification_logs(created_at DESC);
 
@@ -379,7 +417,7 @@ CREATE TABLE IF NOT EXISTS share_links (
 
 CREATE INDEX IF NOT EXISTS idx_share_links_code   ON share_links(share_code);
 CREATE INDEX IF NOT EXISTS idx_share_links_entity ON share_links(entity_type, entity_id);
-"""
+""" + f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}; COMMIT;"
 
 
 _RAW_HANDLES: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
@@ -964,11 +1002,11 @@ class Database(metaclass=_DatabaseRegistry):
                 raise DatabaseMaintenanceBarrierError() from exc
             try:
                 frozen = self.maintenance_gate.is_recovery_locked()
-                read_only = purpose in ("read_conn", "system_backup_snapshot") or frozen
+                read_only = purpose in ("read_conn", "system_backup_snapshot", "schema_check") or frozen
                 if read_only:
                     # Ordinary readers let SQLite clean up its WAL on last close.
                     # Frozen diagnostics must never open a writable handle.
-                    mode = "ro" if frozen else "rw"
+                    mode = "ro" if frozen or purpose == "schema_check" else "rw"
                     raw_conn = sqlite3.connect(self.db_path.as_uri() + "?mode=" + mode, uri=True)
                 else:
                     raw_conn = sqlite3.connect(str(self.db_path))
@@ -1018,6 +1056,21 @@ class Database(metaclass=_DatabaseRegistry):
                 with src._operation():
                     _get_raw_handle(src).backup(dst)
 
+    def schema_state(self) -> str:
+        if not os.path.lexists(self.db_path):
+            return "empty"
+        if self.db_path.is_symlink() or not self.db_path.is_file() or self.db_path.stat().st_nlink != 1:
+            raise SchemaMigrationRequiredError("数据库必须为独立普通文件")
+        with closing(self.connect(purpose="schema_check")) as conn:
+            conn.execute("BEGIN")
+            return notification_schema_state(conn)
+
+    def check_schema_compatibility(self) -> str:
+        state = self.schema_state()
+        if state not in ("empty", "current"):
+            raise SchemaMigrationRequiredError(f"notification_logs 需要升级 ({state})")
+        return state
+
     def init_schema(self) -> None:
         from app.config import (
             get_protected_production_paths,
@@ -1038,23 +1091,11 @@ class Database(metaclass=_DatabaseRegistry):
                         status_code=403,
                     )
 
-        with self.write_lock:
-            conn = self.connect(purpose="init_schema")
-            try:
+        with self.maintenance_gate.writer_guard("init_schema"), self.write_lock:
+            if self.check_schema_compatibility() == "current":
+                return
+            with closing(self.connect(purpose="init_schema")) as conn:
                 conn.executescript(SCHEMA_SQL)
-                ms_cols = {
-                    row["name"]
-                    for row in conn.execute("PRAGMA table_info(milestones)").fetchall()
-                }
-                if "source_type" not in ms_cols:
-                    conn.execute(
-                        "ALTER TABLE milestones ADD COLUMN source_type TEXT NOT NULL DEFAULT 'custom'"
-                    )
-                if "source_id" not in ms_cols:
-                    conn.execute("ALTER TABLE milestones ADD COLUMN source_id TEXT")
-                conn.commit()
-            finally:
-                conn.close()
 
     @contextmanager
     def read_conn(self) -> Iterator[_ManagedConnectionProxy]:

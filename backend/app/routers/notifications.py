@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
 
 from app.auth import require_auth
 from app.database import Database, get_db
@@ -91,7 +92,14 @@ def trigger_notification(
     request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).trigger(body.event_type))
+    result = _svc(request, db).trigger(body.event_type)
+    if not result["sent_count"]:
+        failed = result["failed_count"] > 0
+        message = f'全部 {result["failed_count"]} 个通知渠道发送失败' if failed else "没有已启用的通知渠道"
+        return JSONResponse(status_code=502 if failed else 409, content={
+            **ok_response(result, message), "code": "E-5002" if failed else "E-3001"
+        })
+    return ok_response(result)
 
 
 @router.get("/logs")

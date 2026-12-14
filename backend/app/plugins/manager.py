@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import io
 import ipaddress
 import json
 import logging
@@ -11,11 +10,11 @@ import mimetypes
 import re
 import shutil
 import socket
-import stat
 import sys
 import time
 import urllib.parse
-import zipfile
+import threading
+from functools import wraps
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -28,6 +27,8 @@ from app.auth import require_auth
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.plugins import install_tx
+from app.plugins.install_tx import PLUGIN_ID_RE
 from app.repositories.tag_repo import TagRepo
 from app.services.attachment_service import AttachmentService
 from app.services.knowledge_service import KnowledgeService
@@ -46,7 +47,7 @@ from app.utils.time_utils import now_iso
 
 logger = logging.getLogger("worklog.plugins")
 
-PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
 
 _READ_ONLY_ALLOWED_METHODS: dict[str, frozenset[str]] = {
     "records": frozenset({"get_record", "get_versions", "list_records", "list_trash"}),
@@ -820,7 +821,7 @@ class PluginContext:
 
     def register_im_bot_handler(self, fn: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Register the active IM bot webhook dispatcher for this plugin."""
-        self._manager.register_im_bot_handler(fn)
+        self._manager.register_im_bot_handler(fn, self.plugin_id)
 
     def create_router(self) -> APIRouter:
         """Create an authenticated plugin router enforcing live enabled state."""
@@ -874,6 +875,14 @@ class PluginContext:
         )
 
 
+def _pin_runtime(fn):
+    @wraps(fn)
+    def pinned(self, *args, **kwargs):
+        with self.runtime_guard():
+            return fn(self, *args, **kwargs)
+    return pinned
+
+
 class PluginManager:
     """Discovers, mounts, configures, orders, hot-installs, and schedules plugins."""
 
@@ -898,9 +907,47 @@ class PluginManager:
         self._frontend_route_registered = False
         self._im_bot_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
-    def register_im_bot_handler(self, fn: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self._handlers: dict[str, Callable] = {}
+        self._failed_plugins: set[str] = set()
+        self._install_lock = threading.Lock()
+        self._route_objects: dict[str, list[Any]] = {}
+
+    @contextmanager
+    def runtime_guard(self):
+        with self.db.maintenance_gate.writer_guard("plugins.runtime"):
+            with install_tx.plugin_lock(self.settings, shared=True):
+                yield
+
+    def check_available(self, pid: str) -> None:
+        if pid in self._failed_plugins:
+            raise AppError("E-5003", install_tx._FAILED, 503)
+
+    def register_im_bot_handler(self, fn: Callable, plugin_id: str = "") -> None:
+        self._handlers.pop(plugin_id, None)
+        self._handlers[plugin_id] = fn
         self._im_bot_handler = fn
 
+    def runtime_snapshot(self, pid: str) -> dict:
+        return {
+            "handlers": dict(self._handlers),
+            "job": next((dict(job) for job in self._scheduled_jobs if job["plugin_id"] == pid), None),
+            "topics": [topic for topic, subs in self._event_subscribers.items() if pid in subs],
+            "routers": len(self._routers.get(pid, [])),
+        }
+
+    def restore_runtime(self, pid: str, snapshot: dict) -> None:
+        # Keep fresh closures from the remounted version, but restore prior priority and counts.
+        self._handlers = {
+            key: self._handlers[key] if key == pid else handler
+            for key, handler in snapshot["handlers"].items()
+            if key != pid or key in self._handlers
+        }
+        self._im_bot_handler = next(reversed(self._handlers.values()), None)
+        for job in self._scheduled_jobs:
+            if job["plugin_id"] == pid and snapshot["job"]:
+                job.update({k: v for k, v in snapshot["job"].items() if k != "fn"})
+
+    @_pin_runtime
     def dispatch_im_bot(self, payload: dict[str, Any]) -> dict[str, Any]:
         handler = self._im_bot_handler
         if handler is None:
@@ -913,6 +960,7 @@ class PluginManager:
             return
         self._event_subscribers.setdefault(clean_topic, {})[plugin_id] = fn
 
+    @_pin_runtime
     def emit_event(
         self, topic: str, payload: dict[str, Any] | None = None, *, source: str = "core"
     ) -> list[dict[str, Any]]:
@@ -976,6 +1024,7 @@ class PluginManager:
             return default_en
         return str(row["value"]).lower() == "true"
 
+    @_pin_runtime
     def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
         with self.db.maintenance_gate.writer_guard("plugins.set_enabled"):
             self._require_valid_plugin(plugin_id)
@@ -988,6 +1037,7 @@ class PluginManager:
             return self.get_plugin_info(plugin_id)
 
     def _require_valid_plugin(self, plugin_id: str) -> dict[str, Any]:
+        self.check_available(plugin_id)
         self.scan_plugins()
         entry = self._discovered.get(plugin_id)
         if not entry:
@@ -1081,6 +1131,12 @@ class PluginManager:
         uninstalled_ids = set(self._get_uninstalled_map().keys())
         self._scan_root(self.settings.plugins_path, "builtin", found, skip_ids=uninstalled_ids)
         self._scan_root(self.settings.custom_plugins_path, "custom", found)
+        for pid in self._failed_plugins:
+            found[pid] = {
+                "id": pid, "dir": self.settings.custom_plugins_path / pid,
+                "source": "custom", "manifest": {"id": pid, "name": pid},
+                "load_error": "recovery_failed",
+            }
         self._discovered = found
         return found
 
@@ -1134,7 +1190,11 @@ class PluginManager:
             raise ImportError(f"Cannot load module spec for {module_path}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[mod_name] = module
-        spec.loader.exec_module(module)
+        if entry.get("source") == "custom" and module_path.suffix == ".py":
+            # Never reuse bytecode across same-size hot replacements in one second.
+            exec(compile(module_path.read_bytes(), str(module_path), "exec"), module.__dict__)
+        else:
+            spec.loader.exec_module(module)
         reg_fn = getattr(module, func_name)
         reg_fn(ctx)
         self._mounted_plugin_ids.add(pid)
@@ -1169,146 +1229,84 @@ class PluginManager:
             return FileResponse(str(target), media_type=mtype)
 
     def _remove_plugin_routes(self, app: FastAPI, plugin_id: str) -> None:
-        prefix = f"/api/v1/plugins/{plugin_id}"
-        owned_router_ids = {id(r) for r in self._routers.get(plugin_id, [])}
-        kept = []
-        for r in app.router.routes:
-            orig = getattr(r, "original_router", None)
-            rpath = getattr(r, "path", "") or ""
-            if (orig is not None and id(orig) in owned_router_ids) or rpath == prefix or rpath.startswith(prefix + "/"):
-                continue
-            kept.append(r)
-        app.router.routes[:] = kept
+        owned = {id(route) for route in self._route_objects.pop(plugin_id, [])}
+        if owned:
+            app.router.routes[:] = [route for route in app.router.routes if id(route) not in owned]
+            app.openapi_schema = None
+
+    def unload(self, plugin_id: str) -> None:
+        if self._app is not None:
+            self._remove_plugin_routes(self._app, plugin_id)
         self._routers.pop(plugin_id, None)
         self._mounted_plugin_ids.discard(plugin_id)
+        self._scheduled_jobs = [job for job in self._scheduled_jobs if job["plugin_id"] != plugin_id]
+        for topic, subscribers in list(self._event_subscribers.items()):
+            subscribers.pop(plugin_id, None)
+            if not subscribers:
+                self._event_subscribers.pop(topic)
+        self._handlers.pop(plugin_id, None)
+        self._im_bot_handler = next(reversed(self._handlers.values()), None)
+        self._contexts.pop(plugin_id, None)
+        self._discovered.pop(plugin_id, None)
+        name = "worklog_plugin_" + plugin_id.replace("-", "_")
+        for key in list(sys.modules):
+            if key == name or key.startswith(name + "."):
+                sys.modules.pop(key, None)
 
     def mount_single_plugin(self, plugin_id: str) -> None:
+        self.check_available(plugin_id)
         entry = self._discovered.get(plugin_id)
         if not entry or entry.get("load_error"):
             return
-        if self._app is not None and plugin_id in self._mounted_plugin_ids:
-            self._remove_plugin_routes(self._app, plugin_id)
+        if plugin_id in self._mounted_plugin_ids:
+            self.unload(plugin_id)
+            self._discovered[plugin_id] = entry
         self._load_backend_entry(entry)
         if self._app is not None:
-            for router in self._routers.get(plugin_id, []):
-                self._app.include_router(router)
+            routes = self._app.router.routes
+            before = {id(route) for route in routes}
+            try:
+                for router in self._routers.get(plugin_id, []):
+                    self._app.include_router(router)
+            finally:
+                self._route_objects[plugin_id] = [r for r in routes if id(r) not in before]
+                self._app.openapi_schema = None
 
     def mount_plugins(self, app: FastAPI) -> None:
-        """Scan all plugins, execute backend entrypoints, and mount routers + frontend static assets."""
-        self._app = app
-        self._register_frontend_asset_route(app)
-        self.scan_plugins()
-        for pid, entry in self._discovered.items():
-            if entry.get("load_error"):
-                continue
-            try:
-                self.mount_single_plugin(pid)
-            except Exception as exc:
-                logger.exception("Failed mounting plugin", extra={"data": {"plugin": pid, "error": str(exc)}})
-                entry["load_error"] = str(exc)
+        with install_tx.exclusive(self, "plugins.startup"):
+            self._app = app
+            self._register_frontend_asset_route(app)
+            pending = install_tx.recover(self)
+            for pid, entry in list(self.scan_plugins().items()):
+                if pid in pending:
+                    pending.pop(pid).rollback(startup=True)
+                    continue
+                if entry.get("load_error") or pid in self._mounted_plugin_ids:
+                    continue
+                try:
+                    self.mount_single_plugin(pid)
+                except (Exception, SystemExit) as exc:
+                    self.unload(pid)
+                    logger.error("Plugin startup failed: %s %s", pid, type(exc).__name__)
+                    entry["load_error"] = type(exc).__name__
+                    self._discovered[pid] = entry
+
+            for transaction in pending.values():
+                transaction.freeze()
+            if self._failed_plugins:
+                self.scan_plugins()
 
     def install_zip(self, zip_bytes: bytes, overwrite: bool = False) -> dict[str, Any]:
-        """Validate, extract, and hot-mount a plugin package under L0 maintenance coordination."""
-        with self.db.maintenance_gate.writer_guard("plugins.install_zip"):
-            return self._install_zip_locked(zip_bytes, overwrite=overwrite)
-
-    def _install_zip_locked(self, zip_bytes: bytes, overwrite: bool = False) -> dict[str, Any]:
-        if not zip_bytes:
-            raise AppError("E-3001", "上传的插件安装包为空", status_code=400)
-        if len(zip_bytes) > self.MAX_PLUGIN_ZIP_BYTES:
-            raise AppError("E-4001", "插件安装包超过 5MB 上限", status_code=413)
-
-        try:
-            zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
-        except zipfile.BadZipFile as exc:
-            raise AppError("E-4001", "无效的 ZIP 安装包", status_code=400) from exc
-
-        with zf:
-            infos = zf.infolist()
-            file_infos = [info for info in infos if not info.is_dir()]
-            if not file_infos:
-                raise AppError("E-4001", "压缩包中不包含任何文件", status_code=400)
-
-            top_dirs: set[str] = set()
-            for info in file_infos:
-                raw_name = info.filename.replace("\\", "/")
-                if raw_name.startswith("/") or ".." in raw_name.split("/"):
-                    raise AppError("E-4003", f"压缩包包含非法路径: {info.filename}", status_code=400)
-                mode = (info.external_attr >> 16) & 0o170000
-                if stat.S_ISLNK(mode):
-                    raise AppError("E-4003", f"安全限制：插件包禁止包含符号链接 {info.filename}", status_code=400)
-                parts = [p for p in raw_name.split("/") if p]
-                if len(parts) < 2:
-                    raise AppError("E-4001", "插件包内文件必须统一放在 <plugin-id>/ 目录下", status_code=400)
-                top_dirs.add(parts[0])
-
-            if len(top_dirs) != 1:
-                raise AppError("E-4001", "插件压缩包只能包含一个顶层插件目录", status_code=400)
-
-            plugin_id = next(iter(top_dirs))
-            if not PLUGIN_ID_RE.match(plugin_id):
-                raise AppError("E-3001", f"插件目录名 '{plugin_id}' 必须为小写字母/数字/连字符", status_code=400)
-
-            manifest_member = f"{plugin_id}/plugin.json"
-            if manifest_member not in zf.namelist():
-                raise AppError("E-4001", f"缺少插件清单文件: {manifest_member}", status_code=400)
-
-            try:
-                manifest = json.loads(zf.read(manifest_member).decode("utf-8"))
-            except Exception as exc:
-                raise AppError("E-4001", f"plugin.json 解析失败: {exc}", status_code=400) from exc
-            if not isinstance(manifest, dict) or str(manifest.get("id") or "") != plugin_id:
-                raise AppError("E-4001", "plugin.json 中的 id 必须与压缩包顶层目录名完全一致", status_code=400)
-
-            self.scan_plugins()
-            existing = self._discovered.get(plugin_id)
-            if existing and existing.get("source") == "builtin":
-                raise AppError("E-4003", f"禁止覆盖内置只读插件: {plugin_id}", status_code=403)
-
-            target_dir = (self.settings.custom_plugins_path / plugin_id).resolve()
-            custom_root = self.settings.custom_plugins_path.resolve()
-            target_dir.relative_to(custom_root)
-            if target_dir.exists() and not overwrite:
-                raise AppError("E-3001", f"自定义插件 '{plugin_id}' 已存在，如需升级请勾选覆盖", status_code=409)
-
-            staging_dir = custom_root / f".staging-{plugin_id}"
-            if staging_dir.exists():
-                shutil.rmtree(staging_dir)
-            staging_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                for info in file_infos:
-                    rel_parts = [p for p in info.filename.replace("\\", "/").split("/") if p][1:]
-                    dest = safe_join(staging_dir, *rel_parts)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(zf.read(info.filename))
-
-                if target_dir.exists():
-                    shutil.rmtree(target_dir)
-                staging_dir.rename(target_dir)
-            finally:
-                if staging_dir.exists():
-                    shutil.rmtree(staging_dir, ignore_errors=True)
-
-        uninstalled = self._get_uninstalled_map()
-        if plugin_id in uninstalled:
-            uninstalled.pop(plugin_id, None)
-            self._save_uninstalled_map(uninstalled)
-
-        self.scan_plugins()
-        self._mounted_plugin_ids.discard(plugin_id)
-        try:
-            self.mount_single_plugin(plugin_id)
-        except Exception as exc:
-            logger.exception("Hot-mounting custom plugin failed", extra={"data": {"plugin": plugin_id, "error": str(exc)}})
-            self._discovered[plugin_id]["load_error"] = str(exc)
-        return self.get_plugin_info(plugin_id)
+        """Bounded plugin ZIP installation with a durable local undo journal."""
+        return install_tx.install(self, zip_bytes, overwrite)
 
     def uninstall_plugin(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
         """Uninstall any custom or built-in plugin under L0 maintenance coordination."""
-        with self.db.maintenance_gate.writer_guard("plugins.uninstall_plugin"):
+        with install_tx.exclusive(self, "plugins.uninstall_plugin"):
             return self._uninstall_plugin_locked(plugin_id, purge_data=purge_data)
 
     def _uninstall_plugin_locked(self, plugin_id: str, *, purge_data: bool = False) -> dict[str, Any]:
+        self.check_available(plugin_id)
         self.scan_plugins()
         entry = self._discovered.get(plugin_id)
         if not entry:
@@ -1322,11 +1320,9 @@ class PluginManager:
             custom_root = self.settings.custom_plugins_path.resolve()
             target_dir.relative_to(custom_root)
 
-        if self._app is not None:
-            self._remove_plugin_routes(self._app, plugin_id)
-        self._scheduled_jobs = [j for j in self._scheduled_jobs if j["plugin_id"] != plugin_id]
-        self._contexts.pop(plugin_id, None)
-        sys.modules.pop(f"worklog_plugin_{plugin_id.replace('-', '_')}", None)
+        if entry["dir"].is_symlink():
+            raise AppError("E-4003", "插件目录不能为符号链接", 403)
+        self.unload(plugin_id)
 
         ts = now_iso(self.settings.tz)
         if source == "custom":
@@ -1345,10 +1341,12 @@ class PluginManager:
             self._save_uninstalled_map(uninstalled)
 
         if purge_data:
-            pdata_root = (self.settings.data_path / "plugins").resolve()
+            pdata_root = self.settings.data_path / "plugins"
+            if pdata_root.is_symlink() or (pdata_root / plugin_id).is_symlink():
+                raise AppError("E-4003", "插件数据目录不能为符号链接", 403)
             pdata_dir = safe_join(pdata_root, plugin_id)
             if pdata_dir.exists() and pdata_dir.is_dir():
-                shutil.rmtree(pdata_dir, ignore_errors=True)
+                shutil.rmtree(pdata_dir)
 
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM app_config WHERE key = ?", (self._enabled_key(plugin_id),))
@@ -1390,7 +1388,11 @@ class PluginManager:
         return out
 
     def restore_builtin_plugin(self, plugin_id: str) -> dict[str, Any]:
-        """Restore a previously uninstalled built-in plugin and hot-mount it immediately."""
+        with install_tx.exclusive(self, "plugins.restore"):
+            self.check_available(plugin_id)
+            return self._restore_builtin_locked(plugin_id)
+
+    def _restore_builtin_locked(self, plugin_id: str) -> dict[str, Any]:
         uninstalled = self._get_uninstalled_map()
         if plugin_id not in uninstalled:
             raise AppError("E-2001", f"未找到已卸载的内置插件: {plugin_id}", status_code=404)
@@ -1398,16 +1400,17 @@ class PluginManager:
         if not (pdir / "plugin.json").is_file():
             raise AppError("E-2001", f"内置插件源文件不存在: {plugin_id}", status_code=404)
 
-        uninstalled.pop(plugin_id, None)
+        old = uninstalled.pop(plugin_id)
         self._save_uninstalled_map(uninstalled)
         self.scan_plugins()
-        self._mounted_plugin_ids.discard(plugin_id)
         try:
             self.mount_single_plugin(plugin_id)
-        except Exception as exc:
-            logger.exception("Hot-mounting restored plugin failed", extra={"data": {"plugin": plugin_id, "error": str(exc)}})
-            if plugin_id in self._discovered:
-                self._discovered[plugin_id]["load_error"] = str(exc)
+            if plugin_id not in self._mounted_plugin_ids:
+                raise ValueError("plugin did not mount")
+        except (Exception, SystemExit) as exc:
+            self.unload(plugin_id)
+            self._save_uninstalled_map({**uninstalled, plugin_id: old})
+            raise AppError("E-5001", "内置插件恢复失败", 500) from exc
         return self.get_plugin_info(plugin_id)
 
     def get_plugin_order(self) -> list[str]:
@@ -1655,7 +1658,8 @@ class PluginManager:
             "category": cat_meta["id"],
             "category_label": cat_meta["label"],
             "category_icon": cat_meta["icon"],
-            "removable": True,
+            "recovery_failed": plugin_id in self._failed_plugins,
+            "removable": plugin_id not in self._failed_plugins,
             "permissions": manifest.get("permissions") or [],
             "enabled": False if has_error else self.is_enabled(plugin_id),
             "load_error": entry.get("load_error"),
@@ -1684,6 +1688,7 @@ class PluginManager:
             if p["enabled"] and not p["load_error"] and p["has_frontend"]
         ]
 
+    @_pin_runtime
     def update_settings(self, plugin_id: str, values: dict[str, Any]) -> dict[str, Any]:
         self._require_valid_plugin(plugin_id)
         ctx = self._contexts.get(plugin_id)
@@ -1729,6 +1734,7 @@ class PluginManager:
         del self._scheduler_logs[50:]
         return log_row
 
+    @_pin_runtime
     def run_scheduled_tasks(self, now_monotonic: float) -> None:
         with self.db.maintenance_gate.writer_guard("plugins.run_scheduled_tasks"):
             for job in list(self._scheduled_jobs):
@@ -1760,7 +1766,9 @@ class PluginManager:
             )
         return out
 
+    @_pin_runtime
     def run_job_now(self, plugin_id: str) -> dict[str, Any]:
+        self.check_available(plugin_id)
         job = next((j for j in self._scheduled_jobs if j["plugin_id"] == plugin_id), None)
         if not job:
             raise AppError("E-2001", f"插件 {plugin_id} 未注册定时任务", status_code=404)
