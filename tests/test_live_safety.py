@@ -102,7 +102,8 @@ def test_smoke_uses_explicit_loopback_and_hides_credentials(live, monkeypatch):
     assert ctx[0].is_closed
 
 
-@pytest.mark.parametrize("scenario", ["normal", "extra", "changed", "collision", "preexisting", "no_etag", "edited"])
+@pytest.mark.parametrize("scenario", ["normal", "extra", "changed", "collision", "preexisting", "no_etag", "edited",
+                                      "occupied", "unsupported", "expired", "retagged", "unlock_error"])
 def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
     calls = []
     files = {"/records/2026-11-18/other.md": b"preserve"}
@@ -114,19 +115,33 @@ def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
         calls.append((req.method, path))
         if req.method == "MKCOL":
             return httpx.Response(405)
-        if req.method == "PUT":
-            assert req.headers["If-None-Match"] == "*"
+        if req.method == "LOCK":
+            assert req.headers["Depth"] == "0" and b"exclusive" in req.content
             assert req.url.port == 19081
             probe = path
+            if scenario == "unsupported":
+                return httpx.Response(405)
+            files[path] = b"existing" if scenario == "occupied" else b""
+            return httpx.Response(200 if scenario == "occupied" else 201,
+                                  headers={"Lock-Token": "<opaquelocktoken:probe>"})
+        if req.method == "UNLOCK":
+            assert req.headers["Lock-Token"] == "<opaquelocktoken:probe>"
+            return httpx.Response(409 if scenario == "unlock_error" else 204)
+        if req.method == "PUT":
+            assert req.headers["If"] == "(<opaquelocktoken:probe>)"
+            assert req.headers["If-Match"] == '"empty"'
+            assert path == probe
             if scenario == "collision":
                 files[path] = b"already exists"
                 return httpx.Response(412)
             files[path] = req.content
-            if scenario == "no_etag":
-                return httpx.Response(201)
-            return httpx.Response(201, headers={"ETag": '"first"'})
+            return httpx.Response(201, headers={"ETag": '"first"'} if scenario != "no_etag" else {})
         if req.method == "GET" and path == probe:
-            return httpx.Response(200, content=files[probe])
+            tag = '"first"' if files[probe] else '"empty"'
+            if scenario == "retagged" and ("POST", "/api/v1/sync/pull-merge") in calls:
+                tag = '"second"'
+            headers = {} if scenario == "no_etag" and files[probe] else {"ETag": tag}
+            return httpx.Response(200, content=files[probe], headers=headers)
         if path.endswith("remote-preview"):
             remote = [{"rel_path": probe.lstrip("/")}] if probe in files else []
             if (probe and scenario == "extra") or scenario == "preexisting":
@@ -144,7 +159,8 @@ def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
         if req.method == "DELETE" and path.startswith("/records/"):
             if path.endswith("/"):
                 pytest.fail("Attempted to delete a shared collection")
-            if scenario == "changed":
+            assert req.headers["If"] == "(<opaquelocktoken:probe>)"
+            if scenario == "expired":
                 return httpx.Response(412)
             assert req.headers["If-Match"] == '"first"'
             del files[path]
@@ -165,7 +181,9 @@ def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
             assert probe not in files
         else:
             reason = {"extra": "Unexpected workspace", "preexisting": "Unexpected workspace",
-                      "changed": "cleanup not confirmed: 412", "collision": "creation not confirmed: 412",
+                      "changed": "Remote probe changed", "retagged": "Remote probe changed",
+                      "expired": "cleanup not confirmed: 412", "occupied": "already exists",
+                      "unsupported": "exclusive lock", "unlock_error": "unlock failed", "collision": "creation not confirmed: 412",
                       "no_etag": "No strong probe ETag", "edited": "Local probe changed"}
             with pytest.raises(AssertionError, match=reason[scenario]):
                 fn(ctx)
@@ -179,6 +197,14 @@ def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
                 assert not any(method == "DELETE" for method, _ in calls)
             if scenario == "extra":
                 assert probe not in files
+            if scenario in {"changed", "retagged", "occupied", "unsupported"}:
+                assert not any(verb == "DELETE" for verb, _ in calls)
+            if scenario in {"occupied", "unsupported"}:
+                assert not any(verb in ("PUT", "POST") for verb, _ in calls)
+            if scenario == "occupied":
+                assert files[probe] == b"existing"
+            if scenario == "expired":
+                assert probe in files
             if scenario == "changed":
                 assert files[probe] == b"changed by another writer"
             if scenario == "edited":
@@ -186,4 +212,6 @@ def test_webdav_probe_owns_only_one_file(live, monkeypatch, scenario):
             if scenario == "collision":
                 assert files[probe] == b"already exists"
                 assert not any(method == "DELETE" for method, _ in calls)
+        if scenario not in {"preexisting", "unsupported"}:
+            assert calls.count(("UNLOCK", probe)) == 1
         assert files["/records/2026-11-18/other.md"] == b"preserve"

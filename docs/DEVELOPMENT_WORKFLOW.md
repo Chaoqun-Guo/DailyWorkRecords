@@ -20,6 +20,8 @@
 
 实机测试默认关闭。仅测试入口的离线回归用 `.venv/bin/python -IB scripts/quality.py test tests/test_live_safety.py`。它用合成配置和 MockTransport 验证保护条件。正式实机验证需核对[目标与授权](部署与运维手册.md#live-target)，从隔离测试副本显式指定。普通回归、短指令续执行及配置文件的存在均不授予实机权限。
 
+变更 WebDAV 探针、同步服务或 rclone 版本时，另运行 `.venv/bin/python -IB scripts/quality.py webdav`。此项只使用本机已有镜像和合成数据，详见[隔离协议验证](部署与运维手册.md#dav-isolation)。按命令输出记录镜像版本、ID 和结果。镜像缺失或 Docker 不可用时记为未验证。常规回归和 release-check 不会启动这个容器。
+
 ## 验证与证据
 
 1. 先做路径和配置审查。识别真实挂载、历史库和外部服务，检查 Settings 的 WORKLOG_ROOT、WORKLOG_DATA_DIR、WORKLOG_PLUGINS_DIR、WORKLOG_BACKUP_KEY_FILE、构造参数、进程环境、.env、默认值和缓存。核对子进程与导入期副作用。禁止直接复用宿主 .env、生产密钥、工作目录、数据库、插件或同步端。以解析后的路径、嵌套及挂载检查证明隔离。

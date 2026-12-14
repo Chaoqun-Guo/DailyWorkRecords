@@ -1,0 +1,145 @@
+"""Run via quality.py webdav. Only synthetic requests cross the container's stdin."""
+import base64
+import io
+import os
+import runpy
+import subprocess
+import sys
+from http.client import HTTPResponse
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+
+
+# No published port, bind mount, shared network, or application credentials.
+# One line per HTTP exchange, using the cached image's own loopback interface.
+SERVER = r"""
+set -eu
+export HOME=/tmp
+mkdir /tmp/dav
+rclone version | head -1
+rclone serve webdav /tmp/dav --config /dev/null --addr 127.0.0.1:19981 >/tmp/server.log 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+sleep 1
+kill -0 "$pid"
+while read -r -t 20 frame; do
+    printf '%s' "$frame" | base64 -d | nc -w 3 127.0.0.1 19981 | base64 | tr -d '\n'
+    echo
+done
+"""
+
+
+def exchange(process, request):
+    headers = request.headers.copy()
+    headers["Connection"] = "close"
+    headers["Accept-Encoding"] = "identity"
+    wire = [request.method.encode() + b" " + request.url.raw_path + b" HTTP/1.1"]
+    wire.extend(name + b": " + value for name, value in headers.raw)
+    raw = b"\r\n".join(wire) + b"\r\n\r\n" + request.content
+    process.stdin.write(base64.b64encode(raw) + b"\n")
+    process.stdin.flush()
+    payload = base64.b64decode(process.stdout.readline().strip(), validate=True)
+    response = HTTPResponse(SimpleNamespace(makefile=lambda *args: io.BytesIO(payload)))
+    response.begin()
+    return httpx.Response(response.status, headers=response.getheaders(), content=response.read())
+
+
+def verify(wd):
+    probe = runpy.run_path("tests/test_system_e2e_live.py")["_locked_probe"]
+    path = "/probe.md"
+    wd.put("/other.md", content=b"preserve").raise_for_status()
+    try:
+        with probe(wd, "/other.md", b"replacement"):
+            raise AssertionError("Existing object accepted")
+    except AssertionError as exc:
+        if "already exists" not in str(exc):
+            raise
+    with probe(wd, path, b"test probe"):
+        assert wd.put(path, content=b"change").status_code == 423
+        assert wd.delete(path).status_code == 423
+        assert wd.delete(path, headers={"If": "(<urn:uuid:wrong>)"}).status_code == 412
+        assert wd.get(path).content == b"test probe"
+    assert wd.get(path).status_code == 404
+    assert wd.get("/other.md").content == b"preserve"
+    # Reuse the path after the probe's finally block to check actual release.
+    with probe(wd, path, b"next probe"):
+        assert wd.get(path).content == b"next probe"
+    assert wd.get(path).status_code == 404
+
+
+def verify_pull(wd, transport):
+    """Use the real services and a fresh temporary database. Replace only HTTP transport."""
+    root = Path.cwd()
+    if not root.name.startswith("dwr-qa-") or (root / ".git").exists():
+        raise SystemExit("Expected an isolated quality workspace")
+    sys.path.insert(0, str(root / "backend"))
+    from app.config import Settings
+    from app.database import Database
+    from app.services.record_service import RecordService
+    from app.services.search_service import SearchService
+    from app.services.sync_service import SyncService
+
+    settings = Settings(_env_file=None, SYNC_ENABLED=True, WEBDAV_URL=str(wd.base_url.join("/fixture/")),
+                        WORKLOG_ROOT=str(root / "mock-worklog"), WORKLOG_DATA_DIR=str(root / "mock-data"),
+                        WORKLOG_PLUGINS_DIR=str(root / "plugins"))
+    assert settings.root_path == root / "mock-worklog" and not any(settings.root_path.iterdir())
+    assert settings.db_path == root / "mock-data/worklog.db" and not settings.db_path.exists()
+    assert not settings.webdav_user and not settings.webdav_pass
+    db = Database(settings.db_path)
+    db.init_schema()
+    sync = SyncService(db, settings)
+    rid = "bef50a5b-c660-4eee-a9f4-a943ec107018"
+    relative = f"records/2026-12-15/{rid}.md"
+    body = (f"---\nid: {rid}\ntype: note\ntitle: Test\nrecord_date: '2026-12-15'\n"
+            "status: active\nsource: manual\ncreated_at: '2026-12-15T09:00:00+08:00'\n"
+            "updated_at: '2026-12-15T09:00:00+08:00'\n---\n\n隔离测试 DavFixtureWord\n").encode()
+    for directory in ("/fixture", "/fixture/records", "/fixture/records/2026-12-15"):
+        wd.request("MKCOL", directory).raise_for_status()
+    probe = runpy.run_path("tests/test_system_e2e_live.py")["_locked_probe"]
+    client = httpx.Client
+    with patch("app.services.sync_service.httpx.Client",
+               lambda **kw: client(transport=transport, trust_env=False, **kw)):
+        assert not sync.remote_preview()["remote_only"]
+        with probe(wd, "/fixture/" + relative, body):
+            assert [x["rel_path"] for x in sync.remote_preview()["remote_only"]] == [relative]
+            result = sync.pull_merge()
+            assert result["pulled"] == 1 and result["rebuilt"] and not result["conflicted"]
+            assert (settings.root_path / relative).read_bytes() == body
+            assert not any(sync.remote_preview()["summary"].values())
+            assert sync.pull_merge()["unchanged"] == 1
+    assert wd.get("/fixture/" + relative).status_code == 404
+    with db.read_conn() as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert "DavFixtureWord" in RecordService(db, settings).get_record(rid)["content"]
+    assert SearchService(db).search("DavFixtureWord")[1] == 1
+    print("WebDAV preview, merge, repeat, Markdown bytes, SQLite and FTS OK")
+
+
+def main(host):
+    if not host.startswith("unix://") or os.getenv("WORKLOG_ENV") != "test" or not __debug__:
+        raise SystemExit("Run quality.py webdav with local Docker and assertions enabled")
+    docker = ["docker", "--host", host]
+    image = subprocess.check_output([*docker, "image", "inspect", "rclone/rclone:latest",
+                                     "--format", "{{.Id}}"], text=True).strip()
+    command = [*docker, "run", "--pull=never", "--rm", "-i", "--network=none", "--read-only",
+               "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+               "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=16m", "--entrypoint=/bin/sh", image, "-c", SERVER]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        version = process.stdout.readline().decode().strip()
+        if not version.startswith("rclone v"):
+            raise SystemExit("No rclone version from isolated container")
+        print(version, image)
+        transport = httpx.MockTransport(lambda req: exchange(process, req))
+        with httpx.Client(transport=transport, trust_env=False, base_url="http://127.0.0.1:19981") as wd:
+            verify(wd)
+            verify_pull(wd, transport)
+    if process.returncode:
+        raise SystemExit(f"Container exited with {process.returncode}")
+    print("WebDAV lock, competing writes, collision, cleanup and reuse OK")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

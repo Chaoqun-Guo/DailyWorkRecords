@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
 
@@ -112,6 +114,51 @@ def test_system_docker_health_config_and_assets_live(
         assert resp.status_code == 200, f"Asset {asset} failed with {resp.status_code}"
 
 
+def _probe_version(wd: httpx.Client, path: str, expected: bytes) -> str:
+    response = wd.get(path)
+    if response.status_code != 200 or response.content != expected:
+        raise AssertionError("Remote probe changed. Stop for manual review")
+    tag = response.headers.get("ETag", "")
+    if not re.fullmatch(r'"[^"\s]+"', tag):
+        raise AssertionError("No strong probe ETag. Stop for manual review")
+    return tag
+
+
+@contextmanager
+def _locked_probe(wd: httpx.Client, path: str, body: bytes):
+    """rclone may ignore If-Match. Require DAV ownership as well as byte and version checks."""
+    lock = wd.request("LOCK", path, headers={"Depth": "0", "Timeout": "Second-300",
+                                            "Content-Type": "application/xml"},
+                      content=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>'
+                              b'<D:locktype><D:write/></D:locktype></D:lockinfo>')
+    token = lock.headers.get("Lock-Token", "")
+    if lock.status_code not in (200, 201) or not re.fullmatch(r"<[^<>\s()]+>", token):
+        raise AssertionError("Missing exclusive lock. Stop for manual review")
+    try:
+        if lock.status_code != 201:
+            raise AssertionError("Probe target already exists")
+        # A new DAV lock materializes a zero-byte resource. It is no longer absent.
+        condition = {"If": f"({token})", "If-Match": _probe_version(wd, path, b"")}
+        put = wd.put(path, content=body, headers=condition)
+        if put.status_code not in (200, 201, 204):
+            raise AssertionError(f"Probe creation not confirmed: {put.status_code}")
+        version = _probe_version(wd, path, body)
+        if put.headers.get("ETag", version) != version:
+            raise AssertionError("Remote probe changed after write")
+        try:
+            yield
+        finally:
+            if _probe_version(wd, path, body) != version:
+                raise AssertionError("Remote probe changed before cleanup")
+            removed = wd.delete(path, headers={"If": f"({token})", "If-Match": version})
+            if removed.status_code not in (200, 204):
+                raise AssertionError(f"Probe cleanup not confirmed: {removed.status_code}")
+    finally:
+        unlock = wd.request("UNLOCK", path, headers={"Lock-Token": token})
+        if unlock.status_code != 204:
+            raise AssertionError(f"Probe unlock failed: {unlock.status_code}")
+
+
 @pytest.mark.system
 @pytest.mark.regression
 def test_system_webdav_bidirectional_pull_merge_and_search_live(
@@ -146,41 +193,24 @@ def test_system_webdav_bidirectional_pull_merge_and_search_live(
         for folder in ("/records", "/records/2026-11-18"):
             created = wd.request("MKCOL", folder)
             assert created.status_code in (201, 405)
-        put = wd.put(f"/{rel_path}", content=body, headers={"If-None-Match": "*"})
-        if put.status_code != 201:
-            raise AssertionError(f"Probe creation not confirmed: {put.status_code}")
-        etag = put.headers.get("ETag")
-        if not etag:
-            current = wd.get(f"/{rel_path}")
-            if current.status_code == 200 and current.content == body:
-                etag = current.headers.get("ETag")
-        if not etag or not etag.startswith('"') or not etag.endswith('"'):
-            raise AssertionError("No strong probe ETag. Stop for manual review")
-        pulled = False
-        try:
+        with _locked_probe(wd, f"/{rel_path}", body):
             check_preview([rel_path])
             pull = c.post("/api/v1/sync/pull-merge", headers=hdr)
             if pull.status_code != 200 or pull.json()["data"]["pulled"] != 1:
                 raise AssertionError("Probe pull not confirmed")
-            pulled = True
             srch = c.get("/api/v1/search", params={"q": probe_token}, headers=hdr)
-            assert srch.status_code == 200
-            assert srch.json()["data"]["total"] >= 1
-        finally:
-            # Never remove a collection, a replacement file or an unconfirmed local record.
-            removed = wd.delete(f"/{rel_path}", headers={"If-Match": etag})
-            if removed.status_code not in (200, 204):
-                raise AssertionError(f"Probe cleanup not confirmed: {removed.status_code}")
-            if pulled:
-                path = f"/api/v1/records/{probe_id}"
-                current = c.get(path, headers=hdr)
-                current.raise_for_status()
-                record = current.json()["data"]
-                if (record["id"] != probe_id
-                        or record["content"].strip() != f"系统测试穿透验证关键字 {probe_token}"):
-                    raise AssertionError("Local probe changed. Stop for manual review")
-                c.delete(path, headers=hdr).raise_for_status()
-                c.delete(f"/api/v1/trash/record/{probe_id}/permanent", headers=hdr).raise_for_status()
+
+    path = f"/api/v1/records/{probe_id}"
+    current = c.get(path, headers=hdr)
+    current.raise_for_status()
+    record = current.json()["data"]
+    if (record["id"] != probe_id
+            or record["content"].strip() != f"系统测试穿透验证关键字 {probe_token}"):
+        raise AssertionError("Local probe changed. Stop for manual review")
+    c.delete(path, headers=hdr).raise_for_status()
+    c.delete(f"/api/v1/trash/record/{probe_id}/permanent", headers=hdr).raise_for_status()
+    assert srch.status_code == 200
+    assert srch.json()["data"]["total"] >= 1
 
     check_preview([])
     trigger = c.post("/api/v1/sync/trigger", headers=hdr)

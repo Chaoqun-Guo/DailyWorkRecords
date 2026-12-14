@@ -146,6 +146,12 @@ print("preflight OK")
 """)
         if kind == "context":
             verify_build_context(dst, files)
+        if kind == "webdav":
+            host = subprocess.check_output(["docker", "context", "inspect", "--format",
+                                            "{{.Endpoints.docker.Host}}"], text=True).strip()
+            if not host.startswith("unix://"):
+                raise SystemExit("Local Docker socket required")
+            execute(sys.executable, "-IB", "scripts/check_webdav.py", host)
         if kind in ("static", "release"):
             for name in files:
                 if name.endswith(".py"):
@@ -172,7 +178,8 @@ print("preflight OK")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=["doctor", "static", "test", "collect", "offline", "compose", "release", "context"])
+    parser.add_argument("kind", choices=["doctor", "static", "test", "collect", "offline", "compose",
+                                         "release", "context", "webdav"])
     parser.add_argument("targets", nargs="*")
     args = parser.parse_args()
     try:
