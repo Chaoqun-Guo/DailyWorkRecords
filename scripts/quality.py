@@ -1,12 +1,15 @@
 """Repeatable offline gates. No live test execution, deployment or real configuration."""
 import argparse
 import ast
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import secrets
+import xml.etree.ElementTree as ET
 import subprocess
 import sys
 import tempfile
@@ -15,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ("backend/app", "frontend", "plugins", "sync", "scripts", "tests",
          ".dockerignore", "backend/Dockerfile", "backend/requirements.txt", "docker/sync.Dockerfile",
          "pyproject.toml", "docker-compose.yml", ".env.example")
-FORBIDDEN = {"worklog", "data", "secrets", ".env", ".git", ".venv", "__pycache__"}
+FORBIDDEN = {"private", "worklog", "data", "secrets", ".env", ".git", ".venv", "__pycache__"}
 EXT = {".py", ".js", ".css", ".json", ".html", ".svg", ".txt", ".sh", ".template"}
 PYTEST = ("-m", "pytest", "-p", "no:cacheprovider", "-q", "--tb=short")
 
@@ -111,7 +114,29 @@ def verify_build_context(dst, files):
     print(f"Build context OK: {len(required)} required, {len(excluded)} excluded")
 
 
+SUITES = {
+    "backend": ("tests",),
+    "integration": ("tests",),
+    "frontend": ("tests/test_frontend_smoke.py", "tests/test_sidebar_plugin_management.py"),
+    "e2e": ("tests/test_import_recovery_browser.py",),
+    "consistency": ("tests/test_consistency_and_init_trash.py", "tests/test_integrity_sync.py",
+                    "tests/test_mixed_recovery.py", "tests/test_attachment_tx.py",
+                    "tests/test_sqlite_connection_lifecycle.py", "tests/test_zip_import_tx_and_recovery.py",
+                    "tests/test_system_backup.py", "tests/test_plugin_zip_tx.py"),
+}
+TEST_GATES = {*SUITES, "test", "offline", "release"}
+
+
+def check_report(report):
+    cases = ET.parse(report).findall(".//testcase")
+    skipped = sum(case.find("skipped") is not None for case in cases)
+    if not cases or skipped or any(c.find("failure") is not None or c.find("error") is not None for c in cases):
+        raise SystemExit(f"Verification incomplete: {len(cases)} cases, {skipped} skipped")
+    return f"{len(cases)} passed, 0 skipped, system/e2e live NOT_RUN"
+
+
 def run(kind, targets):
+    summary = ""
     preflight()
     if targets and (kind != "test" or any(not re.fullmatch(r"tests/test_[a-z0-9_]+\.py(?:::[a-zA-Z0-9_]+)*", t)
                                           or "system_e2e_live" in t for t in targets)):
@@ -121,12 +146,19 @@ def run(kind, targets):
         files = copy_workspace(dst)
         for name in ("home", "tmp", "mock-data", "mock-worklog", "secrets"):
             (dst / name).mkdir(mode=0o700)
+        shutil.copyfile(dst / "scripts/offline_guard.py", dst / "backend/sitecustomize.py")
         env = dict(HOME=str(dst / "home"), TMPDIR=str(dst / "tmp"),
                    PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                    PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONPATH=str(dst / "backend"),
                    TZ="Asia/Shanghai", LANG="en_US.UTF-8", WORKLOG_ENV="test", SYNC_ENABLED="false")
+        key = dst / "secrets" / "isolated.key"
+        if kind == "dev":
+            key.write_text(secrets.token_hex(32))
+            key.chmod(0o600)
         (dst / ".env").write_text(f"WORKLOG_ROOT={dst}/mock-worklog\nWORKLOG_DATA_DIR={dst}/mock-data\n"
-                                 f"WORKLOG_PLUGINS_DIR={dst}/plugins\nSYNC_ENABLED=false\n")
+                                 f"WORKLOG_PLUGINS_DIR={dst}/plugins\nSYNC_ENABLED=false\n"
+                                 f"WORKLOG_BACKUP_KEY_FILE={key}\nWORKLOG_SECRET_KEY={secrets.token_hex(32)}\n"
+                                 f"WORKLOG_ADMIN_PASSWORD={secrets.token_urlsafe(20)}\n")
         print("Isolated", dst, len(files), hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
               sys.version.split()[0], flush=True)
 
@@ -136,14 +168,24 @@ def run(kind, targets):
         execute(sys.executable, "-B", "-c", """
 from pathlib import Path
 from app.config import Settings
+import sys
+assert Path(sys.modules["sitecustomize"].__file__) == Path.cwd() / "backend/sitecustomize.py"
 s = Settings()
 d = Path.cwd()
 assert [s.root_path, s.data_path, s.db_path, s.plugins_path] == [
     d/'mock-worklog', d/'mock-data', d/'mock-data/worklog.db', d/'plugins']
 assert not s.sync_enabled and not s.webdav_url and not s.llm_api_key
-assert not s.backup_key_file_path.exists() and not (d/'backend/data').exists()
+assert s.backup_key_file_path == d/'secrets/isolated.key' and not (d/'backend/data').exists()
+assert not s.webdav_pass and s.worklog_env == "test"
 print("preflight OK")
 """)
+        if kind == "dev":
+            print("Temporary loopback only. Read WORKLOG_ADMIN_PASSWORD in the isolated .env locally.", flush=True)
+            execute(sys.executable, "-B", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0")
+            return
+        if kind in ("doctor", "release"):
+            execute(sys.executable, "-IB", "-m", "pip", "check")
+            execute("node", "--version")
         if kind == "context":
             verify_build_context(dst, files)
         if kind == "webdav":
@@ -161,11 +203,20 @@ print("preflight OK")
                                    input=(dst / name).read_bytes(), env=env, check=True)
             print("Python 3.11 grammar and JS syntax OK")
         if kind in ("compose", "release"):
-            execute("docker", "compose", "config", "--quiet")
+            execute("docker", "compose", "--env-file", ".env", "-p", "dwr-offline", "config", "--quiet")
         if kind in ("collect", "offline", "release"):
             execute(sys.executable, "-B", *PYTEST, "tests", "--collect-only")
-        if kind in ("test", "offline", "release"):
-            execute(sys.executable, "-B", *PYTEST, *(targets or ["tests"]), "-m", "not system and not e2e")
+        if kind in TEST_GATES:
+            selector = "not system and not e2e"
+            if kind == "integration":
+                selector += " and integration"
+            if kind == "backend":
+                selector += " and (api or unit)"
+            report = dst / "tmp/report.xml"
+            execute(sys.executable, "-B", *PYTEST, *(targets or SUITES.get(kind, ["tests"])),
+                    "-m", selector, "--junitxml", str(report), "-rxXs")
+            summary = check_report(report)
+            print(summary)
         if any(not (dst / name).is_file() or digest(dst / name) != sha for name, sha in files.items()):
             raise SystemExit("Test copy source drift")
         current = {os.fsdecode(n) for n in git("ls-files", "-co", "--exclude-standard", "-z",
@@ -174,15 +225,54 @@ print("preflight OK")
                                         or digest(ROOT / name) != sha for name, sha in files.items()):
             raise SystemExit("Candidate changed during verification. Re-run the affected gate.")
         print("Gate passed", kind, "source drift 0")
+        return summary
+
+
+def main():
+    # -I excludes the script directory. Only load the adjacent engineering helper.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import checkpoint as ck
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("kind", choices=[*sorted(TEST_GATES), "doctor", "static", "collect", "compose",
+                                         "context", "webdav", "dev"])
+    parser.add_argument("targets", nargs="*")
+    parser.add_argument("--task")
+    args = parser.parse_args()
+    if args.task:
+        gate = Path(__file__).open("rb")
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        row = ck.tasks()[args.task]
+        if not ck.matches(row, args.kind, args.targets) or row[7] not in (
+                "IN_PROGRESS", "IMPLEMENTED_UNVERIFIED", "VERIFICATION_FAILED"):
+            parser.error("Use the registered test scope of an active task")
+        dest = ck.receipt(args.task)
+        run_info = dict(task=args.task, time=ck.now(), status="UNKNOWN", kind=args.kind, exit=None)
+        ck.publish(dest, json.dumps(run_info))
+    try:
+        if args.kind == "release" or args.task:
+            ck.trace()
+        if args.task:
+            before = ck.snapshot(SCOPE, guard)
+            run_info.update(fingerprint=before, environment=ck.environment(), contract=ck.contract(row),
+                            command=ck.command(row))
+        result = run(args.kind, args.targets)
+        if args.task:
+            ck.require(before == ck.snapshot(SCOPE, guard) and run_info["environment"] == ck.environment()
+                       and ck.contract(ck.tasks()[args.task]) == ck.contract(row),
+                       "Candidate or dependencies changed")
+            run_info.update(status="PASS", exit=0, summary=result)
+    except (SystemExit, Exception) as exc:
+        code = exc.returncode if isinstance(exc, subprocess.CalledProcessError) else 1
+        if args.task:
+            run_info.update(status="FAIL", exit=code or 1, summary=type(exc).__name__)
+        print(f"FAIL {args.kind}: {exc}", file=sys.stderr)
+        sys.exit(code or 1)
+    finally:
+        if args.task:
+            ck.publish(dest, json.dumps(run_info, ensure_ascii=False, indent=2) + "\n")
+            gate.close()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=["doctor", "static", "test", "collect", "offline", "compose",
-                                         "release", "context", "webdav"])
-    parser.add_argument("targets", nargs="*")
-    args = parser.parse_args()
-    try:
-        run(args.kind, args.targets)
-    except subprocess.CalledProcessError as exc:
-        sys.exit(exc.returncode or 1)
+    main()

@@ -1,20 +1,19 @@
-.PHONY: dev test up down logs rebuild-check
+PYTHON := .venv/bin/python -IB
+GATES := doctor static test collect offline compose frontend backend integration consistency e2e context webdav dev
+.PHONY: $(GATES) resume trace release-check up down logs
 
-dev:
-	PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port $${WORKLOG_PORT:-8080}
+$(GATES):
+	$(PYTHON) scripts/quality.py $@
 
-.PHONY: doctor static collect offline compose release-check
-doctor static test collect offline compose:
-	.venv/bin/python -IB scripts/quality.py $@
+trace resume:
+	$(PYTHON) scripts/checkpoint.py $@
 
 release-check:
-	.venv/bin/python -IB scripts/quality.py release
+	$(PYTHON) scripts/quality.py release
 
-up:
-	docker compose up -d --build
-
-down:
-	docker compose down
+up down:
+	@echo 'Mixed production workspace. Use the authorized runbook in docs/部署与运维手册.md.' >&2
+	@exit 2
 
 logs:
 	docker compose logs -f

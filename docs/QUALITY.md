@@ -1,0 +1,50 @@
+# 质量门禁与技术验收
+
+## 统一入口
+
+在仓库根执行。make 调用 `.venv/bin/python -IB scripts/quality.py`，成功为 0，失败非零。需精确子进程退出码时直接执行 Python 入口。失败保留终端摘要和脱敏原因，不把整份日志纳入 Git。
+
+|命令|实际范围|
+|---|---|
+|make doctor / make static|忽略规则、隔离路径、依赖及 Node 版本 / Python 3.11 语法与 JS 模块语法，不含静态类型证明|
+|make trace / make resume|登记、证据、核心链接、技能和规则检查 / 断点与 Git 现场对照|
+|make backend / make integration|unit 或 api 标记 / integration 标记，不涵盖所有未标记用例|
+|make frontend / make e2e|静态资源与侧栏 / 真实无头浏览器、回环桥与 TestClient 导入恢复场景|
+|make consistency|跨资源、附件、连接、ZIP、加密备份、插件事务和混合恢复|
+|make collect / make test / make offline|收集全部 / 执行离线 / 收集并执行离线。单项用 Python 入口追加 test tests/test_auth.py 等|
+|make compose / make release-check|临时配置静默解析 / trace、隔离、依赖、静态、Compose、收集与完整离线回归|
+|make context / make webdav|单独执行本机合成 BuildKit 过滤 / 无宿主挂载的 rclone 隔离协议与合并，见运维手册|
+
+禁止在源树直接 pytest。门禁只复制允许的工程输入，拒绝路径重叠、链接和敏感路径。临时 HOME、TMPDIR、.env、插件、Markdown、SQLite、附件及测试密钥独立，关闭同步，不继承服务配置。Python sitecustomize 阻止出站 IP 连接和外部解析，浏览器使用独立配置及本机随机端口。此保护不覆盖任意原生程序或子进程，新增外联须使用替身或禁网容器。实机 system/e2e 明确 NOT_RUN。通过只覆盖实际选择范围。空套件、非零、跳过、预期失败均不得充当验证通过。类型、性能、安全、故障注入等按风险追加并记证据。
+
+## Definition of Done
+
+|编号|需有的证据|
+|---|---|
+|G01|需求逐项对应可观察验收结果|
+|G02|实现无占位、假成功、未完成分支|
+|G03|职责、依赖、兼容与现有架构一致|
+|G04|UI、API、服务、数据模型及错误契约一致|
+|G05|从真实入口走通业务、刷新及反馈|
+|G06|保存、回读、更新及适用的恢复实证|
+|G07|异常、边界、失败重试和错误提示|
+|G08|文件、索引、附件、关系、插件数据一致|
+|G09|最小权限、输入校验、脱敏、密钥与测试隔离|
+|G10|并发、事务、锁、资源释放和失败恢复|
+|G11|适用自动化实际通过，无隐藏跳过|
+|G12|多模块真实集成与必要的外部替身边界|
+|G13|受影响的历史行为回归|
+|G14|独立审查完成，阻断问题已整改并复测|
+|G15|权威文档、接口与当前实现一致|
+|G16|需求、代码、命令、环境、版本、结果可追溯|
+|G17|范围清楚，敏感检查及安全本地恢复点|
+|G18|开发、离线、集成、用户签收与生产状态分开|
+
+## 如何关单
+
+1. 先在任务末列写必跑套件。小改用 test 并登记完整测试文件，专项可选 backend、frontend、integration、consistency、e2e，常规回归 offline，初始化、发布和大范围用 release。其他适用项仍须单独通过。禁止因失败缩小范围。任务进入 IMPLEMENTED_UNVERIFIED。
+2. 执行 `.venv/bin/python -IB scripts/quality.py release --task T-编号`，按登记替换套件。test 后须在 --task 前写登记文件。绑定运行先把本机 docs/.gate-T-编号.json 设 UNKNOWN，结束写 PASS 或 FAIL。定向命令不能覆盖更大范围的绑定回执。保留失败原因和重验结果。检查环境或指纹变化，代码、依赖、配置、规则、验收标准或目标环境变化须重新核验受影响项。
+3. 以 docs/evidence/T-001.json 为格式示例，证据文件按任务命名。复制本次原始回执到 run，填任务、需求、标准、实现位置、测试位置、边界、审查和全部 gates。每项用 PASS 加具体依据或 N/A 加可核对理由。不得用不适用、豁免、skip 或 xfail 掩盖缺陷。证据范围区分静态、Mock、真实集成、浏览器、离线和生产。自动检查结构和回执，证据语义由独立审查负责。
+4. 先确认可恢复的实现提交。运行 `.venv/bin/python -IB scripts/checkpoint.py close T-编号` 校验最新回执、候选指纹、状态及全部门禁并原子改表。再 make trace、复查差异、提交状态与证据、更新断点。手改表不能替代此流程。历史证据仅证明记录时的版本，不能当新候选通行证。
+
+发布还须符合[运维准入与回退](部署与运维手册.md)。离线回归不包含真实业务镜像构建、实机写入、异地恢复或生产验证。任一必需验证未过不得发布。

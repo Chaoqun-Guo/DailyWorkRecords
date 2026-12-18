@@ -3,6 +3,10 @@ import argparse
 from datetime import datetime
 import fcntl
 import hashlib
+import json
+import platform
+import runpy
+import importlib.metadata
 import os
 from pathlib import Path
 import re
@@ -11,8 +15,14 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "docs/TASK_CHECKPOINT.md"
-STATES = ("COMPLETED", "IMPLEMENTED_UNVERIFIED", "IN_PROGRESS", "PENDING", "BLOCKED", "UNKNOWN")
+DEST = ROOT / "docs/.checkpoint.json"
+STATES = "PENDING IN_PROGRESS IMPLEMENTED_UNVERIFIED VERIFICATION_FAILED VERIFIED BLOCKED DEFERRED UNKNOWN CLOSED".split()
+TYPES = "FEATURE ENHANCEMENT BUG REFACTOR SECURITY PERFORMANCE TECH_DEBT MAINTENANCE RELEASE AUDIT".split()
+SKILLS = ("development", "maintenance", "verification", "release")
+DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
+        *("docs/" + name + ".md" for name in ("REQUIREMENTS", "ARCHITECTURE", "DECISIONS",
+                                             "DEVELOPMENT", "QUALITY", "部署与运维手册")),
+        *(".agents/skills/dwr-" + name + "/SKILL.md" for name in SKILLS)]
 RELEASE_FILES = {"Makefile", ".gitignore", ".dockerignore", "backend/Dockerfile",
                  "docker/sync.Dockerfile", "backend/requirements.txt", "pyproject.toml",
                  "sync/filter-rules.txt", "frontend/manifest.json", "frontend/icon.svg"}
@@ -46,19 +56,19 @@ def pending_paths(point):
     names = git("ls-files", "-co", "--exclude-standard", "-z").split("\0")
     for name in sorted(set(names).union(tree)):
         manual = name in tree and re.fullmatch(r"docs/[\w（）.~\-]+\.md", name)
-        if name == "docs/TASK_CHECKPOINT.md" or not (manual or re.fullmatch(r"[a-zA-Z0-9_./-]+", name)):
+        if name in ("docs/TASK_CHECKPOINT.md", "docs/.checkpoint.json") or not (manual or re.fullmatch(r"[a-zA-Z0-9_./-]+", name)):
             continue
-        if (name not in tree and name not in RELEASE_FILES
+        if (name not in tree and name not in RELEASE_FILES and name not in DOCS and name != "docs/PROJECT_STATE.md"
                 and not name.startswith(("scripts/", "backend/app/", ".agents/", "frontend/",
-                                         "tests/", "sync/", "docs/02-architecture/PHASE2_1_B_"))):
+                                         "tests/", "sync/", "plugins/", "docs/evidence/"))):
             continue
         path = ROOT / name
         if Path(name).is_absolute() or {"data", "worklog", "private", "secrets", ".."}.intersection(Path(name).parts):
             continue
         if (path.suffix not in (".md", ".py", ".js", ".html", ".css", ".sh", ".yml", ".yaml")
-                and name not in RELEASE_FILES and not re.fullmatch(r"plugins/[^/]+/plugin\.json", name)):
+                and name not in RELEASE_FILES and not name.startswith("docs/evidence/") and not re.fullmatch(r"plugins/[^/]+/plugin\.json", name)):
             continue
-        if not path.is_file() or path.resolve() != path or name not in tree:
+        if not path.is_file() or path.resolve() != path or path.stat().st_nlink != 1 or name not in tree:
             yield name
             continue
         data = path.read_bytes()
@@ -68,53 +78,262 @@ def pending_paths(point):
             yield name
 
 
-def record(task, status, event, next_step):
-    if not re.fullmatch(r"[A-Z][A-Z0-9-]{1,40}", task) or status not in STATES:
-        raise ValueError("invalid task/status")
-    for field in (event, next_step):
-        if (len(field) > 600 or "\n" in field or re.search(
-                r"(?i)(://|/Users/|Bearer\s|sk-[a-z0-9_-]{12}|(?:key|pass\w*|secret|token)\s*[:=])", field)):
-            raise ValueError("Use short redacted engineering facts only")
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def safe_text(value):
+    require(isinstance(value, str) and 0 < len(value.strip()) <= 600 and not re.search(
+        r"(?i)([\n\r]|://|/Users/|Bearer\s|sk-[a-z0-9_-]{12}|(?:key|pass\w*|secret|token)\s*[:=])", value),
+        "Use short redacted engineering facts only")
+    return value
+
+
+def local(name):
+    path = ROOT / name
+    require(not {"data", "worklog", "secrets", "private", ".git", ".env"}.intersection(Path(name).parts)
+            and not Path(name).is_absolute() and ".." not in path.parts and path.resolve() == path
+            and path.is_file() and path.stat().st_nlink == 1, f"Missing or unsafe input: {name}")
+    return path
+
+
+def now():
+    return datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
+
+
+def rows(filename, prefix, count):
+    result = {}
+    for line in local("docs/" + filename + ".md").read_text().splitlines():
+        if not line.startswith("|") or line.startswith(("|---", "|任务|", "|需求|")):
+            continue
+        fields = [x.strip() for x in line.strip("|").split("|")]
+        key = fields[0]
+        require(re.fullmatch(prefix + r"-[0-9]+", key) and key not in result and
+                len(fields) == count and all(fields), f"Malformed/duplicate {filename} row {key}")
+        result[key] = fields
+    require(result, "Missing registry")
+    return result
+
+
+def tasks():
+    return rows("PROJECT_STATE", "T", 16)
+
+
+def snapshot(scope, guard=None):
+    """Fingerprint candidate code, configuration, tooling and authoritative rules."""
+    h = hashlib.sha256()
+    paths = set(DOCS)
+    paths.update(filter(None, git("ls-files", "-co", "--exclude-standard", "-z", "--", *scope).split("\0")))
+    for name in sorted(paths):
+        if guard and name not in DOCS:
+            guard(name)
+        f = local(name)
+        h.update(f"{name}\0{f.stat().st_mode & 0o111}\0".encode())
+        h.update(hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def environment():
+    packages = sorted((dist.name, dist.version) for dist in importlib.metadata.distributions())
+    return dict(python=platform.python_version(), os=platform.system(), arch=platform.machine(),
+                packages=hashlib.sha256(json.dumps(packages).encode()).hexdigest())
+
+
+def receipt(task):
+    require(re.fullmatch(r"T-[0-9]+", task), "Invalid task")
+    return ROOT / f"docs/.gate-{task}.json"
+
+
+def matches(row, kind, targets):
+    return (kind == row[15] and kind in {"release", "offline", "integration", "e2e", "frontend",
+                                         "backend", "consistency", "test"}
+            and re.fullmatch(r"tests/test_[a-z0-9_]+\.py", row[11])
+            and "system_e2e_live" not in row[11]
+            and targets == ([row[11]] if kind == "test" else []))
+
+
+def command(row):
+    target = " " + row[11] if row[15] == "test" else ""
+    return f".venv/bin/python -IB scripts/quality.py {row[15]}{target} --task {row[0]}"
+
+
+def contract(row):
+    # Keep changing progress, deployment and review fields outside the test identity.
+    fields = row[:7] + row[10:12] + [row[15]]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+
+def validate(row, evidence):
+    tid, req, _, _, _, _, criterion, _, _, _, code, test, *_ = row
+    require(evidence["task"] == tid and evidence["requirement"] == req and
+            evidence["criterion"] == criterion and evidence["implementation"] == code and
+            evidence["test"] == test, "Evidence trace mismatch")
+    run = evidence["run"]
+    require(run["task"] == tid and run["status"] == "PASS" and type(run["exit"]) is int
+            and run["exit"] == 0 and run["kind"] == row[15]
+            and run["contract"] == contract(row) and run["command"] == command(row) and run["environment"] and run["summary"]
+            and re.fullmatch("[0-9a-f]{64}", run["fingerprint"])
+            and datetime.fromisoformat(run["time"]).tzinfo, "Missing or failed test receipt")
+    require(evidence["boundary"].strip() and evidence["review"].strip(), "Review and boundary required")
+    gates = evidence["gates"]
+    require(set(gates) == {f"G{i:02}" for i in range(1, 19)}, "Require G01–G18")
+    for key, value in gates.items():
+        allowed = ("PASS ",) if key in {"G01", "G09", "G11", "G14", "G16", "G17", "G18"} else ("PASS ", "N/A ")
+        require(value.startswith(allowed) and value.split(" ", 1)[1].strip(), f"Unverified {key}")
+
+
+def fresh(tid, evidence):
+    run = evidence["run"]
+    last = json.loads(local(f"docs/.gate-{tid}.json").read_text())
+    require(last == run, "Latest local receipt missing, failed or superseded")
+    qa = runpy.run_path(str(local("scripts/quality.py")))
+    require(run["fingerprint"] == snapshot(qa["SCOPE"], qa["guard"]) and run["environment"] == environment(),
+            "Stale evidence: re-run verification")
+
+
+def close(tid):
+    with local("scripts/quality.py").open("rb") as gate, Path(__file__).open("rb") as mutex:
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        trace()
+        row = tasks()[tid]
+        require(row[7] in ("IMPLEMENTED_UNVERIFIED", "VERIFIED"), "Not ready for closure")
+        evidence = json.loads(local(f"docs/evidence/{tid}.json").read_text())
+        validate(row, evidence)
+        fresh(tid, evidence)
+        path = local("docs/PROJECT_STATE.md")
+        lines = path.read_text().splitlines(keepends=True)
+        idx, = [i for i, line in enumerate(lines) if line.startswith(f"|{tid}|")]
+        row[7], row[12], row[14] = "CLOSED", tid + ".json", "本项停止，等待新授权"
+        lines[idx] = "|" + "|".join(row) + "|\n"
+        publish(path, "".join(lines))
+        print("CLOSED", tid)
+
+
+def trace():
+    for name in [*DOCS, "docs/PROJECT_STATE.md"]:
+        path = local(name)
+        if name.endswith(".md"):
+            for link in re.findall(r"\]\(([^ )]+)\)", path.read_text()):
+                if not link.startswith(("https://", "#")):
+                    require((path.parent / link.split("#")[0]).is_file(), f"Broken link in {name}: {link}")
+    rules = local("AGENTS.md").read_text()
+    require(len(rules.encode()) <= 32768 and not (ROOT / "AGENTS.override.md").exists(), "Check rule scope")
+    for skill in SKILLS:
+        name = "dwr-" + skill
+        body = local(f".agents/skills/{name}/SKILL.md").read_text()
+        require(name in rules and body.startswith(f"---\nname: {name}\ndescription: ") and
+                "\n---\n" in body[4:], f"Invalid skill: {name}")
+    requirements = rows("REQUIREMENTS", "R", 4)
+    registry = tasks()
+    for tid, row in registry.items():
+        _, req, kind, priority, _, _, _, status, user, prod, code, test, ref, *_ = row
+        require(req in requirements and kind in TYPES and priority in ("P0", "P1", "P2", "P3")
+                and status in STATES and user in ("NOT_REVIEWED", "ACCEPTED", "REJECTED", "DEFERRED",
+                                                   "WAIVED", "UNKNOWN")
+                and prod in ("NOT_DEPLOYED", "DEPLOYED", "ROLLED_BACK", "UNKNOWN"), f"Invalid {tid}")
+        local(code)
+        local(test)
+        require(row[15] in ("release", "test", "offline", "backend", "integration", "e2e", "frontend", "consistency"),
+                "Unknown mandatory suite")
+        require(ref in {"NONE", tid + ".json"}, "Unexpected evidence filename")
+        if ref != "NONE":
+            evidence = json.loads(local("docs/evidence/" + ref).read_text())
+            require(evidence["task"] == tid, "Evidence belongs to a different task")
+        if status in {"CLOSED", "VERIFIED"}:
+            require(ref != "NONE", "Missing acceptance evidence")
+            validate(row, evidence)
+            # Historical results stay scoped to their recorded fingerprints.
+            historical = git("ls-tree", "--name-only", "HEAD", "--", "docs/evidence/" + ref)
+            old = git("show", "HEAD:docs/PROJECT_STATE.md").splitlines() if historical else []
+            original = next((line.strip("|").split("|") for line in old if line.startswith(f"|{tid}|")), None)
+            if (not original or len(original) != 16 or original[7] != status or original[12] != ref
+                    or contract(original) != contract(row) or git("diff", "HEAD", "--", historical)):
+                fresh(tid, evidence)
+    print(f"Trace OK: {len(requirements)} requirements, {len(registry)} tasks")
+
+
+def tree_state(head):
+    paths = list(pending_paths(head))
+    h = hashlib.sha256()
+    for name in paths:
+        path = ROOT / name
+        h.update(name.encode())
+        if path.is_file() and path.resolve() == path and path.stat().st_nlink == 1:
+            h.update(hashlib.sha256(path.read_bytes()).digest())
+    h.update(git("status", "--porcelain", "-uall").encode())
+    return dict(paths=paths, changes=h.hexdigest())
+
+
+def record(task, status, event, next_step, *, done="见最近事件", tests="UNKNOWN",
+           remaining="待执行适用门禁", blocked="无", decision="见 docs/DECISIONS.md",
+           scope="AGENTS.md 本地工程范围，无生产和外传授权", request=None):
+    for value in (event, next_step, done, tests, remaining, blocked, decision, scope):
+        safe_text(value)
     with Path(__file__).open("rb") as mutex:
         fcntl.flock(mutex, fcntl.LOCK_EX)
-        existing = DEST.read_text() if DEST.exists() else ""
-        marker = "## 操作流水（上海时间）"
-        if existing and marker not in existing:
-            raise ValueError("checkpoint format changed, reconcile before saving")
-        entries = existing.partition(marker)[2].strip().splitlines()
-        now = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
-        ref = "codex/phase21b-local"
-        point = git("rev-parse", ref)
-        pending = "、".join(pending_paths(point)) or "未发现候选路径"
-        rows = (ROOT / "docs/PRODUCT_BACKLOG.md").read_text().splitlines()
-        goal = next((r.split("|")[2].strip() for r in rows if r.startswith(f"| {task} |")), "")
-        if not goal:
-            raise ValueError("Register the redacted user goal in PRODUCT_BACKLOG first")
-        header = f"""# 任务检查点 · {task} · {status}
+        row = tasks()[task]
+        require(status in STATES and row[7] == status, "Checkpoint must match task state")
+        if status in ("VERIFIED", "CLOSED"):
+            trace()
+        previous = json.loads(local("docs/.checkpoint.json").read_text()) if DEST.exists() else {}
+        history = previous.get("events", [])[-7:] if previous.get("task") == task else []
+        head = git("rev-parse", "HEAD")
+        point = dict(task=task, request=safe_text(request or row[4]), goal=row[6], authorization=scope,
+                     step=event, done=done, pending=remaining, branch=git("branch", "--show-current"),
+                     head=head, recovery=head, **tree_state(head), tests=tests,
+                     decision=decision, blocked=blocked, next=next_step, updated=now(),
+                     events=history + [event])
+        require(DEST.parent.resolve() == DEST.parent, "Unsafe checkpoint directory")
+        publish(DEST, json.dumps(point, ensure_ascii=False, indent=2) + "\n")
+        print(task, status, point["updated"], head[:12])
 
-最后更新 {now}。当前阶段及目标见下方最后一条流水和[需求池](PRODUCT_BACKLOG.md)中 {task} 行。
 
-- 用户原始需求摘要：{goal}。
-- 授权：按 [AGENTS.md](../AGENTS.md) 实施、隔离测试、审查、文档及本地提交。禁止未授权生产变更、真实数据操作、外传、收费、Push、破坏性 Git 及重大决策变更。异地延期。
-- Git：{git('branch', '--show-current')} HEAD {git('rev-parse','HEAD')}。最近本地恢复点 {ref} {point}。基线 52715da。索引独立，工程恢复点不含生产数据。
-- 变更文件：本轮已归档路径用 git diff --name-only 52715da {point}，未归档文件需逐字节对照该树并查 git status -uall（含 main 未跟踪项）。详见流水。
-- 未归档工程文件（筛选快照，不含检查点自身）为 {pending}。以 Git 全量清单核实其他文件及模式变化。
-- 已完成及测试：见流水和[项目状态](PROJECT_STATUS.md)。待办与未完成测试以最近结果及[矩阵](02-architecture/PHASE2_1_B_COMPREHENSIVE_ACCEPTANCE_MATRIX.md)为准。只有开始记录的操作均视为 UNKNOWN，复验前不得登记通过。
-- 决策：沿用[决策索引](DECISIONS.md)。生产只读取证，隔离副本运行测试。阻塞：{"见最后一条及下一步" if status == "BLOCKED" else "本步骤无已确认阻塞"}。生产操作需单独授权，异地资源待定。
-- 下一步：{next_step}
-
-{marker}
-
-"""
-        entries.append(f"- {now} · {task} · {status} · {event}")
-        publish(DEST, header + "\n".join(entries) + "\n")
-        print(task, status, now, point[:10])
+def resume():
+    registry = tasks()
+    head = git("rev-parse", "HEAD")
+    print(git("log", "-1", "--oneline"), git("status", "-sb", "-uall"))
+    active = [row[0] for row in registry.values() if row[7] in
+              ("IN_PROGRESS", "IMPLEMENTED_UNVERIFIED", "VERIFICATION_FAILED", "VERIFIED")]
+    print("Review active tasks:", active)
+    if not DEST.exists():
+        print("No local checkpoint. Reconcile registry, authorization, diff and Git before acting.")
+        return
+    try:
+        point = json.loads(local("docs/.checkpoint.json").read_text())
+        row = registry[point["task"]]
+        require(all(point.get(key) for key in ("head", "updated", "next")), "Incomplete checkpoint")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit("DRIFT: reconcile the damaged or archived checkpoint with Git and registry") from exc
+    print(point["task"], row[7], point["updated"])
+    if (point["head"] != head or point.get("branch") != git("branch", "--show-current")
+            or point.get("changes") != tree_state(head)["changes"]):
+        print("DRIFT: reconcile actual Git and evidence before resuming")
+    if row[7] in ("CLOSED", "BLOCKED", "DEFERRED", "PENDING", "UNKNOWN"):
+        print("STOP: no automatic execution for this task")
+    else:
+        print(json.dumps(point, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("task")
-    parser.add_argument("status", choices=STATES)
-    parser.add_argument("event")
-    parser.add_argument("next_step")
-    record(**vars(parser.parse_args()))
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("resume")
+    commands.add_parser("trace")
+    commands.add_parser("close").add_argument("task")
+    save = commands.add_parser("save")
+    for arg in ("task", "event", "next_step"):
+        save.add_argument(arg)
+    for arg in ("request", "scope", "done", "tests", "remaining", "decision", "blocked"):
+        save.add_argument("--" + arg, required=True)
+    args = vars(parser.parse_args())
+    action = args.pop("action")
+    if action == "save":
+        record(status=tasks()[args["task"]][7], **args)
+    elif action == "close":
+        close(args["task"])
+    elif action == "resume":
+        resume()
+    else:
+        trace()

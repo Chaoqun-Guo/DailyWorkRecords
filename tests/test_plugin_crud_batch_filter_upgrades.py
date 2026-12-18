@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import glob
 import json
+import socket
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -158,7 +160,15 @@ def test_core_crud_plugins_edit_filter_batch(client: TestClient, auth_headers: d
 
     # rss-digest
     _enable(client, auth_headers, "rss-digest")
-    fd = client.post("/api/v1/plugins/rss-digest/feeds", headers=auth_headers, json={"title": "Tech Blog", "url": "https://example.com/feed.xml"}).json()["data"]
+    # Keep real URL validation and persistence, but never resolve a public DNS name.
+    answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+    with patch.object(socket, "getaddrinfo", return_value=answer) as lookup:
+        created = client.post("/api/v1/plugins/rss-digest/feeds", headers=auth_headers,
+                              json={"title": "Tech Blog", "url": "https://example.com/feed.xml"})
+    lookup.assert_called_once_with("example.com", 443, type=socket.SOCK_STREAM)
+    assert created.status_code == 201
+    fd = created.json()["data"]
+    assert fd["url"] == "https://example.com/feed.xml"
     assert client.patch(f"/api/v1/plugins/rss-digest/feeds/{fd['id']}", headers=auth_headers, json={"title": "Tech Blog V2", "enabled": False}).status_code == 200
     assert client.post("/api/v1/plugins/rss-digest/feeds/batch", headers=auth_headers, json={"action": "delete", "ids": [fd["id"]]}).status_code == 200
 

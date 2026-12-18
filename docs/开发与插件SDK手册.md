@@ -8,21 +8,7 @@
 
 ### 1.1 初始化与启动
 
-仅在全新的隔离副本中启动开发服务。使用独立的工作目录、数据目录、插件目录、密钥文件和端口，关闭外部同步。共享生产挂载的仓库仅使用下方隔离门禁。现有 SQLite 的版本升级见[运维手册](部署与运维手册.md)。
-
-```bash
-test -e .env || cp .env.example .env
-python3 -m venv .venv
-.venv/bin/pip install -r backend/requirements.txt
-
-# 启动本地热重载后端（托管静态前端与全部插件）
-make dev
-```
-
-`Makefile` 实际等价命令：
-```bash
-PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port ${WORKLOG_PORT:-8080}
-```
+本手册保留 SDK 与目录示例。环境与工程流程以[开发流程](DEVELOPMENT.md)为准，门禁以[质量规范](QUALITY.md)为准。使用 make dev 启动隔离副本，升级及凭据见[运维手册](部署与运维手册.md)。
 
 ### 1.2 核心代码目录组织
 
@@ -35,7 +21,7 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port
 │   ├── main.py              # FastAPI 工厂、SPA 静态资源、三路后台调度器
 │   ├── plugins/manager.py   # 微内核 PluginManager、PluginContext、PluginConfigStore
 │   ├── repositories/        # SQLite CRUD 与 FTS5 查询封装
-│   ├── routers/             # 18 个核心 REST API 路由器
+│   ├── routers/             # 核心 API 路由器
 │   ├── schemas/             # Pydantic v2 请求/响应模型
 │   ├── services/            # 业务逻辑、Markdown 原子落盘、16 步重建、LLM/RAG
 │   └── utils/               # file_utils (safe_join/atomic_write)、security_utils 等
@@ -44,7 +30,7 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port
 │   ├── css/                 # CSS 变量主题与响应式样式（无预处理器）
 │   ├── js/                  # 原生 ES6 模块（pages/、components/、plugin-loader.js 等）
 │   └── vendor/              # 本地离线 vendor：markdown-it、DOMPurify、highlight.js
-├── plugins/<plugin-id>/     # 18 个官方内置插件
+├── plugins/<plugin-id>/     # 内置插件清单见 plugin.json
 ├── scripts/new_plugin.py    # 宿主机命令行插件脚手架生成器
 └── tests/                   # 分层自动化测试套件
 ```
@@ -68,10 +54,10 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port
 | `integration` | 多模块协同、SQLite + FTS5、磁盘原子持久化、16 步索引重建 | 离线即可 |
 | `smoke` | 健康检查、静态资源、JS 语法检查、核心闭环冒烟 | 离线即可 |
 | `regression` | 历史缺陷回归防护（如同字节同步修改、冲突回环、沙箱越权等） | 离线即可 |
-| `system` | 真实 Docker 多容器（`:8080` + `:8081` WebDAV + `sync`）联调验证 | 需 `docker compose up -d` |
-| `e2e` | 真实部署环境下跨模块完整业务生命周期端到端测试 | 需 `docker compose up -d` |
+| `system` | 真实 Docker 多容器（`:8080` + `:8081` WebDAV + `sync`）联调验证 | 仅独立授权目标 |
+| `e2e` | 真实部署环境下跨模块完整业务生命周期端到端测试 | 仅独立授权目标 |
 
-在项目根按[工作流](DEVELOPMENT_WORKFLOW.md)执行离线门禁。收集数以本次实际输出为准。测试临时副本与候选工作树的源码都必须保持一致。实机套件包含真实写入、删除及同步，须另行授权并确认目标。
+在项目根按[工作流](DEVELOPMENT.md)执行离线门禁。收集数以本次实际输出为准。测试临时副本与候选工作树的源码都必须保持一致。实机套件包含真实写入、删除及同步，须另行授权并确认目标。
 
 ```bash
 make doctor
@@ -97,7 +83,7 @@ make release-check
 
 ### 3.1 方式一：宿主机 CLI（生成到 `./plugins/<id>`）
 
-使用 [scripts/new_plugin.py](../scripts/new_plugin.py)：
+仅在未挂载至生产的独立源码副本中使用 [scripts/new_plugin.py](../scripts/new_plugin.py)：
 
 ```bash
 .venv/bin/python scripts/new_plugin.py \

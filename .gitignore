@@ -35,3 +35,7 @@ secrets/
 *.dwrbackup
 .env.*
 !.env.example
+
+# Machine-local handoff and pending verification receipts
+/docs/.checkpoint.json
+/docs/.gate-*.json

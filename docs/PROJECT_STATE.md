@@ -1,0 +1,27 @@
+# 项目状态与任务池
+
+开发基线为本地 main 的 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。候选无版本标签，API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。接手时暂存及未跟踪为空，65 个未暂存 Markdown 删除（路径流 SHA-256 34354909f0940550edacd1c9ce39f7695d10c5b9b0a029cb2f54a749056b68cd）。仅重新编写用户指定的 AGENTS、CHANGELOG 和 DECISIONS 三个同名入口。其他删除归用户，勿暂存或恢复。干净检出会包含旧文档和旧技能，勿据此恢复旧流程。
+
+生产只读采样 2026-12-15 08:21（北京时间）。backend f45e9c9de0d6 / 镜像 30dd97144acf healthy，webdav cb7327667533 / 8bced3de42b4 和 sync 2c78b5432e77 / 212cfa0fa6c1 running，无健康探针。12:35 续做时本机 Docker daemon 不可达，当前容器状态、应用对应 Git 提交、当前库版本与 Secret 兼容性 UNKNOWN。开发变更不自动上线。保护空工作区的历史决定见 D03。
+
+## 唯一任务表
+
+每行按编号关联[需求](REQUIREMENTS.md)。目标栏含范围及原因，代码和测试列是根相对位置，待办的测试列为复核入口，不能推断通过。证据列为 docs/evidence 下文件名或 NONE。风险等级见[开发流程](DEVELOPMENT.md)。仅按当前授权执行，不能从优先级推定授权。
+
+|任务|需求|类型|级别|目标与原因|依赖|验收|技术|用户|生产|实现|测试|证据|剩余风险|下一步|必跑|
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+|T-001|R-01|MAINTENANCE|P0|重建自治工程体系，修复检查点对已删文件和固定分支的依赖|本地 Git、CLI、虚拟环境|V01–V10 可追溯，失败拒绝关闭，安全恢复并隔离回归|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|scripts/checkpoint.py|tests/test_engineering_gates.py|NONE|历史业务签收独立|回归、核验证据与本地提交|release|
+|T-002|R-08|RELEASE|P0|旧部署与候选不同，核对单进程、Secret、旧库、备份、同步窗口及实机兼容性（原 WM5-03）|发布授权及同版本隔离副本|升级和恢复演练后核对健康、业务与指纹|BLOCKED|NOT_REVIEWED|UNKNOWN|backend/app/cli/migrate.py|tests/test_system_e2e_live.py|NONE|启动失败或新旧写入者冲突|先隔离复刻，生产动作另授权|release|
+|T-003|R-09|AUDIT|P0|复核插件身份、数据库代理及外呼最小权限（TD-001～003），agent-companion 仍有固定管理员上下文|合成身份与网络替身|未授权操作被拒且正常授权可用|PENDING|NOT_REVIEWED|UNKNOWN|plugins/agent-companion/backend/entry.py|tests/test_plugin_sdk_integration.py|NONE|同进程权限边界|审计 manager.py 和实际调用链，补负例|release|
+|T-004|R-07|MAINTENANCE|P0|原 OFFSITE-01～03 缺独立灾备目标|资源及外传授权|接入、上传验真、异地恢复比对|DEFERRED|DEFERRED|NOT_DEPLOYED|backend/app/services/system_backup_service.py|tests/test_system_backup.py|NONE|同宿主失效|待独立介质及明确许可|release|
+|T-005|R-06|BUG|P1|MCP 更新任务调用 update_status，TaskService 定义 change_status（TD-009）|隔离任务和作用域|合法请求状态回读且越权拒绝|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/routers/mcp.py|tests/test_phase4_platform_upgrades.py|NONE|运行时异常，静态发现|补契约复现再修正|release|
+|T-006|R-04|BUG|P1|解决问题即提示已沉淀，后端 change_status 只更新问题（TD-007）|确认是否独立建文章|提示与知识查询结果一致|PENDING|NOT_REVIEWED|UNKNOWN|frontend/js/pages/problems.js|tests/test_problems.py|NONE|误导用户|补浏览器回读用例|release|
+|T-007|R-03|BUG|P1|手写项目总结写盘后仅当次渲染，未见总结列表读取路由，统计有分页截断（TD-013）|历史格式及大样本|重载可查，跨页统计准确|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/services/project_service.py|tests/test_projects.py|NONE|历史内容难找|验证 projects.js 刷新及 201 条边界|release|
+|T-008|R-05|TECH_DEBT|P2|全局查询使用 LIKE 且各类 LIMIT 100（TD-014）|多语言数据集|验证排序、翻页与召回边界|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/repositories/search_repo.py|tests/test_knowledge_search_dashboard.py|NONE|漏召回|核对 FTS 与向量过滤|release|
+|T-009|R-08|AUDIT|P0|历史 TD-004～006、008、015～018、028 涉及同步、恢复、附件及跨实体一致性，已有整改但缺逐项重验|合成故障与旧库|逐项复现或给出反证，核对原库与文件|UNKNOWN|NOT_REVIEWED|UNKNOWN|backend/app/services/integrity_service.py|tests/test_mixed_recovery.py|NONE|禁止猜测历史元数据|先查删改、恢复和重建后关联|release|
+|T-010|R-02|AUDIT|P1|旧清单其余 TD-010～012、019～027、029～036 涉及采集转化、深链、通知、授权、交互和测试覆盖|e98638b 历史审计与对应源码|逐条核验并为可复现问题分号|UNKNOWN|NOT_REVIEWED|UNKNOWN|frontend/js/pages/notes.js|tests/test_integration_and_regression.py|NONE|历史判断可能过期|优先检查收件箱及深链闭环|release|
+|T-011|R-07|AUDIT|P1|系统加密包 API 未见设置页操作链，内容 ZIP 不能覆盖原库|合成密钥与隔离副本|明确管理入口及可恢复边界|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/routers/backup.py|tests/test_system_backup.py|NONE|误用内容恢复|核对系统包和内容包用户路径|release|
+|T-012|R-01|TECH_DEBT|P2|镜像 Python 3.11 与本机不同，依赖范围和 rclone latest 漂移|目标平台缓存|同镜像构建可追溯且通过回归|PENDING|NOT_REVIEWED|UNKNOWN|backend/requirements.txt|tests/test_health.py|NONE|版本不一致|记录解析版本、评估锁定|release|
+|T-013|R-08|AUDIT|P1|跨会话 Docker 不可达且两个运行目录元数据变化，来源 UNKNOWN|Docker 恢复可读及只读核对|复核容器、挂载与日志时间线，确认差异来源|BLOCKED|NOT_REVIEWED|UNKNOWN|docker-compose.yml|tests/test_live_safety.py|NONE|无法推断当前服务健康|仅在可用时只读复核，禁自动启停或同步|release|
+
+历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
