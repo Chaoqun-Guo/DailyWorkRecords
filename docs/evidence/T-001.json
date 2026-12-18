@@ -1,0 +1,105 @@
+{
+  "task": "T-001",
+  "requirement": "R-01",
+  "criterion": "V01–V10 可追溯，失败拒绝关闭，安全恢复并隔离回归",
+  "implementation": "scripts/checkpoint.py",
+  "test": "tests/test_engineering_gates.py",
+  "implementationCommit": "4bb97edfc5b268d6b91ef9a2f2624e77bf76651b",
+  "base": "e98638b491cf1b36ac669b71b055607a5087ae95",
+  "boundary": "仅本地工程能力。真实 Git、SQLite、文件、隔离浏览器及合成 WebDAV，外部 DNS 和渠道使用替身。未执行生产部署、迁移、真实同步、实机写测试或异地灾备。历史功能整体签收 UNKNOWN。",
+  "review": "独立审查发现旧断点缺字段、回执范围降级、历史证据复用和调度器外联风险。已增加漂移检查、必跑范围与契约核对、同任务验证和关单互斥、Python 离线网络限制。第二轮只读复审及 RSS 夹具复审均未发现剩余阻断。原生程序及任意子进程仍需独立隔离。",
+  "run": {
+    "task": "T-001",
+    "time": "2026-12-18T10:27:44+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "fingerprint": "e6c22bd29d6766ae33aad7174aee5cb405b070ef5ac52c73ee28a460b47eeb9d",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "7f001e39abc235b0756a1c2c1643439b6f4fe96f3fade8070220f71dd204e758",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-001",
+    "summary": "415 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "previousRun": {
+    "time": "2026-12-15T12:36:44+08:00",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-001",
+    "exit": 1,
+    "fingerprint": "b2fb3f593c70c5c9e7c34b28f10bf17c5dcbf00da7fc5a27da35b4ac6178a561",
+    "result": "414 passed, 1 failed, 11 deselected。RSS 创建用例调用真实 DNS 被拦截。",
+    "retest": ".venv/bin/python -IB scripts/quality.py test tests/test_plugin_crud_batch_filter_upgrades.py::test_core_crud_plugins_edit_filter_batch",
+    "fix": "定向复现退出 1。仅替代 getaddrinfo，保留真实 URL 校验和插件读写并新增 DNS 参数、HTTP 201、返回 URL 断言，复测 1 通过，退出 0。"
+  },
+  "verification": {
+    "V01": "PASS 12月15日和18日，Codex CLI 0.177.4、0.178.0 的 codex debug prompt-input 分别以继续开发、继续为输入，退出 0。根指令 2993 字节首尾可见。实际恢复会话也加载成功。",
+    "V02": "PASS 12月18日 skill-creator/scripts/quick_validate.py 逐项核验四个 .agents/skills/dwr-*/SKILL.md 均为 0。新会话和独立复审可见四项，实际恢复使用 maintenance 和 verification。描述匹配仍取决于客户端。",
+    "V03": "PASS 12月15日和18日跨会话 make resume 退出 0，核对任务、授权、HEAD、Git 差异和回执。识别前次失败，不重做已完成工作。",
+    "V04": "PASS 修复 scripts/checkpoint.py 对已删需求池及历史分支的依赖。迁移前旧夹具曾 1 失败 2 通过，保留原断言改用新表后扩充到 10 项。定向验证、独立审查与整改见 review。",
+    "V05": "PASS 分项 make doctor、make compose、make frontend 均退出 0，前端 9 通过。指定 tests/test_system_e2e_live.py 被拒，退出 1。12月15日 make dev 的一次性回环副本健康 HTTP 200，结束后已清理。完整结果以 run 为准。 12月18日绑定完成后尝试缩小到单个测试文件，退出 2，未覆盖完整回执。",
+    "V06": "PASS 12月15日一次性 Git 仓库合成 T-999 跨进程执行 checkpoint.py save、resume、close、trace。中断后可读下一步，完成后提示 STOP，重复关闭退出 1。演练副本已销毁。",
+    "V07": "PASS tests/test_engineering_gates.py 覆盖缺项、非零回执、失败覆盖、验收变化、源码漂移、跳过和空报告。合成仓库缺证据和修改 Makefile 后 close 分别退出 1，恢复匹配候选后为 0。实际回归时并发尝试覆盖回执和关单均退出 1。 12月18日实际 T-001 使用未完成证据草稿时拒绝关单，补证后重新校验。",
+    "V08": "PASS 限本次操作。12月18日 docker inspect 只读核对三服务，回归前后 ID、镜像、启动时间、重启次数及挂载一致。后端 healthy，sync 与 webdav running。未对生产执行写入、启停、部署或同步。跨日历史活动另见 T-013。",
+    "V09": "PASS make trace 退出 0。核对 9 项需求、13 个任务、技能、链接、代码和测试入口。保留中文运维手册为唯一运维入口，旧规格供对照。",
+    "V10": "PASS git diff --check 与 git diff --cached --check 退出 0。23 项候选与索引逐字节相同，常见凭证模式检查无命中。未暂存 62 个历史删除，按名称补回三个同名新入口后重算得到原 65 项相同路径摘要。"
+  },
+  "additional": [
+    {
+      "date": "2026-12-18",
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "本机 BuildKit 禁网空文件 314 项保留、37 项排除。缓存 rclone 1.76.0 只读禁网容器，锁竞争、合并、重复合并、Markdown、SQLite、搜索和清理通过。仅合成构建上下文，未构建生产业务镜像。"
+    },
+    {
+      "date": "2026-12-15",
+      "command": "make e2e",
+      "exit": 0,
+      "result": "沙箱首次绑定回环失败。临时隔离环境复测真实 Chrome 回环导入恢复 1 通过，无实机目标。"
+    },
+    {
+      "date": "2026-12-15",
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_engineering_gates.py",
+      "exit": 0,
+      "result": "整改后 10 通过。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS R-01 与 V01～V10 逐项对应，验收边界独立记录。",
+    "G02": "PASS 实际 CLI、锁、原子写与回执校验。",
+    "G03": "PASS 沿用 Makefile、隔离脚本和原有业务测试，业务代码无变更。",
+    "G04": "N/A 本轮未改产品 UI、API 或业务模型。",
+    "G05": "PASS 工程链路从登记到恢复、测试、复审与提交，临时仓库验证关单。",
+    "G06": "PASS 原子替换中断保留旧内容，跨进程读取成功。",
+    "G07": "PASS 错误路径、空报告、缺失证据与候选漂移反例。",
+    "G08": "PASS 隔离回归覆盖文件、附件、索引、导入、插件与混合恢复，副本源码漂移 0。",
+    "G09": "PASS V08 的测试隔离和生产操作边界已核对，未对真实数据执行写测试。",
+    "G10": "PASS 并行绑定和关单互斥，断点原子写故障注入。",
+    "G11": "PASS 2026-12-18 完整离线门禁退出 0，426 收集，415 通过，11 实机未执行，所选 0 跳过，253 警告。",
+    "G12": "PASS 临时 Git、真实 SQLite 与文件、浏览器及隔离 rclone 测试。",
+    "G13": "PASS 原业务测试保留，RSS 仅替换 DNS，完整离线套件通过。",
+    "G14": "PASS 两轮独立只读审查及 RSS 测试复核，未遗留阻断问题。",
+    "G15": "PASS 权威文档与路径检查，保留历史材料。",
+    "G16": "PASS 需求、操作、环境与指纹见绑定回执和本文件。",
+    "G17": "PASS 23 项实现文件提交 4bb97ed。历史删除、运行数据和本机断点均未入提交。",
+    "G18": "PASS 技术验证、用户签收和生产状态分列，未发布。"
+  },
+  "productionCheck": {
+    "method": "仅比对路径集合、大小、mtime_ns、inode 的 SHA-256 前缀，不读取业务正文和密钥，不证明所有文件字节恒定。Docker 只读检查退出 0，未主动调用生产健康接口。",
+    "window": "2026-12-18 10:27 至 10:33 上海时间。worklog 子目录单独于 10:28 至 10:33 比较。",
+    "unchanged": {
+      ".env": "e2c16240dc7f10813199",
+      "data/worklog.db": "2e9139d5ab9f08f30c1e",
+      "backend/data/worklog.db": "ac607e73c72071ca5e75",
+      "worklog descendants": "68addef86f48d4e66cf6",
+      "data/backups": "edac54fdb9a1711f4d7e",
+      "data/webdav": "10059eb8928aeee440bb",
+      "data/plugins": "645c41a8510c435d3ef3",
+      "data/custom_plugins": "ba9570b8589445cae0eb",
+      "plugins": "85cad63193cb95d6a3d8"
+    },
+    "activity": "正文目录 0 文件。根目录 mtime 10:32:42.273630 与 Docker 健康探针结束 10:32:42.275725 相符，见 routers/system.py 中临时探针。两份热点缓存最近更新在本轮启动之前。12月15日首轮至18日服务启动时间和空目录数量有变化，无法归因于特定操作者，未自动恢复或清理。"
+  }
+}
