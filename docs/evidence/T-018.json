@@ -1,0 +1,96 @@
+{
+  "task": "T-018",
+  "requirement": "R-01",
+  "criterion": "需求合并可追溯，操作与契约经核对，文档遗漏可拦截",
+  "implementation": "docs/REQUIREMENTS.md",
+  "test": "tests/test_engineering_gates.py",
+  "run": {
+    "task": "T-018",
+    "time": "2026-12-19T07:08:42+08:00",
+    "status": "PASS",
+    "kind": "test",
+    "exit": 0,
+    "fingerprint": "ea52f2d650dadef5183c6eb18a583006151443279915bdea8d0efade632b9428",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "376d57d6200d3a37e3d11b9830ce8a5f088c5d7304fddbcd06cc8d462b8ef7a7",
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_engineering_gates.py --task T-018",
+    "summary": "12 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "本任务审计仓库跟踪的 19 份 Markdown 和此前 5 份任务证据索引。历史回执只核对追踪与结构，不改写。未重验所有业务、第三方、实机写入或生产恢复。浏览器示例仅做脚本语法与路由核对，API 样例在临时应用执行。文档语义仍需独立审查。",
+  "review": "三项只读审查的反馈已收到，审查会话后因额度结束。主任务逐项回查代码，修正采集分流、批量整理、密钥留空、禁用同步时不可预览、锁竞争不写状态、初始化范围和权限差异。历史提交冒用通过最初检查，已绑定当前 HEAD、任务编号和实际手册差异。模拟移除新增 F-164 暴露漏检，整改后该反例和历史新增编号缺失均被拒绝。",
+  "gates": {
+    "G01": "PASS 合并规格与两份历史文档逐号核对，保留原 F-01 至 F-128、N-01 至 N-18 和 86 项优先级。追加 20 项插件和 16 项核心场景。",
+    "G02": "PASS 三条历史路径保留导航，原文可从 0cc55a2 查阅。新版手册覆盖日常使用、开发、部署和异常处理。",
+    "G03": "PASS 按当前路由、数据库定义、FileBatch、启动门控与 Compose 区分业务正文、索引和原库。",
+    "G04": "PASS 核对页面、清单名称与路由。隔离 API 验证无标题采集与带标题采集状态，检查批量整理后回读。",
+    "G05": "PASS 从手册取示例打包，在隔离应用安装、访问、停用、拒绝、恢复，未登录拒绝。前端样例执行语法校验。",
+    "G06": "PASS 检查点故障注入、候选指纹、中文文档路径和真实 Git 变更检查通过，历史证据未重写。",
+    "G07": "PASS 实测缺文档、遗漏编号、无效或过期回执、无关提交、未提交正文、越权调用和撤销令牌被拒绝。",
+    "G08": "PASS make trace 核对任务、需求、凭据与手册。源清单、链接、页面入口、运维变量和旧编号对照通过。",
+    "G09": "PASS 保留部署授权和数据安全边界，示例使用临时凭据与独立工作区，审查差异和敏感项。",
+    "G10": "PASS 保留既有文件锁与原子发布。中断替换和回执失效用例通过。业务写入与调度逻辑未改。",
+    "G11": "PASS 任务绑定测试和附加回归见 run 和 checks。代码审查发现后已补针对性反例。",
+    "G12": "PASS 临时仓库验证跨提交和中文路径。临时应用核验 SDK、令牌、剪藏、任务、搜索与 MCP 示例。",
+    "G13": "PASS 原业务代码和部署配置无变化。离线套件与插件定向回归结果单列。",
+    "G14": "PASS 三项只读审查反馈与主任务复查互核，整改采集、调度、权限、设置与关单边界。",
+    "G15": "PASS 全部受管 Markdown 已审计，说明按职责归并。文档联动写入 AGENTS、流程、技能和关单校验。",
+    "G16": "PASS 实现、文档路径、验收命令、测试环境、回执、审查及边界均在本证据与任务表可查。",
+    "G17": "PASS 限定本地提交路径，保留旧链接与历史。实现提交及权威文档按实际 Git 差异核对。",
+    "G18": "PASS 本任务仅改文档和门禁，无推送、生产写入、容器变更或真实服务调用。"
+  },
+  "implementationCommit": "14c53a65eacd5bf67f29008a7aa55b32b0ef12b2",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/DEVELOPMENT.md",
+    "docs/DECISIONS.md",
+    "docs/QUALITY.md",
+    "docs/开发与插件SDK手册.md",
+    "docs/用户使用手册.md",
+    "docs/部署与运维手册.md"
+  ],
+  "checks": [
+    {
+      "time": "2026-12-19 02:10 +08:00",
+      "command": "make doctor static",
+      "exit": 0,
+      "result": "临时副本预检、依赖、Python 3.11 语法和 Node 模块检查通过。"
+    },
+    {
+      "time": "2026-12-19 02:10–02:11 +08:00",
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_plugin_scaffold.py tests/test_plugin_sdk_integration.py tests/test_plugin_zip_tx.py",
+      "exit": 0,
+      "result": "31 passed, 0 skipped"
+    },
+    {
+      "time": "2026-12-19 07:03–07:08 +08:00",
+      "command": "make release-check",
+      "exit": 0,
+      "source": "98d684815770e85acb30c728a0eca935bbec4d904d5d399f6fed72a512282d0d",
+      "result": "426 passed, 11 deselected, 0 skipped, 253 warnings, source drift 0。最后一轮扩展编号检查前的离线套件。最终候选按 run 复验受影响的全部工程测试，并重跑 make static 和 make trace。"
+    },
+    {
+      "time": "2026-12-19 07:04 +08:00",
+      "command": "scripts/quality.py run('test', ['tests/test_manual_example.py'])",
+      "exit": 0,
+      "result": "仅在隔离副本中临时提取手册代码块和 JSON 样例，2 passed。脚手架、Node 语法、实际插件安装和权限、采集及撤销、批量整理、混合检索、任务状态回读、剪藏、MCP 工具发现与拒绝越权。"
+    },
+    {
+      "time": "2026-12-19 07:06 +08:00",
+      "command": "codex debug prompt-input '继续开发'",
+      "exit": 0,
+      "result": "本地 CLI 0.178.0，确认加载文档联动条款与四项技能，仅核对发现性。"
+    },
+    {
+      "time": "2026-12-19 07:08–07:09 +08:00",
+      "command": "make static && make trace && git diff --check",
+      "exit": 0,
+      "result": "另用临时 Python 检查 97 个本地链接与锚点、38 个插件名称及实际路由、164 个功能和 18 个非功能条目。真实临时 Git 验证中文路径、同任务跨提交、过期提交、未提交正文及混合任务。最终删除 F-164 的内存反例被拦截。"
+    }
+  ]
+}
