@@ -1,0 +1,65 @@
+{
+  "task": "T-019",
+  "requirement": "R-01",
+  "criterion": "删除指定跳转页，英文命名、引用和门禁通过，保留正文与历史证据",
+  "implementation": "docs/DEVELOPMENT.md",
+  "test": "tests/test_engineering_gates.py",
+  "run": {
+    "task": "T-019",
+    "time": "2026-12-19T07:16:43+08:00",
+    "status": "PASS",
+    "kind": "test",
+    "exit": 0,
+    "fingerprint": "b4ceee843bbbf1c6b74be7cc45b7cbde0f3d2926296cec06cbf56cacbaded43b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "87e54afec52969ac7589270b487b2daa57e83d1b9295cc2e03a457120d2209bd",
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_engineering_gates.py --task T-019",
+    "summary": "13 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "审计仓库的工程文档，中文正文与历史证据保留。旧书签没有跳转页，站外引用不在范围。未执行无关的业务全量回归和生产操作。",
+  "review": "独立轮次对照原提交，排除旧文件名后比较正文，检查工作树与提交后的文件名、锚点、脚本、技能和历史凭据。验收按新增目标路径核对 Git 变更。首轮证据引用了旧手册路径，关单被拒，更新为新路径后重新核验。",
+  "gates": {
+    "G01": "PASS 仅移除三份已合并的跳转页，三本手册统一英文文件名。",
+    "G02": "PASS 对照 942a163 确认三本正文除链接外相同。",
+    "G03": "PASS 现有需求、架构与项目状态继续各自维护。",
+    "G04": "PASS 更新导航、技能与命令提示，检查 38 项插件入口。",
+    "G05": "PASS 从 README 到手册的本地链接及锚点均已校验。",
+    "G06": "PASS 版本历史可回查原文，6 份既有回执无内容变化。",
+    "G07": "PASS 命名错误反例被拒绝，遗失文件和坏链接仍由 trace 校验。",
+    "G08": "PASS 保留 164 项功能、18 项非功能和 86 项历史优先级。",
+    "G09": "PASS 审查新增内容与文件清单，未触及私有配置或生产资源。",
+    "G10": "PASS 保持检查点文件锁与原子保存，中断替换测试通过。",
+    "G11": "PASS 13 项工程测试通过，静态门禁通过。",
+    "G12": "PASS 暂存改名后实际 make trace 验证登记、追踪和路径。",
+    "G13": "PASS 业务模块、部署配置无差异。",
+    "G14": "PASS 独立复查重命名识别、旧引用、历史资料和提交范围。",
+    "G15": "PASS 命名规则及联动手册均已登记，技能路径更新。",
+    "G16": "PASS 回执记录命令、环境与候选指纹，补充验证见 checks。",
+    "G17": "PASS Git 识别三项改名和三项删除，提交范围独立。",
+    "G18": "PASS 仅本地资料与工程门禁，未部署未推送。"
+  },
+  "implementationCommit": "23b7268a831ea9814eaf0942a4c0171d1fe33089",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/DEVELOPMENT.md",
+    "docs/DECISIONS.md",
+    "docs/QUALITY.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md"
+  ],
+  "checks": [
+    {
+      "time": "2026-12-19 07:16–07:17 +08:00",
+      "command": "make trace && make doctor static",
+      "exit": 0,
+      "summary": "文档追踪、隔离依赖、Python 3.11 和 JS 语法通过。附加 Python 只读比对 942a163、16 个 Markdown 文件、94 条本地链接与锚点及清单名称。历史引用仅保留在原验收记录中。"
+    }
+  ]
+}
