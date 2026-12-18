@@ -132,13 +132,18 @@ if sub == "obscure":
     print("OBSCURED_SECRET_VALUE")
     sys.exit(0)
 if sub == "lsf":
+    if calls_log.read_text().count("lsf -R") > 1:
+        if state.get("fail_postcheck"):
+            sys.exit(1)
+        if state.get("shrink_postcheck"):
+            state["remote_files"] = state["remote_files"][:-1]
     rc = int(state.get("lsf_exit", 0))
     if rc != 0:
         sys.exit(rc)
     for item in state.get("remote_files", []):
         print(item)
     sys.exit(0)
-if sub == "sync":
+if sub in ("sync", "copy"):
     is_dry = "--dry-run" in sys.argv
     if is_dry:
         rc = int(state.get("dry_exit", 0))
@@ -503,3 +508,94 @@ def test_pending_workspace_transaction_blocks_sync(tmp_path):
     assert result.returncode == 75
     assert pending.read_text() == "{}"
     assert not (harness["log_dir"] / "sync-baseline.json").exists()
+
+
+def test_copy_mode_preserves_mirror_baseline_after_workspace_reset(tmp_path):
+    h = _setup_sync_harness(tmp_path)
+    mirror = h["log_dir"] / "sync-baseline.json"
+    mirror.write_text(json.dumps({"last_success_file_count": 28}), encoding="utf-8")
+    original = mirror.read_bytes()
+    (h["src_dir"] / "records" / "new.md").write_text("new")
+    state = json.loads(h["rclone_state"].read_text())
+    state["remote_files"] = [f"records/old-{i}.md" for i in range(28)]
+    h["rclone_state"].write_text(json.dumps(state))
+
+    assert _run_sync(h["env"]).returncode == 6
+    assert _read_state(h["log_dir"])["error_code"] == "SOURCE_ANOMALOUS_SHRINK"
+    copy_env = {**h["env"], "SYNC_MODE": "copy"}
+    result = _run_sync(copy_env)
+    assert result.returncode == 0, result.stderr
+    status = _read_state(h["log_dir"])
+    assert status["status"] == "success" and status["remote_files_before"] == 28
+    assert " copy " in status["command_summary"]
+    calls = h["calls_log"].read_text().splitlines()
+    assert not any(c.startswith("sync ") for c in calls)
+    copies = [c for c in calls if c.startswith("copy ")]
+    assert len(copies) == 2 and "--dry-run" in copies[0] and "--dry-run" not in copies[1]
+    assert all("--backup-dir webdav:/.sync/archive" in c and "--update" in c for c in copies)
+    assert "--max-delete 0" in copies[1]
+    assert json.loads((h["log_dir"] / "sync-copy-baseline.json").read_text())["last_success_file_count"] == 1
+    assert _run_sync(h["env"]).returncode == 11
+    assert _read_state(h["log_dir"])["error_code"] == "SYNC_MODE_REQUIRED"
+    assert _run_sync({**h["env"], "SYNC_MODE": "mirror"}).returncode == 6
+    assert mirror.read_bytes() == original
+
+
+def test_copy_mode_refuses_unsafe_or_unverified_operations(tmp_path):
+    h = _setup_sync_harness(tmp_path)
+    env = {**h["env"], "SYNC_MODE": "copy"}
+    assert _run_sync(env).returncode == 5
+    assert _read_state(h["log_dir"])["error_code"] == "SOURCE_EMPTY"
+    (h["src_dir"] / "records" / "new.md").write_text("new")
+    for mode in ["", "cop", "COPY", "copy --delete-excluded"]:
+        assert _run_sync({**env, "SYNC_MODE": mode}).returncode != 0
+        assert _read_state(h["log_dir"])["error_code"] == "SYNC_MODE_INVALID"
+    assert not (h["log_dir"] / "sync-copy-baseline.json").exists()
+    state = json.loads(h["rclone_state"].read_text())
+    state["dry_run_deletes"] = 1
+    h["rclone_state"].write_text(json.dumps(state))
+    assert _run_sync(env).returncode == 9
+    assert _read_state(h["log_dir"])["error_code"] == "REMOTE_DELETE_THRESHOLD_EXCEEDED"
+    assert not (h["log_dir"] / "sync-copy-baseline.json").exists()
+    calls = h["calls_log"].read_text().splitlines()
+    assert not any(c.startswith("sync ") or c.startswith("copy ") and "--dry-run" not in c for c in calls)
+    baseline = h["log_dir"] / "sync-copy-baseline.json"
+    baseline.write_text('{"last_success_file_count": 10}')
+    assert _run_sync(env).returncode == 6
+    assert _read_state(h["log_dir"])["error_code"] == "SOURCE_ANOMALOUS_SHRINK"
+
+
+@pytest.mark.parametrize("error,after", [("fail_postcheck", -1), ("shrink_postcheck", 1)])
+def test_copy_postcheck_failure_keeps_baseline(tmp_path, error, after):
+    h = _setup_sync_harness(tmp_path)
+    (h["src_dir"] / "records" / "new.md").write_text("new")
+    h["rclone_state"].write_text(json.dumps({error: True, "remote_files": ["one", "two"]}))
+    assert _run_sync({**h["env"], "SYNC_MODE": "copy"}).returncode == 12
+    state = _read_state(h["log_dir"])
+    assert state["status"] == "failed" and state["error_code"] == "REMOTE_VERIFY_FAILED"
+    assert state["remote_files_after"] == after
+    assert not (h["log_dir"] / "sync-copy-baseline.json").exists()
+
+
+def test_sync_message_after_workspace_reset(tmp_path, client, auth_headers, isolated_env):
+    h = _setup_sync_harness(tmp_path / "script")
+    (h["src_dir"] / "records" / "new.md").write_text("new")
+    (h["log_dir"] / "sync-baseline.json").write_text('{"last_success_file_count": 28}')
+    labels = []
+    for mode, code in [("mirror", 6), ("copy", 0)]:
+        assert _run_sync({**h["env"], "SYNC_MODE": mode}).returncode == code
+        state = _read_state(h["log_dir"])
+        (isolated_env["data"] / "logs" / "sync-state.json").write_text(json.dumps(state))
+        result = client.get("/api/v1/sync/status", headers=auth_headers).json()["data"]
+        assert result["status"] == state["status"] and result["error_code"] == state["error_code"]
+        labels.append({**result, "sync_enabled": True})
+    js = """
+        import {syncStatusLabel} from './frontend/js/utils.js';
+        import assert from 'node:assert/strict';
+        const [blocked, ok] = JSON.parse(process.argv[1]);
+        assert.equal(syncStatusLabel(blocked), '已暂停（文件骤减）');
+        assert.equal(syncStatusLabel(ok), '同步成功');
+        assert.equal(syncStatusLabel({...blocked, sync_enabled:false}), '本地模式');
+        assert.equal(syncStatusLabel({...blocked, error_code:'RCLONE_FAILED'}), '同步失败');
+    """
+    subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(labels)], cwd=ROOT_DIR, check=True)

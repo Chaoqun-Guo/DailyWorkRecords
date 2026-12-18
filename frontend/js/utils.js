@@ -9,6 +9,22 @@ export function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+export function syncStatusLabel(st) {
+  if (!st.sync_enabled) return "本地模式";
+  if (st.status === "failed") {
+    switch (st.error_code) {
+      case "SOURCE_ANOMALOUS_SHRINK": return "已暂停（文件骤减）";
+      case "SOURCE_EMPTY": return "已暂停（源文件过少）";
+      case "REMOTE_DELETE_THRESHOLD_EXCEEDED": return "已暂停（删除超限）";
+      case "REMOTE_VERIFY_FAILED": return "远端复核失败";
+      default: return "同步失败";
+    }
+  }
+  if (st.status === "success") return "同步成功";
+  if (st.status === "running") return "同步中";
+  return st.status === "idle" ? "等待同步" : "同步状态未知";
+}
+
 export function debounce(fn, delay = 300) {
   let timer = null;
   return (...args) => {

@@ -6,7 +6,7 @@ import { skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { enablePointerDragSort, loadActivePlugins, unloadAllPlugins } from "../plugin-loader.js";
 import { refreshLookups } from "../state.js";
-import { copyToClipboard, escapeHtml, formatTimeShort } from "../utils.js";
+import { copyToClipboard, escapeHtml, formatTimeShort, syncStatusLabel } from "../utils.js";
 
 const CHANNEL_TYPE_META = {
   feishu: { label: "飞书机器人", badge: "飞书" },
@@ -1042,6 +1042,7 @@ export async function renderSettings(container, { query } = {}) {
     const pluginsMap = new Map((pluginsRes.items || []).map((p) => [p.id, p]));
     const initResourceMap = new Map((initPreviewRes.resources || []).map((r) => [r.id, r]));
     const openModules = loadOpenSettingsModules();
+    if (query?.get?.("module") === "sync") openModules.add("sync");
     const requestedPluginId = query?.get?.("plugin") || "";
     if (requestedPluginId) {
       openModules.add("plugins");
@@ -1053,7 +1054,7 @@ export async function renderSettings(container, { query } = {}) {
       <p style="font-size:13px;color:var(--color-text-secondary)">
         同步开关: <strong>${cfg.sync_enabled ? "已启用" : "未启用"}</strong> ·
         间隔: ${cfg.sync_interval}s ·
-        状态: <span class="badge">${escapeHtml(syncSt.status)}</span>
+        状态: <span class="badge">${escapeHtml(syncStatusLabel(syncSt))}</span>
       </p>
       <p style="font-size:12px;color:var(--color-text-muted)">
         WebDAV: ${escapeHtml(cfg.webdav_url || "未配置")} · 用户: ${escapeHtml(cfg.webdav_user || "-")} · 密码: ${escapeHtml(cfg.webdav_pass_masked || "-")}
@@ -1061,6 +1062,7 @@ export async function renderSettings(container, { query } = {}) {
       <p style="font-size:12px;color:var(--color-text-muted)">
         最近同步: ${escapeHtml(syncSt.last_sync_at || "尚未同步")} · 已同步 ${syncSt.files_synced || 0} 文件 · 失败 ${syncSt.files_failed || 0}
         ${syncSt.error_message ? `<br/>提示: ${escapeHtml(syncSt.error_message)}` : ""}
+        ${syncSt.error_code === "SOURCE_ANOMALOUS_SHRINK" ? "<br/>请先检查本地挂载和远端差异。清空后重新使用时，可配置无删除上传模式，保留远端独有文件。" : ""}
       </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-primary btn-sm" id="set-sync-trigger">手动同步</button>
@@ -1370,7 +1372,7 @@ export async function renderSettings(container, { query } = {}) {
 
       <button class="btn btn-sm" id="btn-recovery-refresh">刷新恢复状态</button>
 
-      ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · ${syncSt.status}`, syncBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · ${syncStatusLabel(syncSt)}`, syncBodyHtml, { openSet: openModules })}
       ${renderModuleCard("backup", "💾 数据备份与恢复", `${cfg.total_files} 文件 · ${(archivesRes.items || []).length} 快照`, backupBodyHtml, { openSet: openModules })}
       ${renderModuleCard("tokens", "📥 外部采集 (API Token & Webhook)", `${(tokensRes.items || []).length} 个 Token`, tokensBodyHtml, { openSet: openModules })}
       ${renderModuleCard("notifications", "📣 消息推送与定时提醒", `${(channelsRes.items || []).length} 个渠道`, notificationsBodyHtml, { openSet: openModules })}

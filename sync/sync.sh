@@ -16,6 +16,7 @@ SYNC_MAX_DELETE_RATIO="${SYNC_MAX_DELETE_RATIO:-50}"
 SYNC_TIMEOUT_SEC="${SYNC_TIMEOUT_SEC:-600}"
 SYNC_LOCK_WAIT_SEC="${SYNC_LOCK_WAIT_SEC:-0}"
 SYNC_RUN_ONCE="${SYNC_RUN_ONCE:-false}"
+SYNC_MODE="${SYNC_MODE-legacy}"
 
 STATE_FILE="${SYNC_LOG_DIR}/sync-state.json"
 BASELINE_FILE="${SYNC_LOG_DIR}/sync-baseline.json"
@@ -209,7 +210,37 @@ run_sync_cycle() {
   printf '{"holder":"worklog-sync","pid":%s,"acquired_at":"%s"}\n' "$$" "$STARTED_AT" > "$LOCK_META_FILE"
   rm -f "$TRIGGER_FILE"
 
-  SANITIZED_CMD="${RCLONE_BIN} sync ${SYNC_SOURCE_DIR} webdav:/ --filter-from ${SYNC_FILTER_FILE} --backup-dir webdav:/.sync/archive --max-delete ${SYNC_MAX_DELETE} --retries 3 --update --use-server-modtime"
+  # Never change modes based on file counts. A copy run cannot authorize
+  # a later destructive mirror by lowering the mirror's last-success count.
+  case "$SYNC_MODE" in
+    legacy)
+      if [ -e "$SYNC_LOG_DIR/sync-copy-baseline.json" ] || [ -L "$SYNC_LOG_DIR/sync-copy-baseline.json" ]; then
+        ERR_TS=$(date -Iseconds)
+        log_msg "SYNC BLOCKED [SYNC_MODE_REQUIRED]: previous copy baseline exists" >&2
+        write_state "$ERR_TS" "failed" 0 1 0 "此前使用了无删除上传，请明确指定 SYNC_MODE，禁止自动切回镜像" "SYNC_MODE_REQUIRED" "$STARTED_AT" "$ERR_TS" 11 "" 0 -1 -1 0 true false
+        cleanup_cycle
+        trap - EXIT INT TERM
+        return 11
+      fi
+      ACTION=sync
+      ;;
+    mirror) ACTION=sync ;;
+    copy)
+      ACTION=copy
+      SYNC_MAX_DELETE=0
+      BASELINE_FILE="${SYNC_LOG_DIR}/sync-copy-baseline.json"
+      ;;
+    *)
+      ERR_TS=$(date -Iseconds)
+      log_msg "SYNC BLOCKED [SYNC_MODE_INVALID]: expected mirror or copy" >&2
+      write_state "$ERR_TS" "failed" 0 1 0 "同步模式配置无效，仅支持 mirror 或 copy" "SYNC_MODE_INVALID" "$STARTED_AT" "$ERR_TS" 11 "" 0 -1 -1 0 true false
+      cleanup_cycle
+      trap - EXIT INT TERM
+      return 11
+      ;;
+  esac
+
+  SANITIZED_CMD="${RCLONE_BIN} ${ACTION} ${SYNC_SOURCE_DIR} webdav:/ --filter-from ${SYNC_FILTER_FILE} --backup-dir webdav:/.sync/archive --max-delete ${SYNC_MAX_DELETE} --retries 3 --update --use-server-modtime"
 
   # 2. Source existence, mount validity, structure, non-empty, and shrinkage protection
   if [ ! -d "$SYNC_SOURCE_DIR" ] || [ ! -r "$SYNC_SOURCE_DIR" ]; then
@@ -265,7 +296,7 @@ run_sync_cycle() {
       DUR_MS=$(( (END_S - START_S) * 1000 ))
       DONE_TS=$(date -Iseconds)
       log_msg "SYNC BLOCKED [SOURCE_ANOMALOUS_SHRINK]: current=$SRC_CNT < allowed_min=$MIN_ALLOWED (baseline=$BASE_CNT)" >&2
-      write_state "$DONE_TS" "failed" 0 1 "$DUR_MS" "源目录文件数量骤降 (${SRC_CNT} vs 基线 ${BASE_CNT})，已熔断阻断同步" "SOURCE_ANOMALOUS_SHRINK" "$STARTED_AT" "$DONE_TS" 6 "$SANITIZED_CMD" "$SRC_CNT" -1 -1 0 true false
+      write_state "$DONE_TS" "failed" 0 1 "$DUR_MS" "本地文件从 ${BASE_CNT} 个降至 ${SRC_CNT} 个，已暂停上传以保护远端。请检查挂载和远端差异，不要直接重置同步基线" "SOURCE_ANOMALOUS_SHRINK" "$STARTED_AT" "$DONE_TS" 6 "$SANITIZED_CMD" "$SRC_CNT" -1 -1 0 true false
       cleanup_cycle
       trap - EXIT INT TERM
       return 6
@@ -286,7 +317,7 @@ run_sync_cycle() {
     return 7
   fi
 
-  run_with_timeout "$SYNC_TIMEOUT_SEC" "$RCLONE_BIN" sync "$SYNC_SOURCE_DIR" webdav:/ \
+  run_with_timeout "$SYNC_TIMEOUT_SEC" "$RCLONE_BIN" "$ACTION" "$SYNC_SOURCE_DIR" webdav:/ \
     --dry-run \
     --config "$SYNC_RCLONE_CONF" \
     --filter-from "$SYNC_FILTER_FILE" \
@@ -358,10 +389,10 @@ run_sync_cycle() {
   fi
 
   # 4. Execute real rclone sync under timeout & fail-closed thresholds
-  log_msg "Starting rclone sync (source=${SRC_CNT}, remote_before=${REMOTE_BEFORE}, planned_file_deletes=${PLANNED_DELETES}, planned_dir_deletes=${PLANNED_DIR_DELETES})..."
+  log_msg "Starting rclone ${ACTION} (source=${SRC_CNT}, remote_before=${REMOTE_BEFORE}, planned_file_deletes=${PLANNED_DELETES}, planned_dir_deletes=${PLANNED_DIR_DELETES})..."
   write_state "$STARTED_AT" "running" 0 0 0 "" "" "$STARTED_AT" "" 0 "$SANITIZED_CMD" "$SRC_CNT" "$REMOTE_BEFORE" -1 0 true true
 
-  run_with_timeout "$SYNC_TIMEOUT_SEC" "$RCLONE_BIN" sync "$SYNC_SOURCE_DIR" webdav:/ \
+  run_with_timeout "$SYNC_TIMEOUT_SEC" "$RCLONE_BIN" "$ACTION" "$SYNC_SOURCE_DIR" webdav:/ \
     --config "$SYNC_RCLONE_CONF" \
     --filter-from "$SYNC_FILTER_FILE" \
     --max-delete "$SYNC_MAX_DELETE" \
@@ -400,7 +431,13 @@ run_sync_cycle() {
   REMOTE_AFTER=$(count_remote_files)
   [ $? -ne 0 ] && REMOTE_AFTER=-1
 
-  if [ "$EXIT_CODE" -eq 0 ] && [ "$FILES_FAILED" -eq 0 ]; then
+  if [ "$EXIT_CODE" -eq 0 ] && [ "$FILES_FAILED" -eq 0 ] && {
+    [ "$REMOTE_AFTER" -lt 0 ] || { [ "$ACTION" = copy ] && [ "$REMOTE_AFTER" -lt "$REMOTE_BEFORE" ]; }
+  }; then
+    log_msg "Sync failed [REMOTE_VERIFY_FAILED]: remote_before=$REMOTE_BEFORE remote_after=$REMOTE_AFTER" >&2
+    write_state "$DONE_TS" "failed" 0 1 "$DUR_MS" "远端目录无法复核或上传后文件数减少，请检查连接和远端差异" "REMOTE_VERIFY_FAILED" "$STARTED_AT" "$DONE_TS" 12 "$SANITIZED_CMD" "$SRC_CNT" "$REMOTE_BEFORE" "$REMOTE_AFTER" 0 true false
+    RC_OUT=12
+  elif [ "$EXIT_CODE" -eq 0 ] && [ "$FILES_FAILED" -eq 0 ]; then
     log_msg "Sync completed successfully (source=${SRC_CNT}, remote_after=${REMOTE_AFTER}, skipped=${FILES_SKIPPED})."
     write_state "$DONE_TS" "success" "$SRC_CNT" 0 "$DUR_MS" "" "" "$STARTED_AT" "$DONE_TS" 0 "$SANITIZED_CMD" "$SRC_CNT" "$REMOTE_BEFORE" "$REMOTE_AFTER" "$FILES_SKIPPED" true true
     write_baseline "$SRC_CNT" "$DONE_TS"

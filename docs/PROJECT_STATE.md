@@ -26,5 +26,6 @@
 |T-014|R-09|BUG|P1|PDF 工具箱点击处理报错或长时间等待|插件请求、PyMuPDF、隔离浏览器|处理等待有界，失败可见可重试，中文文件生成下载及历史回读成功|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/pdf-toolkit/frontend/index.js|tests/test_pdf_toolkit_browser.py|T-014.json|超时后服务端可能仍在执行|本项停止，等待新授权|test|
 |T-015|R-01|RELEASE|P0|将 PDF 修复合入主分支并提交、推送、发布和本地部署|T-014、T-002、远端、备份及兼容性|完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证|CLOSED|NOT_REVIEWED|DEPLOYED|scripts/quality.py|tests/test_system_backup.py|T-015.json|插件仍直挂，后续改动须隔离；回退须核库版本|本项停止，等待新授权|release|
 |T-016|R-01|MAINTENANCE|P1|提交既有 62 项历史 Markdown 删除并完成实机测试|main、origin、本机隔离容器及实机护栏|远端删除集完全相同，保留历史，11 项实机套件隔离运行，复核在用服务|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/PROJECT_STATE.md|tests/test_live_safety.py|T-016.json|实机写入仅限独立目标|本项停止，等待新授权|test|
+|T-017|R-08|BUG|P1|清空后新工作区触发旧文件数骤降保护，自动同步中止|同步脚本、rclone、Compose 与状态接口|新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|sync/sync.sh|tests/test_sync_safety.py|NONE|禁止重置旧基线后直接镜像|复测防误切换和远端复核保护|test|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

@@ -6,7 +6,7 @@ import { showToast } from "./components/toast.js";
 import { loadActivePlugins, recordRecentPluginByRoute, unloadAllPlugins } from "./plugin-loader.js";
 import { navigate, parseHash, registerRoute } from "./router.js";
 import { refreshLookups, store } from "./state.js";
-import { escapeHtml, todayISO } from "./utils.js";
+import { escapeHtml, syncStatusLabel, todayISO } from "./utils.js";
 
 import { renderApps } from "./pages/apps.js";
 import { renderDashboard } from "./pages/dashboard.js";
@@ -207,14 +207,18 @@ async function refreshSyncIndicator() {
     const badge = document.getElementById("sync-badge");
     const text = document.getElementById("sync-badge-text");
     const footerSync = document.getElementById("status-sync");
+    const label = syncStatusLabel(st);
     if (badge && text) {
-      badge.classList.toggle("failed", st.status === "failed");
-      text.textContent = st.sync_enabled ? `同步:${st.status}` : "本地模式";
+      const failed = st.sync_enabled && st.status === "failed";
+      badge.classList.toggle("failed", failed);
+      badge.title = failed ? st.error_message || label : "查看同步状态";
+      badge.href = "#/settings?module=sync";
+      text.textContent = label;
     }
     if (footerSync) {
-      footerSync.textContent = st.last_sync_at
-        ? `同步: ${st.status} (${st.last_sync_at.slice(0, 16)})`
-        : "同步: 本地模式";
+      footerSync.textContent = st.sync_enabled && st.last_sync_at
+        ? `${label} (${st.last_sync_at.slice(0, 16)})`
+        : label;
     }
   } catch (_) {}
 }
