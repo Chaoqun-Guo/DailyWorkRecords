@@ -1,0 +1,114 @@
+{
+  "task": "T-017",
+  "requirement": "R-08",
+  "criterion": "新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期",
+  "implementation": "sync/sync.sh",
+  "test": "tests/test_sync_safety.py",
+  "run": {
+    "task": "T-017",
+    "time": "2026-12-18T20:32:40+08:00",
+    "status": "PASS",
+    "kind": "test",
+    "exit": 0,
+    "fingerprint": "9321343d0c66aa8b4496ae5e0f9b739b24a8ff5e70b8bc96520e121809c9a705",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "23b4725c40bbe94f8795810cea15aba83cfabc1cda89d41034afb7789759d2f3",
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_sync_safety.py --task T-017",
+    "summary": "11 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "run 仅绑定同步安全用例。额外验证分列，实机写入套件使用独立临时容器。现用环境仅按授权恢复自动上传及重建后端，未拉取、重置镜像基线、迁移、改凭证或执行破坏性测试。浏览器交互使用隔离状态，现用服务验证 API、资源和字节摘要。未验证外部网盘。",
+  "review": "独立只读审查后追加两项保护。已有上传基线时缺失模式拒绝隐式切回镜像。上传成功但远端无法复核或计数下降时返回错误且不推进基线。补充回归后复核配置、实际命令、摘要与原容器标识。",
+  "gates": {
+    "G01": "PASS 工作区重新开始后明确选择 copy，可继续上传并保留远端独有文件。",
+    "G02": "PASS 预检与实际执行均用 rclone copy，拒绝删除计划，远端复核失败时返回非零。",
+    "G03": "PASS 沿用独立调度容器与原状态接口，保留镜像模式独立基线。",
+    "G04": "PASS 脚本状态经 SyncService 和 HTTP 接口回读，Node 断言状态文案，实测静态资源摘要匹配。",
+    "G05": "PASS 浏览器验证状态和设置入口，现用服务完成启动上传与定时复核。",
+    "G06": "PASS copy 与 mirror 基线分别回读。同名更新归档在隔离容器验证，恢复点回读及逻辑指纹相符。",
+    "G07": "PASS 空源、挂载缺失、骤减、无效模式、漏配、超限及远端复核错误均有拒绝用例。",
+    "G08": "PASS 严格一致性检查通过，逐文件摘要验证本地新文件与远端相同，远端旧文件和归档未变。",
+    "G09": "PASS 用户授权后才写入，挂载源只读、目标为内置服务，敏感配置未提交。",
+    "G10": "PASS 同步锁、竞争、异常退出及未提交事务阻断测试通过，部署核对旧调度器空闲且仅一实例工作。",
+    "G11": "PASS 任务回执 11 项通过，另见离线、镜像和实机套件。",
+    "G12": "PASS 独立 rclone、临时文件系统、镜像与 API 联测，本机核验实际定时运行。",
+    "G13": "PASS 离线 424 项和单独隔离实机 11 项通过，现用 PDF 插件历史及健康接口正常。",
+    "G14": "PASS 只读独立审查发现的模式回退与远端计数下降问题已整改并补测。",
+    "G15": "PASS 更新示例配置、架构、运维手册、变更日志和状态入口。",
+    "G16": "PASS run 绑定候选指纹，另列镜像、浏览器、实机和本机执行证据。",
+    "G17": "PASS 本地实现提交 c0134a5，保留原镜像与备份，旧版同步不支持 copy，禁止直接启用。",
+    "G18": "PASS 仅部署本机后端和同步服务，内置 WebDAV 未重建，未推送或发布。"
+  },
+  "implementationCommit": "c0134a56a566d320d6b02c8ae98fc4cb75ec1a36",
+  "components": [
+    "sync/sync.sh",
+    "docker-compose.yml",
+    "frontend/js/utils.js",
+    "frontend/js/app.js",
+    "frontend/js/pages/settings.js"
+  ],
+  "regression": {
+    "time": "2026-12-18 20:33–20:38 +08:00",
+    "command": "make release-check",
+    "exit": 0,
+    "summary": "424 passed, 11 deselected, 0 skipped, 253 warnings, source drift 0. Excluded system tests executed separately.",
+    "extra": "make context webdav 通过，314 项必需输入、37 项排除，隔离 rclone 预览、锁、合并、重复执行、字节和 SQLite/FTS 通过。"
+  },
+  "image": {
+    "time": "2026-12-18 20:32–20:36 +08:00",
+    "environment": "只读隔离副本，合成工作区，Docker Python 3.11.18 与 rclone 1.76.0，构建目标为过滤后的 src。",
+    "backend": "sha256:48c8ff4d171f34f603423028bbdc23b311335ec787a15dd2bcb4ce25c6bab8e7",
+    "sync": "sha256:7609a685f3314f9b1cd907c078dbd6095c43b85e87783f68a368e207b511b1be",
+    "commands": [
+      "docker build --network none --pull=false -q -t dailyworkrecords-sync:t017 -f src/docker/sync.Dockerfile src",
+      "docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp --tmpfs /var/log/rclone --tmpfs /data/worklog -i --entrypoint /bin/sh dailyworkrecords-sync:t017 < verify.sh",
+      "docker build --pull=false -t dailyworkrecords-backend:t017 -f src/backend/Dockerfile src"
+    ],
+    "exit": 0,
+    "summary": "临时 verify.sh 在无网络容器的回环地址运行实际 WebDAV。合成 28 个原有文件并新增 1 个，镜像骤降退出 6，无删除上传后共 29 个。定时上传修改后原版进入归档，原文件、既有归档和镜像基线未变。后端 pip check 及镜像内定向测试 17 passed，5 warnings。",
+    "tests": [
+      "tests/test_sync_and_milestones.py",
+      "tests/test_integrity_sync.py",
+      "tests/test_system_backup.py",
+      "tests/test_mixed_recovery.py",
+      "tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore"
+    ]
+  },
+  "browser": {
+    "time": "2026-12-18 20:34 +08:00",
+    "exit": 0,
+    "summary": "临时 ui.py 使用 tests/browser.py、FastAPI TestClient、独立工作区和状态文件夹具。Chrome 验证骤减与成功两种文案，点击状态标记打开设置中的同步模块。"
+  },
+  "live": {
+    "time": "2026-12-18 20:41 +08:00",
+    "test": "tests/test_system_e2e_live.py",
+    "sha256": "8994cfa3f7f6032f6a0d94017c57b5fe0551c325479198edd9fcb610e46788fd",
+    "command": "python -B -m pytest -p no:cacheprovider -q --tb=short /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes --junitxml /tmp/live.xml",
+    "environment": "独立容器组，候选后端，回环 rclone，外部模型由本地替身响应，仅 tmpfs 可写，测试代码只读。",
+    "exit": 0,
+    "summary": "11 passed, 0 failures, 0 errors, 0 skipped, 22 warnings. 临时组已回收。"
+  },
+  "deployment": {
+    "time": "2026-12-18 20:39–20:45 +08:00",
+    "environment": "本机 Compose，内置 WebDAV，SYNC_MODE=copy，间隔 300 秒，.env 原子替换并设为 0600。",
+    "before": "旧镜像基线与新工作区数量差触发 SOURCE_ANOMALOUS_SHRINK，退出 6。已核对挂载、差异、旧镜像与原库，创建加密备份并回读验真。",
+    "commands": [
+      "docker compose up -d --no-deps --no-build --pull never --force-recreate backend",
+      "docker compose up --no-start --no-deps --no-build --pull never --force-recreate sync",
+      "docker start 9b6ae2d1da7d",
+      "GET /api/v1/system/health",
+      "GET /api/v1/sync/status"
+    ],
+    "exit": 0,
+    "cycles": [
+      "20:40:19–20:40:20 success exit 0",
+      "20:45:21–20:45:22 success exit 0"
+    ],
+    "summary": "自然间隔 301 秒，手动触发 0，容器重启计数 0。首轮新增文件回读一致，第二轮远端总数稳定。两次核对旧文件、原镜像基线和归档摘要未变。严格数据一致性、前端三个静态脚本摘要、PDF 插件登录回读通过。",
+    "rollback": "未执行回退。保留 backend 600c513f3d06 与 sync 212cfa0fa6c1，旧同步镜像不支持 copy，不能直接回启。"
+  }
+}
