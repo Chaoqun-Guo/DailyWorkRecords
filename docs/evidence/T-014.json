@@ -1,0 +1,63 @@
+{
+  "task": "T-014",
+  "requirement": "R-09",
+  "criterion": "处理等待有界，失败可见可重试，中文文件生成下载及历史回读成功",
+  "implementation": "plugins/pdf-toolkit/frontend/index.js",
+  "test": "tests/test_pdf_toolkit_browser.py",
+  "run": {
+    "task": "T-014",
+    "time": "2026-12-18T11:08:05+08:00",
+    "status": "PASS",
+    "kind": "test",
+    "exit": 0,
+    "fingerprint": "05a61b83213704e23abd60b88922c935678ce39c62712d0e528bb628771c4eae",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "37d422f32d4d9c71674c89fdc0068ab9604a5b97b34c874e1d9e88048686b86a",
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_pdf_toolkit_browser.py --task T-014",
+    "summary": "4 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "隔离 Chrome、TestClient 与合成 PDF。故障注入模拟响应悬挂、非 JSON 和历史阻塞，缩短定时器验证。未使用用户原件，未确认具体生产触发条件。停止等待不会终止服务端任务。",
+  "review": "独立审查未发现阻断项，两项 P2 已修正并复测。补长中文名 UTF-8 上限、历史精简兼容断言。",
+  "gates": {
+    "G01": "PASS 4 个定向用例覆盖超时、重试、历史、中文产出",
+    "G02": "PASS 拒绝非 JSON 成功响应和空页码",
+    "G03": "PASS 继续使用插件上下文、原子写入及 FileResponse",
+    "G04": "PASS GET 与 upload 传递 signal，保留默认历史结构",
+    "G05": "PASS Chrome 调真实插件与 FastAPI，验证提取及排版",
+    "G06": "PASS 重新进入工具后历史可见，下载 PDF 可解析",
+    "G07": "PASS 损坏文件、页码空白或越界、超时和手动停止可恢复",
+    "G08": "PASS 历史 job_id 与下载及页内容一致",
+    "G09": "PASS 仅合成文件、临时配置，错误文本转义，鉴权回归",
+    "G10": "PASS 等待期间互斥，超时终止前端等待，不自动重发，忽略旧历史响应",
+    "G11": "PASS 绑定定向套件 4 通过，0 跳过",
+    "G12": "PASS 真实浏览器、API 与隔离文件系统联测",
+    "G13": "PASS 另外 21 项前端、SDK、插件、导入恢复回归通过",
+    "G14": "PASS 独立只读复核后补刷新按钮、保留上次结果并复测",
+    "G15": "PASS R-09、任务登记和变更说明已更新",
+    "G16": "PASS 绑定命令、环境、时间、指纹及代码提交可查",
+    "G17": "PASS 仅 10 个核准路径，独立实现提交可恢复",
+    "G18": "PASS 本项仅离线技术验收，发布由 T-015 追踪"
+  },
+  "implementationCommit": "6f552ec4a44d6fc9ec81d74c141acfd0f3bcb1dd",
+  "additional": [
+    "plugins/pdf-toolkit/backend/entry.py",
+    "frontend/js/plugin-loader.js",
+    "tests/pdf_toolkit.html",
+    "tests/browser.py"
+  ],
+  "before": {
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_pdf_toolkit_browser.py",
+    "exit": 1,
+    "summary": "4 failed: stuck processing, empty extraction, corrupt PDF, Unicode download"
+  },
+  "regression": {
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_pdf_and_image_plugins.py tests/test_plugin_crud_batch_filter_upgrades.py tests/test_plugin_sdk_integration.py tests/test_sidebar_plugin_management.py tests/test_frontend_smoke.py tests/test_import_recovery_browser.py",
+    "exit": 0,
+    "summary": "21 passed, 0 skipped"
+  }
+}
