@@ -45,6 +45,32 @@ export function register(uiCtx) {
     return `${(v / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  // Older hosts can ignore signal. Bound the whole wait, including JSON parsing.
+  async function withDeadline(request, { ms = 120000, message = "等待解析超时，请稍后重试", stopButton } = {}) {
+    const controller = new AbortController();
+    let timer;
+    const interrupted = new Promise((_, reject) => {
+      const stop = (reason) => {
+        reject(new Error(reason));
+        controller.abort();
+      };
+      timer = setTimeout(() => stop(message), ms);
+      if (stopButton) {
+        stopButton.classList.remove("hidden");
+        stopButton.onclick = () => stop("已停止等待。服务端可能仍在执行，请先刷新历史，确认结果后再重试。");
+      }
+    });
+    try {
+      return await Promise.race([request({ signal: controller.signal }), interrupted]);
+    } finally {
+      clearTimeout(timer);
+      if (stopButton) {
+        stopButton.classList.add("hidden");
+        stopButton.onclick = null;
+      }
+    }
+  }
+
   async function downloadWithAuth(url, filename) {
     const token = localStorage.getItem("worklog_access_token") || "";
     const resp = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
@@ -107,7 +133,9 @@ export function register(uiCtx) {
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
             <button type="button" class="btn btn-primary" id="pdf-run-btn">⚡ 开始处理</button>
             <button type="button" class="btn hidden" id="pdf-inspect-btn">🔍 解析页面与表单</button>
+            <button type="button" class="btn hidden" id="pdf-stop-btn">停止等待</button>
           </div>
+          <div id="pdf-run-status" role="status" style="font-size:13px;margin-top:8px"></div>
           <div id="pdf-inspect-stage"></div>
         </div>
 
@@ -129,6 +157,7 @@ export function register(uiCtx) {
             </h3>
             <div class="pdf-history-toolbar">
               <input id="pdf-hist-q" type="search" class="input" style="flex:1 1 130px" placeholder="搜索文件名/标题…" aria-label="搜索 PDF 历史" />
+              <button type="button" class="btn btn-sm" id="pdf-refresh-history-btn">刷新历史</button>
               <select id="pdf-hist-tool" class="select select-sm" style="width:auto" aria-label="按工具筛选">
                 <option value="">全部工具</option>
                 ${TOOLS.map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("")}
@@ -173,6 +202,26 @@ export function register(uiCtx) {
     const histSelAllEl = container.querySelector("#pdf-hist-sel-all");
     const histSelCountEl = container.querySelector("#pdf-hist-sel-count");
     const histBatchDelBtn = container.querySelector("#pdf-hist-batch-del");
+
+    const statusEl = container.querySelector("#pdf-run-status");
+    const waitForProcessing = (request) => withDeadline(request, {
+      message: "等待处理超时，服务端可能仍在执行。请先刷新历史，确认结果后再重试。",
+      stopButton: container.querySelector("#pdf-stop-btn"),
+    });
+    const upload = (path, data) => waitForProcessing((opts) => uiCtx.api.upload(path, data, opts));
+    const openPassword = () => optionsEl.querySelector("#pdf-open-pw, #pdf-dec-pw")?.value || "";
+
+    function setBusy(busy) {
+      runBtn.disabled = inspectBtn.disabled = busy;
+      for (const el of [catTabsEl, toolGridEl, dropWrapEl, optionsEl]) el.inert = busy;
+      if (busy) statusEl.textContent = "";
+    }
+
+    function showError(message) {
+      statusEl.textContent = message;
+      statusEl.style.color = "var(--color-danger)";
+      if (statusEl.isConnected) uiCtx.showToast(esc(message), "error");
+    }
 
     function paintCategoryAndTools() {
       catTabsEl.innerHTML = TOOL_CATEGORIES.map(
@@ -260,14 +309,17 @@ export function register(uiCtx) {
     }
 
     async function runInspectPdf() {
-      if (!selectedFiles.length) return uiCtx.showToast("请先选择 PDF 文件", "warning");
-      inspectBtn.disabled = true;
+      if (runBtn.disabled) return;
+      if (!selectedFiles.length) return showError("请先选择 PDF 文件");
+      setBusy(true);
       inspectBtn.textContent = "解析中…";
       try {
         const fd = new FormData();
         fd.append("file", selectedFiles[0]);
-        fd.append("password", container.querySelector("#pdf-open-pw")?.value || "");
-        const info = await uiCtx.api.upload("inspect", fd);
+        fd.append("password", openPassword());
+        const info = await upload("inspect", fd);
+        if (!inspectBtn.isConnected) return;
+        if (!info || !Array.isArray(info.pages)) throw new Error("解析响应不完整，请重试");
         inspectedInfo = info;
         viewerPage = 1;
         paintInspectStage();
@@ -284,9 +336,9 @@ export function register(uiCtx) {
           if (kEl) kEl.value = m.keywords || "";
         }
       } catch (err) {
-        uiCtx.showToast(err.message || "解析 PDF 失败", "error");
+        showError(err.message || "解析 PDF 失败");
       } finally {
-        inspectBtn.disabled = false;
+        setBusy(false);
         inspectBtn.textContent = "🔍 解析页面与表单";
       }
     }
@@ -301,8 +353,10 @@ export function register(uiCtx) {
         fd.append("file", selectedFiles[0]);
         fd.append("page", String(pnum));
         fd.append("dpi", "144");
-        fd.append("password", container.querySelector("#pdf-open-pw")?.value || "");
-        const res = await uiCtx.api.upload("render-page", fd);
+        fd.append("password", openPassword());
+        const res = await withDeadline((opts) => uiCtx.api.upload("render-page", fd, opts));
+        if (!stage.isConnected) return;
+        if (!res?.image_b64) throw new Error("页面响应不完整，请重试");
         viewerPage = res.page_num;
         stage.innerHTML = `<img src="${res.image_b64}" alt="第 ${viewerPage} 页" />`;
         const ind = container.querySelector("#pdf-viewer-ind");
@@ -437,6 +491,7 @@ export function register(uiCtx) {
     function paintWorkspaceForTool() {
       const tool = getTool();
       const cat = TOOL_CATEGORIES.find((c) => c.id === tool.cat);
+      statusEl.textContent = "";
       activeTitleEl.textContent = tool.title;
       activeCatBadge.textContent = cat?.label || tool.cat;
       inspectStageEl.innerHTML = "";
@@ -448,7 +503,7 @@ export function register(uiCtx) {
         dropHintEl.textContent = tool.multi
           ? tool.id === "images_to_pdf"
             ? "支持多选 PNG / JPG / WebP / GIF / BMP 图片，可上下调整顺序"
-            : "支持多选 PDF 文件，可在下方调整合并先后顺序"
+            : "合并至少需要 2 个 PDF 文件，可多次添加并调整顺序"
           : "选择或拖入单个 PDF 文件";
       }
       paintFileList();
@@ -765,14 +820,19 @@ export function register(uiCtx) {
       }
     }
 
+    let historyVersion = 0;
     async function refreshHistory() {
+      const version = ++historyVersion;
       try {
-        const qs = new URLSearchParams();
+        const qs = new URLSearchParams({ compact: "true" });
         if (histFilterQ) qs.set("q", histFilterQ);
         if (histFilterTool) qs.set("tool", histFilterTool);
-        const qStr = qs.toString();
-        const res = await uiCtx.api.get(qStr ? `history?${qStr}` : "history");
-        historyItems = res.items || [];
+        const res = await withDeadline(
+          (opts) => uiCtx.api.get(`history?${qs}`, opts), { ms: 15000, message: "加载处理历史超时，请稍后刷新" }
+        );
+        if (version !== historyVersion || !historyListEl.isConnected) return;
+        if (!Array.isArray(res?.items)) throw new Error("处理历史响应不完整");
+        historyItems = res.items;
         clearHistBtn.disabled = historyItems.length === 0 && !histFilterQ && !histFilterTool;
         if (!historyItems.length) {
           historyListEl.innerHTML = `<div style="font-size:12px;color:var(--color-text-muted)">${histFilterQ || histFilterTool ? "无匹配处理记录" : "暂无处理记录"}</div>`;
@@ -835,36 +895,40 @@ export function register(uiCtx) {
         });
         syncHistBatchUi();
       } catch (err) {
-        uiCtx.showToast(err.message || "加载处理历史失败", "error");
+        if (version === historyVersion && historyListEl.isConnected) {
+          uiCtx.showToast(esc(err.message || "加载处理历史失败"), "error");
+        }
       }
     }
 
     runBtn.onclick = async () => {
+      if (runBtn.disabled) return;
       const tool = getTool();
       if (tool.id === "inspect") return runInspectPdf();
-      if (!tool.noFile && !selectedFiles.length) return uiCtx.showToast("请先上传文件", "warning");
+      if (!tool.noFile && !selectedFiles.length) return showError("请先上传文件");
 
-      runBtn.disabled = true;
+      setBusy(true);
+      if (currentResult) resultBadgeEl.textContent = "上次结果";
       const origTxt = runBtn.textContent;
       runBtn.textContent = "处理中…";
       try {
         let res;
-        const pw = container.querySelector("#pdf-open-pw")?.value || "";
+        const pw = openPassword();
         if (tool.id === "text_to_pdf") {
           const content = container.querySelector("#pdf-t2p-content").value.trim();
           if (!content) throw new Error("请输入正文内容");
-          res = await uiCtx.api.post("convert/text-to-pdf", {
+          res = await waitForProcessing((opts) => uiCtx.api.post("convert/text-to-pdf", {
             title: container.querySelector("#pdf-t2p-title").value.trim() || "导出文档",
             content,
             is_html: container.querySelector("#pdf-t2p-is-html").checked,
             page_size: container.querySelector("#pdf-t2p-size").value,
-          });
+          }, opts));
         } else if (tool.id === "images_to_pdf") {
           const fd = new FormData();
           selectedFiles.forEach((f) => fd.append("files", f));
           fd.append("page_size", container.querySelector("#pdf-i2p-size").value);
           fd.append("margin_pt", container.querySelector("#pdf-i2p-margin").value || "18");
-          res = await uiCtx.api.upload("convert/images-to-pdf", fd);
+          res = await upload("convert/images-to-pdf", fd);
         } else if (["merge", "split", "extract", "delete_pages", "reorder_rotate", "nup"].includes(tool.id)) {
           if (tool.id === "merge" && selectedFiles.length < 2) throw new Error("合并 PDF 至少上传 2 个文件");
           const fd = new FormData();
@@ -886,7 +950,7 @@ export function register(uiCtx) {
             fd.append("landscape", container.querySelector("#pdf-nup-land").checked ? "true" : "false");
             fd.append("draw_border", container.querySelector("#pdf-nup-border").checked ? "true" : "false");
           }
-          res = await uiCtx.api.upload("organize", fd);
+          res = await upload("organize", fd);
         } else if (["page_numbers", "watermark", "header_footer", "crop", "color_transform", "fill_flatten", "sign"].includes(tool.id)) {
           const fd = new FormData();
           fd.append("action", tool.id);
@@ -932,7 +996,7 @@ export function register(uiCtx) {
             fd.append("x_pct", container.querySelector("#pdf-sign-x").value || "66");
             fd.append("y_pct", container.querySelector("#pdf-sign-y").value || "76");
           }
-          res = await uiCtx.api.upload("edit", fd);
+          res = await upload("edit", fd);
         } else if (["pdf_to_images", "pdf_to_md", "extract_images"].includes(tool.id)) {
           const fd = new FormData();
           fd.append("file", selectedFiles[0]);
@@ -947,17 +1011,13 @@ export function register(uiCtx) {
           } else {
             fd.append("mode", "extract_images");
           }
-          res = await uiCtx.api.upload("convert/from-pdf", fd);
+          res = await upload("convert/from-pdf", fd);
         } else {
           // security: compress, encrypt, decrypt, metadata
           const fd = new FormData();
           fd.append("action", tool.id);
           fd.append("file", selectedFiles[0]);
-          if (tool.id === "decrypt") {
-            fd.append("password", container.querySelector("#pdf-dec-pw").value);
-          } else {
-            fd.append("password", pw);
-          }
+          fd.append("password", pw);
           if (tool.id === "compress") {
             fd.append("level", container.querySelector("#pdf-comp-lvl").value);
           } else if (tool.id === "encrypt") {
@@ -972,45 +1032,52 @@ export function register(uiCtx) {
             fd.append("meta_keywords", container.querySelector("#pdf-meta-keywords").value);
             fd.append("clear_all", container.querySelector("#pdf-meta-clear").checked ? "true" : "false");
           }
-          res = await uiCtx.api.upload("security", fd);
+          res = await upload("security", fd);
         }
 
+        if (!runBtn.isConnected) return;
+        if (!res?.job_id || !res.filename || res.download_url !== `/api/v1/plugins/pdf-toolkit/files/${res.job_id}`) {
+          throw new Error("处理响应不完整，请先刷新处理历史，确认结果后再重试。");
+        }
         paintResult(res);
         uiCtx.showToast("处理完成", "success");
-        await refreshHistory();
+        void refreshHistory();
       } catch (err) {
-        uiCtx.showToast(err.message || "处理失败", "error");
+        showError(err.message || "处理失败");
       } finally {
-        if (runBtn.isConnected) {
-          runBtn.disabled = false;
-          runBtn.textContent = origTxt;
-        }
+        setBusy(false);
+        runBtn.textContent = origTxt;
       }
     };
 
     inspectBtn.onclick = runInspectPdf;
 
-    dropzoneEl.onclick = () => fileInputEl.click();
+    function addFiles(files) {
+      if (runBtn.disabled || !files.length) return;
+      selectedFiles = getTool().multi ? [...selectedFiles, ...files] : [files[0]];
+      inspectedInfo = null;
+      inspectStageEl.innerHTML = "";
+      statusEl.textContent = "";
+      if (activeToolId === "fill_flatten") paintFormInputs();
+      paintFileList();
+    }
+
+    dropzoneEl.onclick = (e) => {
+      if (e.target !== fileInputEl) fileInputEl.click();
+    };
     dropzoneEl.ondragover = (e) => { e.preventDefault(); dropzoneEl.classList.add("is-dragover"); };
     dropzoneEl.ondragleave = () => dropzoneEl.classList.remove("is-dragover");
     dropzoneEl.ondrop = (e) => {
       e.preventDefault();
       dropzoneEl.classList.remove("is-dragover");
-      const files = Array.from(e.dataTransfer?.files || []);
-      if (!files.length) return;
-      selectedFiles = getTool().multi ? [...selectedFiles, ...files] : [files[0]];
-      inspectedInfo = null;
-      paintFileList();
+      addFiles(Array.from(e.dataTransfer?.files || []));
     };
     fileInputEl.onchange = () => {
-      const files = Array.from(fileInputEl.files || []);
-      if (!files.length) return;
-      selectedFiles = getTool().multi ? [...selectedFiles, ...files] : [files[0]];
-      inspectedInfo = null;
+      addFiles(Array.from(fileInputEl.files || []));
       fileInputEl.value = "";
-      paintFileList();
     };
 
+    container.querySelector("#pdf-refresh-history-btn").onclick = refreshHistory;
     histQEl.oninput = () => {
       histFilterQ = histQEl.value.trim();
       refreshHistory();
@@ -1088,7 +1155,7 @@ export function register(uiCtx) {
     defaultHidden: true,
     render: async (el) => {
       try {
-        const res = await uiCtx.api.get("history");
+        const res = await withDeadline((opts) => uiCtx.api.get("history?compact=true", opts), { ms: 15000, message: "加载处理历史超时" });
         const items = res.items || [];
         el.innerHTML = `
           <div style="font-size:12.5px;color:var(--color-text-secondary);margin-bottom:8px">

@@ -2,17 +2,14 @@
 import io
 import os
 from pathlib import Path
-import shutil
-import subprocess
-import threading
 import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+
+from tests.browser import run_browser
 
 
 def test_browser_import_and_recovery(tmp_path, isolated_env, client, auth_headers):
     assert os.environ["WORKLOG_ENV"] == "test" and isolated_env["data"].is_relative_to(tmp_path)
-    browser = (shutil.which("chromium") or shutil.which("google-chrome")
-               or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     zipped = io.BytesIO()
     with zipfile.ZipFile(zipped, "w") as archive:
         archive.writestr("records/2026-12/browser.md", """---
@@ -61,23 +58,7 @@ Browser test
             self.end_headers()
             self.wfile.write(data)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        worker = threading.Thread(target=server.serve_forever)
-        worker.start()
-        try:
-            result = subprocess.run([
-                browser, "--headless", "--no-first-run", "--no-default-browser-check",
-                "--disable-background-networking", "--disable-sync", "--disable-component-update",
-                "--disable-extensions", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain",
-                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                f"--user-data-dir={tmp_path / 'browser'}", "--virtual-time-budget=12000", "--dump-dom",
-                f"http://127.0.0.1:{server.server_port}/",
-            ], capture_output=True, text=True, timeout=45)
-        finally:
-            server.shutdown()
-            worker.join()
-    assert result.returncode == 0, result.stderr[-300:]
-    assert 'data-result="passed"' in result.stdout, result.stdout[:350]
+    run_browser(tmp_path, Handler)
     assert (isolated_env["worklog"] / "records/2026-12/browser.md").is_file()
     channels = client.get("/api/v1/notifications/channels", headers=auth_headers).json()["data"]["items"]
     assert len(channels) == 1 and not channels[0]["is_enabled"]
