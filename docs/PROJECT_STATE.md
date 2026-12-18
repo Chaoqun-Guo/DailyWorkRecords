@@ -1,8 +1,8 @@
 # 项目状态与任务池
 
-当前 main 的运行代码为 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18），接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。接手时暂存及未跟踪为空，65 个未暂存 Markdown 删除（路径流 SHA-256 34354909f0940550edacd1c9ce39f7695d10c5b9b0a029cb2f54a749056b68cd）。仅重新编写用户指定的 AGENTS、CHANGELOG 和 DECISIONS 三个同名入口。其他删除归用户，勿暂存或恢复。干净检出会包含旧文档和旧技能，勿据此恢复旧流程。
+当前 main 的运行代码为 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18），接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。
 
-本地部署于 2026-12-18 15:35（北京时间）。backend 9e02b86e7247 / 镜像 600c513f3d06 healthy，库 v1，密钥只读，备份验真和数据一致性通过。原 webdav 与 sync 运行中，未替换。回退镜像为 dailyworkrecords-backend:pre-v2-30dd97144acf，原挂载插件源码见 1014ce8。回退需按运维手册另核库兼容性和恢复授权。最新发布证据见 T-015。保留空工作区的历史决定见 D03。最近工程验收按 T-001 证据查阅，不推定历史业务已签收。
+本地部署于 2026-12-18 15:35（北京时间）。backend 9e02b86e7247 / 镜像 600c513f3d06 healthy，库 v1，密钥只读，备份验真和数据一致性通过。原 webdav 与 sync 运行中，未替换。回退镜像为 dailyworkrecords-backend:pre-v2-30dd97144acf，原挂载插件源码见 1014ce8。回退需按运维手册另核库兼容性和恢复授权。最新发布证据见 T-015，后续实机验证见 T-016。保留空工作区的历史决定见 D03。最近工程验收按 T-001 证据查阅，不推定历史业务已签收。
 
 ## 唯一任务表
 
@@ -11,7 +11,7 @@
 |任务|需求|类型|级别|目标与原因|依赖|验收|技术|用户|生产|实现|测试|证据|剩余风险|下一步|必跑|
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 |T-001|R-01|MAINTENANCE|P0|重建自治工程体系，修复检查点对已删文件和固定分支的依赖|本地 Git、CLI、虚拟环境|V01–V10 可追溯，失败拒绝关闭，安全恢复并隔离回归|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|scripts/checkpoint.py|tests/test_engineering_gates.py|T-001.json|历史业务签收独立|本项停止，等待新授权|release|
-|T-002|R-08|RELEASE|P0|旧部署与候选不同，核对单进程、Secret、旧库、备份、同步窗口及实机兼容性（原 WM5-03）|发布授权及同版本隔离副本|升级和恢复演练后核对健康、业务与指纹|DEFERRED|NOT_REVIEWED|DEPLOYED|backend/app/cli/migrate.py|tests/test_system_e2e_live.py|NONE|本机升级见 T-015，完整实机写入套件未执行|仅在可丢弃且单独授权的实机目标补验|release|
+|T-002|R-08|RELEASE|P0|旧部署与候选不同，核对单进程、Secret、旧库、备份、同步窗口及实机兼容性（原 WM5-03）|发布授权及同版本隔离副本|升级和恢复演练后核对健康、业务与指纹|DEFERRED|NOT_REVIEWED|DEPLOYED|backend/app/cli/migrate.py|tests/test_system_e2e_live.py|NONE|升级见 T-015，隔离实机 11 项已补验见 T-016，外部模型使用替身|历史独立发布单不重复执行；真实外部服务效果未验|release|
 |T-003|R-09|AUDIT|P0|复核插件身份、数据库代理及外呼最小权限（TD-001～003），agent-companion 仍有固定管理员上下文|合成身份与网络替身|未授权操作被拒且正常授权可用|PENDING|NOT_REVIEWED|UNKNOWN|plugins/agent-companion/backend/entry.py|tests/test_plugin_sdk_integration.py|NONE|同进程权限边界|审计 manager.py 和实际调用链，补负例|release|
 |T-004|R-07|MAINTENANCE|P0|原 OFFSITE-01～03 缺独立灾备目标|资源及外传授权|接入、上传验真、异地恢复比对|DEFERRED|DEFERRED|NOT_DEPLOYED|backend/app/services/system_backup_service.py|tests/test_system_backup.py|NONE|同宿主失效|待独立介质及明确许可|release|
 |T-005|R-06|BUG|P1|MCP 更新任务调用 update_status，TaskService 定义 change_status（TD-009）|隔离任务和作用域|合法请求状态回读且越权拒绝|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/routers/mcp.py|tests/test_phase4_platform_upgrades.py|NONE|运行时异常，静态发现|补契约复现再修正|release|
@@ -25,5 +25,6 @@
 |T-013|R-08|AUDIT|P1|12 月 15 日中断期间服务重新启动且空目录数量变化，历史触发来源 UNKNOWN|可用的历史运维证据|区分健康探针与其他变更，核实中断期间触发来源|UNKNOWN|NOT_REVIEWED|UNKNOWN|docker-compose.yml|tests/test_live_safety.py|NONE|当前运行正常，旧事件未归因|后续按授权查历史事件，禁自动启停或同步|release|
 |T-014|R-09|BUG|P1|PDF 工具箱点击处理报错或长时间等待|插件请求、PyMuPDF、隔离浏览器|处理等待有界，失败可见可重试，中文文件生成下载及历史回读成功|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/pdf-toolkit/frontend/index.js|tests/test_pdf_toolkit_browser.py|T-014.json|超时后服务端可能仍在执行|本项停止，等待新授权|test|
 |T-015|R-01|RELEASE|P0|将 PDF 修复合入主分支并提交、推送、发布和本地部署|T-014、T-002、远端、备份及兼容性|完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证|CLOSED|NOT_REVIEWED|DEPLOYED|scripts/quality.py|tests/test_system_backup.py|T-015.json|插件仍直挂，后续改动须隔离；回退须核库版本|本项停止，等待新授权|release|
+|T-016|R-01|MAINTENANCE|P1|提交既有 62 项历史 Markdown 删除并完成实机测试|main、origin、本机隔离容器及实机护栏|远端删除集完全相同，保留历史，11 项实机套件隔离运行，复核在用服务|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/PROJECT_STATE.md|tests/test_live_safety.py|T-016.json|实机写入仅限独立目标|本项停止，等待新授权|test|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

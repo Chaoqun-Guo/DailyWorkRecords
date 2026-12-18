@@ -2,6 +2,10 @@
 
 按交付记录，发布后补版本、日期、提交和回退目标。历史变更见 `git log --oneline e98638b`，原记录可用 `git show e98638b:CHANGELOG.md` 查阅。
 
+## 未发布
+
+- 2026-12-18 · T-016 在 834eb47 记录用户已删除的 62 项旧工程文档和技能。历史保留在 Git，现行四个项目技能不变，应用代码未改动。
+
 ## [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0) · 2026-12-18
 
 - T-015 将 b96eadb 发布至 GitHub 并部署到本机。通知表升级至 v1，备份与恢复演练、服务健康和数据一致性通过。部署与回退依据见[项目状态](docs/PROJECT_STATE.md)和[验收证据](docs/evidence/T-015.json)。旧库升级和回退须先查[运维手册](docs/部署与运维手册.md)。

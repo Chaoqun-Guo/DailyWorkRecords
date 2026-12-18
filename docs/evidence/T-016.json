@@ -1,0 +1,58 @@
+{
+  "task": "T-016",
+  "requirement": "R-01",
+  "criterion": "远端删除集完全相同，保留历史，11 项实机套件隔离运行，复核在用服务",
+  "implementation": "docs/PROJECT_STATE.md",
+  "test": "tests/test_live_safety.py",
+  "run": {
+    "task": "T-016",
+    "time": "2026-12-18T15:46:09+08:00",
+    "status": "PASS",
+    "kind": "test",
+    "exit": 0,
+    "fingerprint": "4a56ee9e8ca0f05c273544d70bdf107f628442aa8c310336a2dc9b0fa346079d",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "c7a4178eb74e73722cd09771c7db37a1c4754ca86d0d386fe2fb506c39b29bb8",
+    "command": ".venv/bin/python -IB scripts/quality.py test tests/test_live_safety.py --task T-016",
+    "summary": "16 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "run 仅代表离线安全护栏。live 单独记录未修改的实机套件。真实 rclone，独立后端，模型调用由本地 HTTP 替身响应；没有验证外部模型效果、现用 WebDAV 写入或定时推送。现用环境仅验证健康、登录、配置脱敏、资源、PDF 历史及一致性。",
+  "review": "独立复核删除前后路径和 Git 类型，核对只读挂载、无外网和测试组清理。最初临时脚本因内核未启用隧道设备在测试前中止。改用接口启用标志、路由和 IPv6 地址交叉核验，仅回环启用。无修改或跳过原用例。",
+  "gates": {
+    "G01": "PASS 已核对 62 项删除，先推送后运行 11 项实机套件",
+    "G02": "PASS 提交仅 D 类型 Markdown，未改应用代码或测试",
+    "G03": "PASS AGENTS 和四个 dwr 技能保留，项目入口 trace 通过",
+    "G04": "PASS 现用页面及插件资源 200，PDF 两端摘要与发行版一致",
+    "G05": "PASS Docker HTTP 实测登录、业务全流程、插件及 PDF 提取",
+    "G06": "PASS 隔离 WebDAV 合并、检索、清理，PDF 回读及下载内容正确",
+    "G07": "PASS 损坏 PDF、空页码和超范围拒绝，重试成功",
+    "G08": "PASS 隔离与现用服务严格一致性均通过，WebDAV 探针清理完成",
+    "G09": "PASS 无宿主端口，隔离内存存储和合成凭据，现用服务仅登录和读取",
+    "G10": "PASS 单独同步目标、排他锁验证及清理，未启用并行同步写入者",
+    "G11": "PASS 16 项实机护栏绑定通过，另有 11 项实机用例通过",
+    "G12": "PASS 同版本后端、rclone 实机容器联测，外部模型为接口替身",
+    "G13": "PASS 与 v2.0.0 对比，应用、脚本和测试无差异；实机 0 跳过",
+    "G14": "PASS 独立轮次反查 Git 删除集、部署摘要、隔离边界和测试退出状态",
+    "G15": "PASS 状态及变更说明已更新，历史可从 eb762f3 追溯",
+    "G16": "PASS 见 run 和 live，区分离线护栏、独立实例和现用服务",
+    "G17": "PASS 远端 main 与 834eb47 对齐，未强推，保留历史",
+    "G18": "PASS 未重建生产服务，未对现用数据执行实机写入套件"
+  },
+  "implementationCommit": "834eb473b0a0bd969a047dc5527ddf1ac997bf23",
+  "deletedPathsSha256": "1780c06d28825a998f020d4e63caad0d8059ce92353885b622b1f9b9dc3cc9f8",
+  "live": {
+    "time": "2026-12-18 15:44 至 15:45 +08:00",
+    "test": "tests/test_system_e2e_live.py",
+    "sha256": "8994cfa3f7f6032f6a0d94017c57b5fe0551c325479198edd9fcb610e46788fd",
+    "command": "python -B -m pytest -p no:cacheprovider -q --tb=short /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes --junitxml /tmp/live.xml",
+    "environment": "Docker backend 600c513f3d06，rclone 8bced3de42b4，network_mode none，共用隔离回环；测试代码只读，工作区使用 tmpfs",
+    "exit": 0,
+    "summary": "11 passed, 0 failures, 0 errors, 0 skipped, 22 warnings",
+    "supplement": "隔离 PDF HTTP 测试、现用后端只读核验和清理退出码均为 0。现用 backend healthy，sync 和 webdav running。"
+  }
+}
