@@ -1,8 +1,8 @@
 # 项目状态与任务池
 
-本机 main 在公开版 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18）上增加同步修复 c0134a5（T-017，未推送）。接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。
+本机 main 在公开版 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18）上增加同步修复 c0134a5（T-017，未推送）。接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。原始需求和增量附录已按编号并入[统一需求](REQUIREMENTS.md)，后续变更按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机于 2026-12-18 20:40（北京时间）更新 backend e7e9fa741f69 / 镜像 48c8ff4d171f 与 sync 9b6ae2d1da7d / 镜像 7609a685f331。内置 WebDAV 保持原容器，明确使用 copy 每 300 秒上传，不传播删除、不自动拉取。库 v1 未迁移，密钥只读，加密恢复点已验真。后端回退目标为 dailyworkrecords-backend:v2.0.0（600c513f3d06），旧同步镜像不识别 copy，禁止直接回启。回退须核兼容性并另获授权。历史发布见 T-015，后续实机验证见 T-016。保留空工作区的历史决定见 D03。工程验收见 T-001，不推定历史业务已签收。
+本机于 2026-12-18 20:40（北京时间）更新 backend e7e9fa741f69 / 镜像 48c8ff4d171f 与 sync 9b6ae2d1da7d / 镜像 7609a685f331。内置 WebDAV 保持原容器，明确使用 copy 每 300 秒上传，不传播删除、不自动拉取。库 v1 未迁移，密钥只读，加密恢复点已验真。后端回退目标为 dailyworkrecords-backend:v2.0.0（600c513f3d06），旧同步镜像不识别 copy，禁止直接回启。回退须核兼容性并另获授权。历史发布见 T-015，后续实机验证见 T-016。保留空工作区和后续启用无删除上传的决定见 D03、D06。工程验收见 T-001，不推定历史业务已签收。
 
 ## 唯一任务表
 
@@ -27,5 +27,6 @@
 |T-015|R-01|RELEASE|P0|将 PDF 修复合入主分支并提交、推送、发布和本地部署|T-014、T-002、远端、备份及兼容性|完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证|CLOSED|NOT_REVIEWED|DEPLOYED|scripts/quality.py|tests/test_system_backup.py|T-015.json|插件仍直挂，后续改动须隔离；回退须核库版本|本项停止，等待新授权|release|
 |T-016|R-01|MAINTENANCE|P1|提交既有 62 项历史 Markdown 删除并完成实机测试|main、origin、本机隔离容器及实机护栏|远端删除集完全相同，保留历史，11 项实机套件隔离运行，复核在用服务|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/PROJECT_STATE.md|tests/test_live_safety.py|T-016.json|实机写入仅限独立目标|本项停止，等待新授权|test|
 |T-017|R-08|BUG|P1|清空后新工作区触发旧文件数骤降保护，自动同步中止|同步脚本、rclone、Compose 与状态接口|新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期|CLOSED|NOT_REVIEWED|DEPLOYED|sync/sync.sh|tests/test_sync_safety.py|T-017.json|copy 保留远端独有文件，切回镜像须另审删除清单|本项停止，等待新授权|test|
+|T-018|R-01|MAINTENANCE|P1|历史需求分散、手册缺漏，按代码统一并约束后续同步|源码、清单、历史规格及回执|需求合并可追溯，操作与契约经核对，文档遗漏可拦截|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|docs/REQUIREMENTS.md|tests/test_engineering_gates.py|NONE|外部服务与历史签收不推定|回归、验收与本地提交|test|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

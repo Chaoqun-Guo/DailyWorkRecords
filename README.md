@@ -1,14 +1,17 @@
 # DailyWorkRecords · 个人工作记录与知识管理系统
 
-本地优先、面向单用户的工作台。以 Markdown 记录工作，关联任务、项目和问题，整理为知识与报告。FastAPI 提供 API 与原生 JS 页面，SQLite 保存索引和业务元数据。插件清单在 `plugins/*/plugin.json`，其中包含较早手册未覆盖的扩展。
+个人工作台。把随手记录关联到任务、项目和问题，再整理成知识或报告。Markdown 保存正文，SQLite 同时保存索引和不可从正文恢复的业务信息。核心记录、查询和规则报告可以在本地使用。模型、外部采集、通知、插件外联与 WebDAV 依配置工作。
 
-使用见[用户手册](docs/用户使用手册.md)。在这个混合工作区先运行 `make doctor`，再用 `make dev` 启动临时开发副本。请勿在仓库根直接启动应用、pytest 或 Compose 服务。完整离线检查用 `make release-check`，不会发布。
-
-|要做的事|入口|
+|现在要做什么|从这里开始|
 |---|---|
-|给 Codex 提需求、继续任务|[长期指令](AGENTS.md) · [项目状态与任务池](docs/PROJECT_STATE.md)|
-|查功能和设计依据|[有效需求](docs/REQUIREMENTS.md) · [实际架构](docs/ARCHITECTURE.md) · [决策](docs/DECISIONS.md)|
-|开发与验收|[开发流程](docs/DEVELOPMENT.md) · [质量标准](docs/QUALITY.md) · [插件 SDK 示例](docs/开发与插件SDK手册.md)|
-|部署、迁移、恢复|[运维手册](docs/部署与运维手册.md) · [变更记录](CHANGELOG.md)|
+|第一次登录、记一条工作、生成日报|[用户使用手册](docs/用户使用手册.md)|
+|查插件入口、PDF 处理或同步提示|[应用中心与插件速查](docs/用户使用手册.md#应用中心与插件速查) · [同步与备份](docs/用户使用手册.md#同步备份与危险操作)|
+|查产品范围、原需求及后续扩展|[合并需求文档](docs/REQUIREMENTS.md) · [任务、缺口和部署状态](docs/PROJECT_STATE.md)|
+|理解存储、接口、权限、并发和恢复|[系统架构与设计](docs/ARCHITECTURE.md) · [长期决策](docs/DECISIONS.md)|
+|开发功能或插件|[开发与插件 SDK 手册](docs/开发与插件SDK手册.md) · [自主开发流程](docs/DEVELOPMENT.md) · [质量与验收](docs/QUALITY.md)|
+|安装、发布、迁移、排障或回滚|[部署与运维手册](docs/部署与运维手册.md) · [变更记录](CHANGELOG.md)|
+|交给 Codex 开发或从断点继续|[长期工程指令](AGENTS.md) · [文档联动规则](docs/DEVELOPMENT.md#doc-sync)|
 
-保留的 V2.x 规格、[旧设计](docs/系统架构与设计文档.md)与旧手册示例用于历史对照。实际状态以当前入口、源码和可复验证据为准。历史计划不授权执行。
+开发者在准备好依赖的独立检出中运行 `make doctor` 和 `make trace`，再用 `make dev` 启动临时副本。`make release-check` 运行离线发布检查，不会部署。当前工作区可能挂载真实数据与插件，禁止直接在仓库根运行 pytest、启动业务服务或进行覆盖式导入。
+
+**备份请同时保护原库与文件。** 内容 ZIP、同步副本和索引重建都不能替代完整、已验真的系统备份。

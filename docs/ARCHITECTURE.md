@@ -1,30 +1,133 @@
-# 实际架构
+# 系统架构与设计文档
 
-代码基线见[项目状态](PROJECT_STATE.md)。下图描述仓库候选。部署中的镜像需单独核对。
+本文描述仓库中的实现。运行中的镜像、数据库版本和补丁见[项目状态](PROJECT_STATE.md)，长期取舍见[决策](DECISIONS.md)。系统面向单用户。网页、API 和业务调度共享一个后端进程，同步另有进程。不要在同一工作区横向扩展多个写入者。
+
+## 运行拓扑与信任边界
 
 ```mermaid
-flowchart TD
-  UI[原生 ES 模块 / Hash 路由] --> API[FastAPI 单 worker /api/v1]
-  Ext[采集与 MCP 客户端] --> API
-  API --> S[业务服务和维护门控]
-  Timer[进程内调度] --> S
-  Timer --> P[PluginManager / PluginContext]
-  API --> P
+flowchart LR
+  U[浏览器与同源插件] -->|静态文件和 HTTP| A[FastAPI 单 Worker]
+  X[采集工具与 MCP] -->|受限令牌| A
+  V[分享访客] -->|分享码与可选口令| A
+  A --> G[鉴权与维护门控]
+  G --> S[服务与仓储]
+  T[进程内调度器] --> G
+  G --> P[PluginManager]
   P --> S
-  P --> PD[data/plugins 与 custom_plugins]
-  S --> Repo[repositories]
-  Repo --> DB[(SQLite WAL / FTS5)]
-  Repo --> FS[worklog 正文和附件]
-  S --> B[data/backups 与事务日志]
-  FS -->|只读挂载| R[sync 容器]
-  R -->|rclone 上行| DAV[配置的 WebDAV]
-  DAV -->|后端预览与拉取| S
+  P --> D[插件数据与配置]
+  S --> W[worklog 正文与附件]
+  S --> B[(SQLite WAL)]
+  S --> J[撤销记录与备份]
+  W -->|只读| R[sync 容器]
+  R -->|定时或手动上行| DAV[内置或外部 WebDAV]
+  DAV -->|显式预览与拉取| S
+  S --> E[可选模型与通知服务]
 ```
 
-- `backend/app/main.py` 创建应用，检查单 Worker，启动前处理恢复，挂载静态站点、插件与 20 组核心 router（含公开分享）。请求 ID 串联 JSON 日志，维护或恢复锁限制写入和插件访问。调度循环驱动通知、自动备份及插件，不另设队列。健康入口 `GET /api/v1/system/health`，运行日志由 config.py 轮转，sync 独立写日志和 manifest。无据可确认独立监控平台。
-- `frontend/js/app.js`、router.js、state.js 和 pages 负责登录、首页、笔记、任务、项目、问题、报告、知识、搜索、设置、应用和分享。api.js 发请求，markdown-editor.js 编辑，import-recovery.js 管理恢复交互。无打包步骤。静态页面守卫只用于导航。后端 auth.py 使用管理员 JWT 与版本、受限 Token，公开分享由独立路由控制。配置见 config.Settings，读环境及当前目录 .env，管理设置另存 app_config。
-- `routers` 组织 system/auth、实体 CRUD、dashboard/search、attachments/trash、tokens/ingest/mcp、notifications、shares、plugins、backup/sync。schemas 校验，services 编排，repositories 访问 SQLite 或 Markdown；以具体装饰器、异常处理及实际响应为准。外部推送、模型、网络插件和同步是独立信任边界。
-- `database.py` 定义 schema v1，外键和 busy_timeout，记录、任务、问题、知识、报告五类 FTS5 表。项目关联任务、问题、记录及里程碑，记录关联版本、附件、标签和链接，知识也有标签，报告持有路径。Markdown 正文及 Frontmatter 依实体 ID 回读，SQLite 还保存令牌、配置、分享、通知、同步和不可推导元数据。FTS 建表不证明查询使用 MATCH。
-- 数据库连接代理约束读写和生命周期。file_batch 在文件撤销和 SQLite 提交之间协调，附件、ZIP 导入、插件安装另有事务协议。不能假定任意文件写入随 SQL 自动回滚。启动遇旧通知结构需显式迁移，恢复证明不足保持冻结。内容 ZIP 和 PBKDF2 / AES-256-GCM 系统包覆盖不同，见[运维](部署与运维手册.md)。
-- `plugins/*/plugin.json` 声明内置插件，data/custom_plugins 提供自定义插件，manager.py 管理发现、权限、加密配置、路由和调度。sdk.py 暴露 PluginContext 和事件，plugin-loader.js 加载页面、挂件和动作。安装与运行保护见 install_tx.py。插件为同进程 Python 和同源 JS，权限代理不提供 OS 沙箱。只安装可信代码。逐项清单以清单文件为准，接口示例见[SDK 手册](开发与插件SDK手册.md)。
-- Compose 中 backend 构建自 Python 3.11-slim，挂载 worklog、data、只读 plugins 和单独备份 Secret。sync 只读源目录并共享 data/logs，校验挂载、源规模、删除比例和锁，远端归档位于 .sync/archive。镜像与无删除上传的成功计数按模式隔离，具体切换条件见运维手册。内置 webdav 基于 rclone，挂载 data/webdav。实际目标由配置决定，同机存储不构成异地灾备。
+[Compose](../docker-compose.yml) 将后端、同步和内置 WebDAV 分开。后端 Python 3.11、FastAPI、Pydantic、SQLite，前端使用原生 ES 模块。浏览器不持有数据库连接。插件后端与宿主处于同一解释器，插件前端能访问同源资源。声明权限只约束受控入口。外部模型、订阅、工单、消息和同步端点均会跨越本机边界。
+
+## 启动与并发
+
+1. [main.py](../backend/app/main.py) 创建应用。Settings 从环境及当前目录配置取值，检查根目录、测试环境与路径关系。启动检查单 Worker，再处理导入、附件和待完成的文件事务。前一层冻结后不继续启动业务。
+2. 可写时检查库结构，创建所需目录，初始化表、认证与模型配置，装载插件，再启动调度循环。库状态由 [database.py](../backend/app/database.py) 的结构判断和 `user_version` 共同决定。旧结构需显式迁移。
+3. 中间件管理请求标识和写门控。恢复锁期间，API 非 GET 请求仅放行登录与专用解锁路径，插件 API 也受限。仍要经过路由自己的权限检查。维护中不能靠另开进程绕开锁。
+4. 进程内循环每轮先等待 30 秒，再检查通知、计划备份和插件作业。执行时间影响下一轮，进程停止期间没有独立队列保证补发。sync 的间隔、进程与日志单独配置。
+5. SQLite 开启 WAL、外键与 5000 ms busy timeout。连接代理限制关闭后的操作。读使用 `db.read_conn()`，写使用服务已有事务。维护门控、SQLite 事务、文件撤销和同步锁各保护不同资源。
+
+## 一条记录如何落地
+
+```mermaid
+sequenceDiagram
+  participant UI as 记录页
+  participant API as records 路由
+  participant S as RecordService
+  participant F as FileBatch
+  participant DB as SQLite
+  UI->>API: POST /api/v1/records
+  API->>S: RecordCreate
+  S->>F: 暂存 Frontmatter 与正文
+  S->>DB: 事务内登记记录、标签、附件、双链与 FTS
+  F->>F: 写撤销副本和标记，校验前像，替换后回读
+  F->>DB: 写入同事务提交凭据
+  DB-->>S: 提交结果
+  S-->>UI: 经路由返回记录
+  UI->>API: 按 ID 重新查询
+```
+
+[RecordService](../backend/app/services/record_service.py) 生成 UUID，将业务日期与创建时间分开。显式 status 优先，否则按 source 或 type 判断收件箱。标题、归属、时间等元数据与正文一同序列化，正文中的标签、附件引用和双链参与索引。更新时同时核对路径迁移、版本与旧引用释放。
+
+[FileBatch](../backend/app/services/file_batch.py) 记录修改前后摘要和事务号。恢复时对照 `data/logs/files-pending.json`、`data/file_undo` 与 app_config 的提交凭据，决定核验提交结果或撤销。文件已被并发修改时拒绝覆盖，无法证明一致时冻结。附件、内容导入、插件安装各有不同日志与补偿逻辑，不能期待 SQL 回滚自动撤销任意磁盘写入。
+
+## 数据模型与权威来源
+
+|范围|持久化关系|排查重点|
+|---|---|---|
+|正文|worklog 下 inbox/ID.md 或 records/业务日期/ID.md，另有 tasks、projects、problems、reports、knowledge 等实体文件|按表内 file_path 核对正文和 Frontmatter，不能由标题猜路径|
+|记录关系|records、record_versions、record_relations、record_tags、tags、attachments|附件实体与原名、时间、归属分别验真。版本和回收站也占空间|
+|执行|projects 与 tasks、milestones、problems、records 关联|状态时间、里程碑来源、归档和删除语义按实体处理|
+|知识与报告|knowledge_articles、knowledge_tags、wikilinks、report_metadata|双链目标、报告时期、项目归属和版本不能仅靠全文检索还原|
+|检索|records、tasks、problems、knowledge、reports 对应五张 FTS5 虚表|[搜索仓储](../backend/app/repositories/search_repo.py) 的 LIKE 候选有上限。向量和混合排序不能保证找回候选外数据|
+|控制信息|app_config、api_tokens、share_links、sync_status、notification_channels、notification_logs|配置、认证版本、凭证摘要、加密值和历史投递需要原库。日志并非完整数据库副本|
+|扩展|plugins 为内置源码，data/custom_plugins 为安装代码，data/plugins 为私有数据|按 ID 核对清单、设置、数据、挂载及代码版本|
+|备份与同步|data/backups、data/logs、内置服务 data/webdav|内容 ZIP、加密系统包、远端工作副本与归档各有用途，不能互换|
+
+### 关系与删除语义
+
+以下为核心外键的子集。数据库级删除规则仅在实际删除行时触发，归档、软删除和跨文件清理由服务单独处理。
+
+```mermaid
+erDiagram
+  projects |o--o{ tasks : groups
+  projects |o--o{ problems : tracks
+  projects |o--o{ records : contains
+  projects ||--o{ milestones : owns
+  projects |o--o{ report_metadata : scopes
+  tasks |o--o{ records : relates
+  problems |o--o{ records : explains
+  records |o--o{ attachments : binds
+  records ||--o{ record_tags : tagged
+  tags ||--o{ record_tags : labels
+```
+
+- 项目物理删除时里程碑级联删除，任务、问题、记录、报告的 project_id 置空。删除任务或问题也会将记录上的对应引用置空。观察数据库之外，还需核对 Frontmatter、搜索项和页面关联。
+- 记录物理删除时关联表级联，附件的 record_id 置空。仅凭外键不能判定附件字节是否保留。附件落盘以日期和 ID 命名，下载名另从库内取得。
+- record_versions 同时覆盖 record、report、knowledge，以 entity_type、record_id 和 version_number 联合唯一。不能只按 record_id 判断版本归属。
+
+### 从搜索词到结果列表
+
+[SearchService](../backend/app/services/search_service.py) 按 types、tags、项目与时间组织过滤。fts 模式由 SQL 在标题与索引列上做 LIKE，每类候选上限 100。[本地向量服务](../backend/app/services/vector_search_service.py) 将内容分词，按 TF-IDF 相似度返回候选。hybrid 按实体类型与 ID 合并两个序列，使用加权倒数排名融合，再按分值、更新时间排序和分页。总数反映候选集，不能用于整库盘点。索引重建期间服务拒绝查询。问答入口另在 knowledge/rag-ask，需要区分检索材料和模型生成内容。
+
+## 浏览器、协议与接口索引
+
+[app.js](../frontend/js/app.js) 注册核心页面，[router.js](../frontend/js/router.js) 将 Hash 分为 route、param 和 URLSearchParams。页面使用 state.js 的共享查询数据。插件加载器合并导航、挂件、实体动作与偏好。Service Worker 的资源缓存不能保证断网写入。登录跳转只负责导航，权限由服务端执行。
+
+[api.js](../frontend/js/api.js) 在请求路径前添加 `/api/v1`，普通成功体含 code、message、data、request_id，调用者取得 data。分页含 items、total、page、page_size、total_pages。错误分支检查 HTTP 状态、业务码及 detail。下载、公开分享和 MCP 应分别核对各自协议。下表按 `backend/app/routers` 文件名列出职责，参数与返回以对应装饰器和 `backend/app/schemas` 为准。
+
+|模块|接口与职责|
+|---|---|
+|system|/system/health、config、integrity-check、recovery、initialize、llm-config 与 /auth 下的登录、注销、校验和改密|
+|dashboard|统计、首页聚合与 layout 布局|
+|records|记录、inbox、batch、分类、版本、回滚和关联|
+|attachments|上传、按 ID 取文件、删除|
+|tasks|任务、today、overdue、history 和状态 PATCH|
+|projects|项目、任务、记录、时间线、里程碑、知识关联、归档、阶段总结写入|
+|problems|排查、状态 PATCH、相关记录、ai-suggest|
+|reports|日、周、月、项目生成，版本、回滚、导出、ai-polish|
+|knowledge|文章、标签、图谱、反向引用、联想、模型辅助及 rag-ask|
+|search|跨实体检索、过滤与排序|
+|trash|跨实体恢复与永久删除。列表查询在 records/trash|
+|tokens|采集和工具令牌的签发、撤销与清理|
+|ingest|inbox、clip、bot-webhook 等外部入口|
+|mcp|POST /mcp 处理工具协议，写工具另核作用域。任务状态工具缺口见任务表|
+|shares|/shares 管理分享和批处理，/public/shares 按码访问、验证口令|
+|notifications|渠道、测试、计划、手动触发及日志|
+|plugins|清单、排序及偏好、启停、配置、ZIP 安装、调度和动态扩展|
+|sync|状态、请求上行、连接检测、日志、差异、拉取与冲突处理|
+|backup|内容导入导出、快照计划、索引维护及系统包创建、验真、下载|
+
+## 身份、同步与故障边界
+
+- [auth.py](../backend/app/auth.py) 初始化管理员验证信息，JWT 使用 HS256 和版本检查，有效期七天。改密后检查旧会话失效。外部 Token 按摘要、有效期和作用域检查，受限入口也可接受管理员 JWT 的完整权限，采集令牌不能反向访问管理员接口。分享口令仅适用于指定分享。
+- [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](开发与插件SDK手册.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
+- [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
+- 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](部署与运维手册.md)。

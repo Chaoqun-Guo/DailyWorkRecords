@@ -19,7 +19,9 @@ DEST = ROOT / "docs/.checkpoint.json"
 STATES = "PENDING IN_PROGRESS IMPLEMENTED_UNVERIFIED VERIFICATION_FAILED VERIFIED BLOCKED DEFERRED UNKNOWN CLOSED".split()
 TYPES = "FEATURE ENHANCEMENT BUG REFACTOR SECURITY PERFORMANCE TECH_DEBT MAINTENANCE RELEASE AUDIT".split()
 SKILLS = ("development", "maintenance", "verification", "release")
-DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
+REDIRECTS = {"docs/个人工作记录与知识管理系统需求文档.md", "docs/需求文档增量附录（V2.1~V2.2）.md",
+             "docs/系统架构与设计文档.md"}
+DOCS = [*sorted(REDIRECTS), "docs/用户使用手册.md", "docs/开发与插件SDK手册.md","README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
         *("docs/" + name + ".md" for name in ("REQUIREMENTS", "ARCHITECTURE", "DECISIONS",
                                              "DEVELOPMENT", "QUALITY", "部署与运维手册")),
         *(".agents/skills/dwr-" + name + "/SKILL.md" for name in SKILLS)]
@@ -107,6 +109,8 @@ def rows(filename, prefix, count):
     for line in local("docs/" + filename + ".md").read_text().splitlines():
         if not line.startswith("|") or line.startswith(("|---", "|任务|", "|需求|")):
             continue
+        if prefix == "R" and re.match(r"^\|(?:编号|[FN]-[0-9]+)\|", line):
+            continue
         fields = [x.strip() for x in line.strip("|").split("|")]
         key = fields[0]
         require(re.fullmatch(prefix + r"-[0-9]+", key) and key not in result and
@@ -192,6 +196,86 @@ def fresh(tid, evidence):
             "Stale evidence: re-run verification")
 
 
+def check_catalog(requirements, manual, architecture, plugins, pages, routers, variables, previous=""):
+    """Check maintained inventories, not arbitrary Markdown examples or runtime data."""
+    for prefix, minimum in (("F", 164), ("N", 18)):
+        ids = re.findall(rf"^\|{prefix}-(\d+)\|", requirements, re.M)
+        prior = set(re.findall(rf"^\|{prefix}-(\d+)\|", previous, re.M))
+        require(len(set(map(int, ids))) == len(ids) and prior.issubset(ids)
+                and all(f"{n:02}" in ids for n in range(1, minimum + 1)),
+                f"Missing or duplicate {prefix} requirement")
+    entries = re.findall(r"^\|F-\d+\|`([a-z0-9-]+)`\|([^|]+)\|", requirements, re.M)
+    require(len(entries) == len(plugins) and dict(entries) == plugins, "Plugin catalog drift")
+    for page in pages:
+        require(re.search(rf"`#/{re.escape(page)}(?:`|/|[?])", manual), f"Undocumented UI route: {page}")
+    for module in routers:
+        require(f"|{module}|" in architecture, f"Undocumented router: {module}")
+    require(not variables, "Missing operations settings: " + ", ".join(sorted(variables)))
+
+
+def documentation_trace():
+    def read(name):
+        return local(name).read_text(encoding="utf-8")
+
+    plugins = {}
+    pages = set()
+
+    def routes(path):
+        pages.update(re.findall(r"""\bregisterRoute\(\s*["']([^"']+)["']""", read(path)))
+
+    routes("frontend/js/app.js")
+    manifests = git("ls-files", "-co", "--exclude-standard", "-z", "--", "plugins/*/plugin.json")
+    for path in filter(None, manifests.split("\0")):
+        if not re.fullmatch(r"plugins/[a-z0-9-]+/plugin\.json", path):
+            continue
+        info = json.loads(read(path))
+        pid = Path(path).parent.name
+        require(info["id"] == pid, "Manifest ID differs from directory")
+        plugins[pid] = info["name"]
+        entry = (info.get("frontend") or {}).get("entry")
+        if entry:
+            require(not Path(entry).is_absolute(), "Invalid frontend entry")
+            routes(f"plugins/{pid}/{entry}")
+
+    routers = {p.stem for p in (ROOT / "backend/app/routers").glob("*.py") if p.name != "__init__.py"}
+    settings = set(re.findall(r'alias="([A-Z_0-9]+)"', read("backend/app/config.py")))
+    settings.update(re.findall(r"\$\{([A-Z_0-9]+)", read("docker-compose.yml")))
+    settings.discard("HOME")
+    documented = set(re.findall(r"\b[A-Z_0-9]+\b", read("docs/部署与运维手册.md")))
+    check_catalog(read("docs/REQUIREMENTS.md"), read("docs/用户使用手册.md"),
+                  read("docs/ARCHITECTURE.md"), plugins, pages, routers, settings - documented,
+                  git("show", "HEAD:docs/REQUIREMENTS.md"))
+
+
+def check_documentation(row, evidence):
+    """Only new engineering closures require an implementation-linked manual delta."""
+    if row[2] in ("AUDIT", "RELEASE"):
+        return
+    paths = evidence.get("documentation")
+    manuals = {p for p in DOCS if p.startswith("docs/") and p.endswith(".md")} - REDIRECTS
+    require(isinstance(paths, list) and paths and all(p in manuals for p in paths),
+            "Missing authoritative documentation changes")
+    if row[2] == "FEATURE":
+        require("docs/REQUIREMENTS.md" in paths, "Feature needs requirements")
+    commit = evidence.get("implementationCommit", "")
+    require(bool(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit)), "Missing implementation commit")
+    base = evidence.get("documentationBase", commit + "^")
+    require(base == commit + "^" or bool(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", base)),
+            "Invalid documentation base")
+    require(commit == git("rev-parse", "HEAD"), "Implementation commit must be current HEAD")
+    require(evidence["gates"]["G15"].startswith("PASS "), "G15 must pass for development")
+    git("merge-base", "--is-ancestor", base, commit)
+    subjects = git("log", "--format=%s", f"{base}..{commit}").splitlines()
+    task_id = rf"(?<![A-Za-z0-9]){re.escape(row[0])}(?![A-Za-z0-9])"
+    require(subjects and all(re.search(task_id, title) for title in subjects),
+            "Documentation range must contain only commits for this task")
+    changed = git("diff", "--diff-filter=AM", "--name-only", "-z", base, commit, "--", *paths)
+    require(set(paths) <= set(changed.split("\0")), "Declared manual not changed in implementation")
+    for name in paths:
+        require(git("rev-parse", f"{commit}:{name}") == git("hash-object", "--", name),
+                f"Uncommitted manual changes: {name}")
+
+
 def close(tid):
     with local("scripts/quality.py").open("rb") as gate, Path(__file__).open("rb") as mutex:
         fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -202,6 +286,7 @@ def close(tid):
         evidence = json.loads(local(f"docs/evidence/{tid}.json").read_text())
         validate(row, evidence)
         fresh(tid, evidence)
+        check_documentation(row, evidence)
         path = local("docs/PROJECT_STATE.md")
         lines = path.read_text().splitlines(keepends=True)
         idx, = [i for i, line in enumerate(lines) if line.startswith(f"|{tid}|")]
@@ -212,6 +297,8 @@ def close(tid):
 
 
 def trace():
+    if "docs/REQUIREMENTS.md" in DOCS:
+        documentation_trace()
     for name in [*DOCS, "docs/PROJECT_STATE.md"]:
         path = local(name)
         if name.endswith(".md"):
@@ -251,6 +338,7 @@ def trace():
             if (not original or len(original) != 16 or original[7] != status or original[12] != ref
                     or contract(original) != contract(row) or git("diff", "HEAD", "--", historical)):
                 fresh(tid, evidence)
+                check_documentation(row, evidence)
     print(f"Trace OK: {len(requirements)} requirements, {len(registry)} tasks")
 
 

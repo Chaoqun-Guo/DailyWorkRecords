@@ -138,6 +138,22 @@ def test_closure_fails_closed(tmp_path, monkeypatch):
         ck["close"]("T-1")
     assert "CLOSED" not in registry.read_text()
     monkeypatch.setitem(ctx, "DOCS", [])
+    with pytest.raises(ValueError, match="documentation"):
+        ck["close"]("T-1")
+    assert "CLOSED" not in registry.read_text()
+    manual = "docs/DEVELOPMENT.md"
+    (tmp_path / manual).write_text("fixture")
+    monkeypatch.setitem(ctx, "DOCS", [manual])
+    def fixture_git(op, *args):
+        if op == "rev-parse" and args == ("HEAD",):
+            return "b" * 40
+        return {"diff": manual, "log": "fix(T-1): fixture"}.get(op, "")
+
+    monkeypatch.setitem(ctx, "git", fixture_git)
+    run["fingerprint"] = ck["snapshot"](())
+    ck["receipt"]("T-1").write_text(json.dumps(run))
+    evidence.update(documentation=[manual], implementationCommit="b" * 40)
+    path.write_text(json.dumps(evidence))
     ck["close"]("T-1")
     assert "CLOSED" in registry.read_text()
     ck["trace"]()
@@ -168,3 +184,60 @@ def test_offline_guard_denies_network():
         sitecustomize.deny_network("socket.connect", (None, ("127.0.0.1", 8080)))
     with pytest.raises(PermissionError):
         sitecustomize.deny_network("socket.getaddrinfo", ("example.invalid", 443))
+
+
+def test_documentation_catalog_guards():
+    check = load("checkpoint")["check_catalog"]
+    rows = [f"|F-{n:02}|name|P0|goal|" for n in range(1, 165)]
+    rows += [f"|N-{n:02}|goal|" for n in range(1, 19)]
+    rows[147] = "|F-148|`sample`|示例|入口|"
+    spec = "\n".join(rows)
+    args = [spec, "`#/sample`", "|system|健康|", {"sample": "示例"}, {"sample"}, {"system"}, set()]
+    check(*args)
+    with pytest.raises(ValueError, match="F requirement"):
+        check(*args, previous=spec + "\n|F-165|later|new|goal|")
+    with pytest.raises(ValueError, match="F requirement"):
+        check(spec.replace("F-164", "F-165"), *args[1:])
+    for i, bad in [(0, spec.replace("F-01", "F-02")), (0, spec.replace("N-18", "N-19")),
+                   (1, "`#/sample-new`"), (2, "|systems|健康|"), (3, {"new": "示例"}),
+                   (6, {"NEW_SETTING"})]:
+        with pytest.raises(ValueError):
+            check(*args[:i], bad, *args[i + 1:])
+
+
+def test_documentation_requires_real_changes(monkeypatch):
+    check = load("checkpoint")["check_documentation"]
+    row = ["T-123", "R-01", "FEATURE"]
+    path = "docs/REQUIREMENTS.md"
+    evidence = {"implementationCommit": "a" * 40}
+    for paths in ([], ["CHANGELOG.md"], ["docs/PROJECT_STATE.md"], ["docs/用户使用手册.md"]):
+        with pytest.raises(ValueError):
+            check(row, dict(evidence, documentation=paths))
+    evidence["documentation"] = [path]
+    evidence["gates"] = {"G15": "PASS manual verified"}
+    replies = {"diff": "", "merge-base": "", "hash-object": "later", "rev-parse": "original",
+               "log": "fix(T-123): example"}
+    head = "c" * 40
+
+    def fake_git(op, *args):
+        if op == "rev-parse" and args == ("HEAD",):
+            return head
+        return replies[op]
+
+    monkeypatch.setitem(check.__globals__, "git", fake_git)
+    with pytest.raises(ValueError, match="current HEAD"):
+        check(row, evidence)
+    head = evidence["implementationCommit"]
+    with pytest.raises(ValueError, match="G15"):
+        check(row, dict(evidence, gates={"G15": "N/A unrelated"}))
+    with pytest.raises(ValueError, match="not changed"):
+        check(row, evidence)
+    replies["diff"] = path + "\0"
+    with pytest.raises(ValueError, match="Uncommitted"):
+        check(row, evidence)
+    replies["hash-object"] = "original"
+    check(row, evidence)
+    evidence["documentationBase"] = "b" * 40
+    replies["log"] += "\ndocs(T-1234): unrelated prior task"
+    with pytest.raises(ValueError, match="only commits"):
+        check(row, evidence)

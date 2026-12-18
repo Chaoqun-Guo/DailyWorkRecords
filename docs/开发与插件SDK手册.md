@@ -1,249 +1,145 @@
 # 开发与插件 SDK 手册
 
-> 本手册面向系统维护者与插件开发者，覆盖本地研发环境、工程规范、测试金字塔以及完整的插件清单、后端 `PluginContext` 与前端 `uiCtx` SDK 契约。
+目标是从一个隔离工作区完成一次可验证的改动。工程流程和交付范围见[开发流程](DEVELOPMENT.md)，存储与鉴权见[架构](ARCHITECTURE.md)。以下示例使用合成数据。当前工作树中的 plugins 可能正被后端直接挂载，**先在独立源码检出中开发**。不要把示例写到现用目录或在项目根直接启动 pytest、Uvicorn 或 Compose。
 
----
+## 建立开发副本
 
-## 第 1 章 本地开发环境与工程规范
+在纯源码检出中准备 Python 3.11、系统 Git、Make、Node 和 Chrome/Chromium。容器检查另需本机 Docker 和 Compose。依赖按 [requirements.txt](../backend/requirements.txt) 安装。仅在没有虚拟环境的新检出中执行前两行。
 
-### 1.1 初始化与启动
-
-本手册保留 SDK 与目录示例。环境与工程流程以[开发流程](DEVELOPMENT.md)为准，门禁以[质量规范](QUALITY.md)为准。使用 make dev 启动隔离副本，升级及凭据见[运维手册](部署与运维手册.md)。
-
-### 1.2 核心代码目录组织
-
-```text
-├── backend/app/
-│   ├── auth.py              # JWT 鉴权、PBKDF2 密码校验、API Token 校验
-│   ├── config.py            # Settings (WORKLOG_*, TZ, WEBDAV_*, LLM_*) 与脱敏 JSON 日志
-│   ├── database.py          # SQLite WAL 连接管理、20 张表建表与 FTS5 触发器
-│   ├── exceptions.py        # AppError 与统一响应信封 {code, message, data, request_id}
-│   ├── main.py              # FastAPI 工厂、SPA 静态资源、三路后台调度器
-│   ├── plugins/manager.py   # 微内核 PluginManager、PluginContext、PluginConfigStore
-│   ├── repositories/        # SQLite CRUD 与 FTS5 查询封装
-│   ├── routers/             # 核心 API 路由器
-│   ├── schemas/             # Pydantic v2 请求/响应模型
-│   ├── services/            # 业务逻辑、Markdown 原子落盘、16 步重建、LLM/RAG
-│   └── utils/               # file_utils (safe_join/atomic_write)、security_utils 等
-├── frontend/
-│   ├── index.html           # SPA 主外壳与模块入口
-│   ├── css/                 # CSS 变量主题与响应式样式（无预处理器）
-│   ├── js/                  # 原生 ES6 模块（pages/、components/、plugin-loader.js 等）
-│   └── vendor/              # 本地离线 vendor：markdown-it、DOMPurify、highlight.js
-├── plugins/<plugin-id>/     # 内置插件清单见 plugin.json
-├── scripts/new_plugin.py    # 宿主机命令行插件脚手架生成器
-└── tests/                   # 分层自动化测试套件
-```
-
-### 1.3 前后端开发铁律
-
-1. **零外部构建依赖（前端）**：严禁引入 Webpack / Vite / npm 构建流程或外部 CDN 脚本；所有页面、组件及插件前端必须为标准原生 ES6+ Module，外部传入 HTML/Markdown 必须经 `DOMPurify` 或 `escapeHtml` 安全渲染。
-2. **文件写入原子性（后端）**：修改 `WORKLOG_ROOT` 下任何 Markdown 文件必须通过 `atomic_write_*`（写临时文件 + `os.replace`）执行，避免 `sync` 容器读取半写文件；插件自有状态**禁止写入 `worklog/`**，统一使用 `ctx.data_dir`（落盘到 `data/plugins/<plugin-id>/`）。
-3. **不新增重型 Python 依赖**：官方插件与核心能力优先使用 Python 标准库及 [requirements.txt](../backend/requirements.txt) 中现有依赖（如 `httpx`、`PyYAML`、`PyJWT`、`fastapi`、`pydantic`）。
-
----
-
-## 第 2 章 自动化测试与验证体系
-
-测试标记定义在 [pyproject.toml](../pyproject.toml)：
-
-| 标记 (`-m`) | 用途说明 | 执行条件 |
-| --- | --- | --- |
-| `unit` | 纯函数、加解密、Frontmatter 解析、Markdown 工具单测 | 离线即可 |
-| `api` | 接口 schema、认证鉴权、权限隔离、错误码契约 | 离线即可 |
-| `integration` | 多模块协同、SQLite + FTS5、磁盘原子持久化、16 步索引重建 | 离线即可 |
-| `smoke` | 健康检查、静态资源、JS 语法检查、核心闭环冒烟 | 离线即可 |
-| `regression` | 历史缺陷回归防护（如同字节同步修改、冲突回环、沙箱越权等） | 离线即可 |
-| `system` | 真实 Docker 多容器（`:8080` + `:8081` WebDAV + `sync`）联调验证 | 仅独立授权目标 |
-| `e2e` | 真实部署环境下跨模块完整业务生命周期端到端测试 | 仅独立授权目标 |
-
-在项目根按[工作流](DEVELOPMENT.md)执行离线门禁。收集数以本次实际输出为准。测试临时副本与候选工作树的源码都必须保持一致。实机套件包含真实写入、删除及同步，须另行授权并确认目标。
-
-```bash
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
 make doctor
-make static
-make compose
-make collect
-make test
-.venv/bin/python -IB scripts/quality.py test tests/test_consistency_and_init_trash.py
-make release-check
+make trace
+make dev
 ```
 
-### 接口与插件兼容性
+dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时路径在本机查看一次性配置，勿输出凭证。改源后重启副本，临时数据随进程结束清理。前端无需 npm 打包。测试用例从根 tests 目录收集，范围见[质量标准](QUALITY.md)。
 
-- `POST /api/v1/system/initialize` 必填 resources、confirm_text 和 admin_password。确认词为 INIT。成功时 recovery_point 为已验真的加密归档文件名，首次空工作区可为 null。
-- `POST /api/v1/notifications/trigger` 返回 sent_count、failed_count、total_channels 和 results。没有启用渠道返回 409，全部投递失败返回 502，部分成功要看逐渠道状态。SMTP 在 use_ssl 为 false 时默认启用 use_starttls。
-- `POST /api/v1/backup/rebuild-index` 遇悬空关联返回 409，data.dangling_relations 列明实体、路径、字段和缺失目标。内部维护参数 repair_proven_dangling_fks 默认关闭，HTTP 和自动导入均不会触发修复。
-- 插件标签合并和 HTTP 标签改名共用 TagService。插件升级失败会尝试回退旧版本。插件列表出现 recovery_failed 时保留恢复资料，调用者不得绕过隔离重装。
-- 后台通知事件支持 plugin_event、sync_alert、backup_alert、system_alert。调度以本地时区运行，处理重试、冷却和并发互斥。外部投递与本地事务无法原子提交，异常退出可能产生重复投递。
+### 核心功能的最小改动路径
 
----
+1. 对照 `frontend/js/app.js` 的页面和 `router.js` 的 Hash 参数，先记录实际交互、异常提示及刷新结果。新资源还需检查 Service Worker、镜像复制规则和导航。
+2. 沿 `pages/notes.js → api.js → routers/records.py → schemas/record.py → services/record_service.py → repositories/record_repo.py` 核对同一字段。前端 `api.post("/records", {title: "样例", content: "正文"})` 返回已解包数据。上传传 FormData，下载按 blob 处理。异步操作要防重复点击，超时后按 ID 查证。
+3. 使用 Pydantic 校验、FastAPI 依赖授权与 `ok_response`。按领域抛 AppError，保留请求标识，不回传内部路径和凭据。受限 Token 接口独立核对作用域。优先调用服务层，避免另写 SQL 更新单边索引。
+4. 影响正文时同时核对 Frontmatter、版本、关联、附件、双链及搜索。使用现有 mutation、FileBatch 和连接上下文。变更 Schema 时同步维护新建与旧库迁移、回读和失败恢复。不要在普通启动中自动修改旧库。
+5. 用真实页面、授权 API 和存储回读完成一轮，再测无权限、重复操作与注入失败。任务关闭前按[文档联动](DEVELOPMENT.md#doc-sync)修订手册。
 
-## 第 3 章 快速创建新插件（脚手架与热安装）
+### 外部接入与参数示例
 
-### 3.1 方式一：宿主机 CLI（生成到 `./plugins/<id>`）
+以下是隔离客户端的协议样例。省略真实授权头。普通用户入口见[使用手册](用户使用手册.md)。读回时同时检查返回实体的 id、status、source 和项目归属，禁止把开发令牌写进示例或版本库。
 
-仅在未挂载至生产的独立源码副本中使用 [scripts/new_plugin.py](../scripts/new_plugin.py)：
+|目的|调用与数据|核对方式|
+|---|---|---|
+|采集到 Inbox|POST /api/v1/ingest/inbox，JSON 为 `{"content":"周会待补充","tags":["会议"]}`|仅给 ingest:write，期望 HTTP 201、status 为 inbox。加标题后应为 active，source 仍为 inbox。撤销后重试应失败|
+|剪藏|POST /api/v1/ingest/clip，使用 clipper:write，传 title 与 selection_text 或 content_markdown|验证目标实体、出处与 clip.saved 事件。只读身份不得写入|
+|检索|GET /api/v1/search?q=周会&mode=hybrid&page=1&page_size=20|对照 fts、semantic、hybrid，分页大小 1 至 100，核对 items、total 与 mode|
+|状态修改|PATCH /api/v1/tasks/{task_id}/status，JSON 为 `{"status":"done"}`|读取同 ID 核对状态和完成时间，再查今日列表及日报素材|
+|工具发现|POST /api/v1/mcp，JSON 为 `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`|按 JSON-RPC 解析 result 或 error。mcp:read 不允许写入。工具列出不证明调用成功|
 
-```bash
-.venv/bin/python scripts/new_plugin.py \
-  --id weekly-digest-helper \
-  --name "周报辅助助手" \
-  --preset full \
-  --perm records:read --perm llm:invoke \
-  --description "定制周报素材助手"
+工具客户端按 initialize、notifications/initialized、tools/list、tools/call 组织对话。写操作检查工具名与 mcp:write，不能把工具结果直接当命令执行。任务状态工具的已知契约差异见[任务表](PROJECT_STATE.md)。页面登录使用的管理员身份不应下发给自动化工具。
+
+## 创建插件
+
+可从应用中心打开「插件脚手架生成器」，预览清单、入口、文件树和测试后下载。命令行使用 [new_plugin.py](../scripts/new_plugin.py)。以下命令只写新临时目录。
+
+```sh
+out="$(mktemp -d)" || exit 1
+.venv/bin/python -IB scripts/new_plugin.py --id sample-check --name 核验示例 --preset full --plugins-dir "$out"
 ```
 
-支持的 `--preset` 模板（定义于 [generator.py](../plugins/plugin-scaffold/backend/generator.py)）：
-- `full`：全栈插件（后端接口 + 前端独立路由页 + 首页挂件 + 样式 + pytest 模板）
-- `dashboard-widget`：纯/带后端的首页概览挂件模板
-- `scheduler-worker`：含后台定时任务的纯后端/轻量配置型插件
-- `frontend-only`：零后端接口纯前端视图扩展
+full 提供前后端骨架。dashboard-widget 包含后端和挂件。scheduler-worker 包含调度及页面。frontend-only 省去后端与测试。以 [generator.py](../plugins/plugin-scaffold/backend/generator.py) 的 PRESETS 为准。传入 `--perm` 时替换预设权限列表，需要多项则重复该参数。默认输出位于仓库 plugins，不要省略隔离目标，也不要用覆盖开关重做已有项目。脚手架测试须在根 tests 中接入并补成行为断言。
 
-### 3.2 方式二：Web 可视化脚手架与 ZIP 热安装
+### 可运行的最小包
 
-1. 在左侧栏打开 **🧱 插件脚手架生成器**（`#/plugin-scaffold`），可视化填写 ID、权限、配置 Schema 并实时预览源码文件树，点击「打包下载 ZIP」。
-2. 在 **⚙️ 系统配置 → 插件管理** 中点击「上传并安装 ZIP 插件」（接口 `POST /api/v1/plugins/install-zip`），支持立即热挂载与「升级覆盖 / 卸载自定义插件」。
-
-**ZIP 安装包强校验规范**：
-- 压缩包体积不得超过 **5MB**（`5 * 1024 * 1024` 字节）。
-- 必须且只能包含**一个**顶层目录 `<plugin-id>/`，禁止包含符号链接、`..` 路径穿越或绝对路径。
-- `<plugin-id>` 必须匹配 `^[a-z0-9][a-z0-9-]{0,47}$`，不得使用保留 ID（`all`、`core`、`system`、`admin`、`plugins`），且不得与已有内置只读插件同名。
-- `<plugin-id>/plugin.json` 中的 `id` 字段必须与顶层目录名完全一致。
-
----
-
-## 第 4 章 插件包规范与 `plugin.json` 清单
-
-标准目录结构：
-
-```text
-plugins/<plugin-id>/
-├── plugin.json          # 必需：插件清单、权限、后端/前端入口与配置 Schema
-├── backend/
-│   └── entry.py         # 可选：导出 register(ctx: PluginContext)
-├── frontend/
-│   ├── index.js         # 可选：导出 async function register(uiCtx)
-│   └── style.css        # 可选：插件独立样式（建议使用唯一类名前缀避免冲突）
-└── tests/               # 可选：随脚手架生成的单元/接口测试用例
-```
-
-`plugin.json` 完整示例：
+以下三段组成另一个独立样例。ZIP 根下仅有 `sample-check/` 目录。其内依次保存 `plugin.json`、`backend/entry.py`、`frontend/index.js`。不需要模型、外联或业务写权限。
 
 ```json
 {
-  "id": "my-helper",
-  "name": "我的助手",
-  "version": "1.0.0",
-  "min_app_version": "2.0.0",
-  "description": "一句话说明功能边界与数据流向",
-  "author": "local",
+  "id": "sample-check",
+  "name": "核验示例",
+  "version": "0.1.0",
+  "description": "显示当前插件 ID",
   "default_enabled": true,
-  "permissions": ["records:read", "records:write", "llm:invoke", "scheduler:register"],
-  "backend": {
-    "entry": "backend/entry.py:register"
-  },
-  "frontend": {
-    "entry": "frontend/index.js",
-    "style": "frontend/style.css"
-  },
-  "settings_schema": [
-    { "key": "mode", "label": "默认模式", "type": "select", "options": ["fast", "deep"], "default": "fast" },
-    { "key": "limit", "label": "数量上限", "type": "number", "min": 1, "max": 100, "default": 20 },
-    { "key": "auto_sync", "label": "开启自动处理", "type": "boolean", "default": false },
-    { "key": "api_token", "label": "外部秘钥", "type": "secret", "default": "" }
-  ]
+  "permissions": [],
+  "backend": {"entry": "backend/entry.py:register"},
+  "frontend": {"entry": "frontend/index.js"}
 }
 ```
 
-### 允许声明的权限清单（`permissions`）与设置字段类型（`settings_schema`）
-
-- **可用权限（17 项）**：
-  - 核心实体读写：`records:read`、`records:write`、`knowledge:read`、`knowledge:write`、`attachments:read`、`attachments:write`、`tasks:read`、`tasks:write`、`projects:read`、`projects:write`、`problems:read`、`problems:write`、`reports:read`、`reports:write`
-  - 系统能力扩展：`llm:invoke`（调用 `ctx.llm`）、`scheduler:register`（调用 `ctx.register_scheduler`）、`network:outbound`（访问公网 HTTP，建议配合本地 IP/内网 SSRF 防护校验）
-- **`settings_schema` 支持的 `type`**：
-  - `string`（文本输入框）
-  - `secret`（密文输入，写入时由内核使用 `WORKLOG_SECRET_KEY` 加密存储为 `enc_v1$`；读取给前端时仅返回 `<key>_configured` 与 `<key>_masked`；传空字符串 `""` 表示清空密钥，不传该键则保留原密钥）
-  - `boolean`（开关）
-  - `number`（整数，支持 `min` / `max` 校验）
-  - `select`（下拉单选，配合 `options` 数组）
-
----
-
-## 第 5 章 后端插件 SDK（`PluginContext`）
-
-插件入口 `def register(ctx: PluginContext) -> None:` 在应用启动（或 ZIP 热安装）时调用，获得受控的 `ctx` 对象（见 [manager.py](../backend/app/plugins/manager.py)）：
-
-| 属性 / 方法 | 返回 / 行为说明 | 所需声明权限 |
-| --- | --- | --- |
-| `ctx.plugin_id` / `ctx.plugin_dir` / `ctx.manifest` | 插件只读元信息与目录 `Path` | 无 |
-| `ctx.data_dir` | 返回 `./data/plugins/<plugin-id>/` 并自动创建目录（与 `worklog/` 完全隔离） | 无 |
-| `ctx.config.get_all(include_secrets=True\|False)` | 读取合并默认值后的插件配置；`get(key, default=None)` 获取单项 | 无 |
-| `ctx.config.update(incoming)` | 校验并持久化配置（`secret` 自动加密） | 无 |
-| `ctx.logger` | 返回带脱敏格式化的专属 `logging.Logger("worklog.plugin.<id>")` | 无 |
-| `ctx.create_router()` / `ctx.include_router(router)` | 创建前缀固定为 `/api/v1/plugins/<id>`、已注入登录鉴权与启用态检查的 FastAPI `APIRouter` 并挂载 | 无 |
-| `ctx.records` / `ctx.knowledge` / `ctx.attachments` / `ctx.tasks` / `ctx.projects` / `ctx.problems` / `ctx.reports` | 返回对应核心 Service 实例（`RecordService`、`KnowledgeService` 等） | 需声明对应 `<domain>:read` 或 `<domain>:write` |
-| `ctx.llm` | 返回已配置 `Settings` 的 `LLMService` 实例（含 `chat`、`summarize`、`suggest_tags`） | `llm:invoke` |
-| `ctx.register_scheduler(interval_seconds, fn, name="")` | 注册后台定时任务（最小间隔钳制为 30 秒，停用插件时自动跳过调度，支持在控制面板查看日志与手动触发） | `scheduler:register` |
-
-示例后端入口：
-
 ```python
-from __future__ import annotations
-from typing import Any
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 
 
-def register(ctx: PluginContext) -> None:
+def register(ctx: PluginContext):
     router = ctx.create_router()
 
-    @router.get("/ping")
-    def ping() -> dict[str, Any]:
-        limit = ctx.config.get("limit", 20)
-        return ok_response({"plugin": ctx.plugin_id, "limit": limit})
+    @router.get("/identity")
+    def identity():
+        return ok_response({"plugin_id": ctx.plugin_id})
 
     ctx.include_router(router)
 ```
 
----
-
-## 第 6 章 前端插件 SDK（`uiCtx`）
-
-前端模块 `frontend/index.js` 导出 `export async function register(uiCtx)`，可选返回 `cleanup()` 函数在切换用户或卸载插件时执行清理（见 [plugin-loader.js](../frontend/js/plugin-loader.js)）：
-
-| 属性 / 方法 | 用途说明 |
-| --- | --- |
-| `uiCtx.pluginId` / `uiCtx.plugin` | 当前插件 ID 与服务端清单元信息（含脱敏后 `config`） |
-| `uiCtx.api.{get,post,put,del,upload}(path, ...)` | 若 `path` 不以 `/` 开头则自动拼接 `/plugins/<plugin-id>/<path>`（带 JWT 与统一错误提示） |
-| `uiCtx.registerRoute(route, { label, icon, render })` | 注册 SPA Hash 路由 `#/<route>` 并在左侧边栏「扩展插件」注入导航项；`render(container, queryParams)` 负责渲染主视图 |
-| `uiCtx.registerDashboardWidget({ id, title, defaultHidden, render })` | 注册首页概览挂件，模块唯一标识为 `plugin:<pluginId>:<id>`；建议低频或重交互插件设为 `defaultHidden: true`，由用户在首页「🧩 自定义模块」按需勾选开启；`render(bodyEl)` 负责填充卡片正文 |
-| `uiCtx.registerEntityAction(entityType, { id, label, title, onClick })` | 向核心实体详情页注入操作按钮，支持 `entityType` 为 `"record"`、`"knowledge"`、`"problem"`、`"report"`、`"project"`；点击触发 `onClick(entityData)` |
-| `uiCtx.openModal` / `uiCtx.confirmDialog` / `uiCtx.showToast` | 复用系统统一模态弹窗、确认对话框与全局 Toast 提示 |
-| `uiCtx.escapeHtml` / `uiCtx.renderSafeMarkdown` / `uiCtx.formatTimeShort` | XSS 安全的 HTML 转义、`markdown-it` + `DOMPurify` 安全渲染（支持 `[[双链]]`）与时间格式化 |
-| `uiCtx.refreshLookups` / `uiCtx.store` | 获取当前 `projects` / `tags` 缓存或触发全局查找表刷新（在创建新项目/记录/标签后建议调用） |
-
-示例前端入口：
-
-```javascript
+```js
 export async function register(uiCtx) {
-  uiCtx.registerRoute("my-helper", {
-    label: "我的助手",
-    icon: "✨",
-    render: async (container) => {
-      const res = await uiCtx.api.get("ping");
-      container.innerHTML = `<div class="card"><h3>插件已就绪</h3><p>limit=${uiCtx.escapeHtml(res.limit)}</p></div>`;
-    },
-  });
-
-  uiCtx.registerDashboardWidget({
-    id: "my-helper-card",
-    title: "✨ 我的助手概览",
-    defaultHidden: true,
-    render: async (bodyEl) => {
-      const res = await uiCtx.api.get("ping");
-      bodyEl.innerHTML = `<div style="font-size:13px">当前上限: ${uiCtx.escapeHtml(res.limit)} · <a href="#/my-helper">打开 →</a></div>`;
-    },
+  uiCtx.registerRoute("sample-check", {
+    label: "核验示例",
+    async render(container) {
+      const output = document.createElement("p");
+      container.replaceChildren(output);
+      output.textContent = "正在读取";
+      try {
+        const value = await uiCtx.api.get("identity");
+        output.textContent = value.plugin_id;
+      } catch {
+        output.textContent = "读取失败，请检查登录和启用状态";
+      }
+    }
   });
 }
+```
+
+用隔离管理员打开 `#/sample-check`，应看到 sample-check。核对 `GET /api/v1/plugins/sample-check/identity`。未登录拒绝访问，停用后已登录请求应返回 403 E-4004，重新启用再回读。若页面空白，依次查清单、静态资源、控制台导入错误、注册路径、API 请求和权限。
+
+## 清单与生命周期
+
+- 目录名须等于 id，符合 `^[a-z0-9][a-z0-9-]{0,47}$`。避免核心路由、保留 ID 和同名入口。version、min_app_version 不能替代实际兼容验证。缺省启用，建议显式声明。frontend.style 可指定插件内样式，限制 CSS 作用范围。
+- [PluginManager](../backend/app/plugins/manager.py) 先扫描内置，再扫描 data/custom_plugins。即使插件停用也可能导入或注册后端。模块顶层和 register 不应发请求、执行迁移或写入用户内容。通过 ctx.create_router 和 include_router 保留管理员鉴权与启用检查。
+- 配置清单 `settings_schema` 示例为 `[{"key":"limit","label":"上限","type":"number","default":5,"min":1,"max":20},{"key":"credential","type":"secret","label":"服务凭据"}]`。后端再次校验输入。ctx.config.get 可返回明文，get_all 默认脱敏。设置页 PUT /plugins/{id}/settings 使用 {"config": {...}} 包装配置。页面留空会省略密钥并保留原值，直接调用接口显式传空字符串则会清除。勿将凭据放到前端代码、返回体或调度日志。
+- 文件放 ctx.data_dir，按插件 ID 分区。防越界、限制文件大小，使用临时写与原子替换。升级要考虑私有数据格式和降级兼容。插件的私有文件不随普通工作区 ZIP 迁移。
+
+## 后端能力与约束
+
+[公共入口](../backend/app/plugins/sdk.py) 导出 PluginContext、emit_app_event、parse_json_object。实际权限由 manager.py 检查。不得导入私有管理器、绕过代理或直接拼接宿主文件。脚手架允许的权限集与运行时检查有差异。
+
+|调用|最低条件及注意事项|
+|---|---|
+|ctx.records、tasks、projects、problems、knowledge、reports、attachments|对应域的 :read 只放行 _READ_ONLY_ALLOWED_METHODS 内方法，如 ctx.tasks.list_today。:write 可获得对应服务，未授权返回 403 E-1003|
+|ctx.search.search、ctx.rag.ask|搜索可用 search:read 或受支持实体的读取权限。RAG 同时需 llm:invoke 和记录或知识的读写权限之一|
+|ctx.llm.chat、ctx.llm.assist|需 llm:invoke。只发送必要上下文，响应按不可信内容处理|
+|ctx.http.get、ctx.http.post、ctx.notify.send|外联用 network:outbound。通知接受 notifications:send 或 network:outbound。检查地址、限时、响应大小和重试幂等|
+|ctx.tags、ctx.db|标签入口可接受知识、记录或标签域权限。数据库读代理接受 :read 或 :write 后缀，直接事务要求 db:write。没有行级隔离，业务写入优先走服务|
+|ctx.register_scheduler(300, tick, name="汇总")|需 scheduler:register。无参同步函数，最短 30 秒，同一插件只保留最后一项，最近 50 条日志在内存。手动运行也要防重复|
+|ctx.subscribe_event("record.created", handler)、ctx.emit_event(topic, payload)|handler 接收 topic 和 payload。支持星号订阅，同步派发，最多三层递归，停用跳过，最近 60 条事件。按来源与实体 ID 去重，不能依赖事件持久重放|
+
+## 前端扩展
+
+- register 可返回清理函数，释放监听器、定时器和待处理请求。render 的第二参数含 route、param 和 query，query 为 URLSearchParams。同名路由可能覆盖旧处理器。见 [plugin-loader.js](../frontend/js/plugin-loader.js)。
+- uiCtx.api 支持 get、post、put、patch、del、upload。相对路径自动加插件前缀，开头带斜线则从核心 API 根解析。不要重复写 /api/v1。用 textContent、escapeHtml 或 renderSafeMarkdown 处理非可信文本。
+- registerDashboardWidget 接收 id、title、defaultHidden 和 render(el)。保持 id 稳定以保留布局。registerEntityAction 接收实体类名和含 id、label、onClick 的对象，按 record、task、project、problem、knowledge、report 核对注入位置。异步挂件与动作自行捕获异常并恢复按钮，卸载后不能回写旧页面。
+- 参考 focus-timer 挂件、project-retro-aggregator 项目动作和 pdf-toolkit 上传、等待取消及历史查询。必要时调用 refreshLookups 更新跨页选项。
+
+## 安装、升级、卸载和回退
+
+仅在隔离实例测试可信代码。`POST /api/v1/plugins/install-zip` 使用 multipart 的 file 和 overwrite。单顶层目录，压缩包最多 5 MiB，单文件 10 MiB，展开 32 MiB，300 文件，压缩比 50，深度 12，解包时限 15 秒。拒绝路径穿越、符号链接、嵌套归档及覆盖内置插件。参见 [安装事务](../backend/app/plugins/install_tx.py) 与 [归档保护](../backend/app/utils/safe_archive.py)。
+
+1. 核对源码、依赖、路由冲突、权限、外发内容和旧数据兼容，保存旧版包、设置及私有数据恢复点。安装后核对 active 清单、静态资源、权限拒绝、重启和数据回读。
+2. 更新同名自定义插件需明确 overwrite。失败时检查旧目录、路由、作业和配置是否恢复。遇 recovery_failed 保留现场，禁止再次覆盖。不能用停用代替卸载。
+3. `DELETE /api/v1/plugins/{plugin_id}` 会清理配置和启用状态，默认保留私有数据，purge_data=true 会删除。内置仅标记卸载，可 POST 对应 /restore，自定义卸载移除代码，恢复需原包。恢复代码不会自动找回已删设置或数据。
+4. 在独立副本运行下列测试，再补插件自己的正反用例、浏览器和跨模块回归。涉及实际部署的步骤另按[运维手册](部署与运维手册.md)核准。
+
+```sh
+.venv/bin/python -IB scripts/quality.py test tests/test_plugin_scaffold.py tests/test_plugin_sdk_integration.py tests/test_plugin_zip_tx.py
+make frontend
 ```
