@@ -1,0 +1,59 @@
+{
+  "task": "T-015",
+  "requirement": "R-01",
+  "criterion": "完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证",
+  "implementation": "scripts/quality.py",
+  "test": "tests/test_system_backup.py",
+  "run": {
+    "task": "T-015",
+    "time": "2026-12-18T15:28:28+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "fingerprint": "05a61b83213704e23abd60b88922c935678ce39c62712d0e528bb628771c4eae",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "da149c1ed623de4b65c0b002e083077615595a0e5473b675cc5ea3e5c15e34a8",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-015",
+    "summary": "419 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "仅本机 backend 升级。保持原 sync 和 WebDAV 容器。11 项实机测试未执行，未向现用服务上传样本、改写真实 WebDAV 或演练异地恢复。生产备份名及校验值仅留本机，不上传。",
+  "review": "按变更风险复核历史公开范围、候选版本、镜像输入、配置兼容、数据与停写窗口。只读挂载无法打开活动 WAL 时，改由旧容器内只读核验并以内存库识别通知表。候选镜像升级演练后，停写备份并隔离恢复验证，现用库迁移和服务健康复核通过。",
+  "gates": {
+    "G01": "PASS 已合并、提交、推送、正式发布并完成本机部署",
+    "G02": "PASS 发行标签解析为合并提交，运行的是已测镜像",
+    "G03": "PASS 单进程 Uvicorn，保持原业务目录、插件只读，密钥单独只读挂载",
+    "G04": "PASS 已部署加载器、插件前端及后端的 SHA-256 与发行源码一致",
+    "G05": "PASS 隔离实例登录、上传、提取、回读及下载；部署后登录与插件历史可读",
+    "G06": "PASS 加密备份验真，独立内存目录还原后逻辑指纹一致",
+    "G07": "PASS 镜像内旧库故障回滚测试和二次迁移检查通过",
+    "G08": "PASS 迁移后严格完整性及外键、全文索引检查通过",
+    "G09": "PASS 构建上下文排除 37 项，无敏感配置入镜像；临时隔离、现用凭据未改",
+    "G10": "PASS 暂停空闲 sync，旧后端正常退出，迁移锁内再次验真，后端健康后解除暂停",
+    "G11": "PASS 绑定 release 419 通过，候选镜像 25 通过",
+    "G12": "PASS 独立内网容器实测和现用服务只读检查，WebDAV 使用隔离实例",
+    "G13": "PASS 兼容性、迁移、备份、混合恢复及 PDF 全套离线回归通过",
+    "G14": "PASS 复核 T-014 审查整改，独立比对发布树、挂载、环境差异和服务响应",
+    "G15": "PASS 任务、变更记录、发行说明和部署摘要可追溯",
+    "G16": "PASS 发布指纹、镜像、提交、命令和验证边界见本记录",
+    "G17": "PASS 保留旧镜像标签及迁移前恢复点；远端标签与发布提交一致，未强推",
+    "G18": "PASS GitHub 正式发布与本地部署已核验，用户体验验收另记"
+  },
+  "implementationCommit": "b96eadb096e1c94ea93d267d67806cf084bc3c51",
+  "release": "v2.0.0",
+  "testedSource": "6f552ec4a44d6fc9ec81d74c141acfd0f3bcb1dd",
+  "image": "sha256:600c513f3d06b3890451260c278c9bd0ffbdc3a040c53cb03d2d4ceccb8a2ec5",
+  "operations": [
+    "2026-12-18 北京时间。make context webdav，退出 0，314 个必需输入及 37 项过滤，隔离锁与合并通过",
+    "docker build --pull=false -f backend/Dockerfile 及 docker/sync.Dockerfile 均退出 0，基础 python:3.11-slim 58145caec316，rclone/rclone 8bced3de42b4。sync 候选 1631476bc03a 仅构建",
+    "Python 3.11.18，pip check 与 pytest tests/test_notifications_reliability.py tests/test_system_backup.py tests/test_mixed_recovery.py tests/test_pdf_and_image_plugins.py 及 test_pdf_toolkit_browser 三个接口用例，断网容器 25 通过，退出 0",
+    "独立 Compose，临时内存卷，回环 HTTP 登录、未授权拒绝、合成中文 PDF 提取和下载通过。已清理测试服务",
+    "15:34 停写后创建独立加密备份，在断网容器临时内存目录还原、逐库指纹核对、升级及重复执行校验通过",
+    "15:35 python -m app.cli.migrate --action migrate-schema 及追加 --verify-only 各退出 0，v0 至 v1。仅重建 backend，严格一致性检查和现有备份兼容验证通过",
+    "15:36 恢复原 sync，Docker healthy，回环 system/health、登录、插件历史及服务代码摘要通过。WebDAV、sync ID 未变。未触发回退。"
+  ]
+}
