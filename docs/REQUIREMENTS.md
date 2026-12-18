@@ -14,6 +14,6 @@ CONFIRMED 来自本次指令。SPEC 继承[原需求](个人工作记录与知�
 |R-06|SPEC + AS_BUILT|管理员登录与失效控制，最小权限采集、分享过期与撤销、通知脱敏与幂等。外部 MCP 工具读写符合 scope|auth、shares、ingest、notifications、mcp；test_auth、test_subproject_c、test_notifications_reliability。外部 API 有意独立，MCP 状态工具静态契约不匹配，真实渠道 UNKNOWN|
 |R-07|CONFIRMED|内容导入导出与完整系统备份分开。校验 ZIP、密钥和归档，失败回滚，证据不足冻结，原库和附件原名时间可核对|backup、system_backup_service、import_tx_service；test_system_backup、test_zip_import_tx_and_recovery。加密包创建验真下载见 API，完整还原见服务层|
 |R-08|CONFIRMED|保护生产路径，写入受维护锁和连接生命周期约束，文件、索引、关联一致。同步预览冲突、空源和超限删除中止，归档保留|sync.sh、sync_service、database、file_batch；test_sync_safety、test_sqlite_connection_lifecycle、test_consistency_and_init_trash。真实同步、灾备和部署不继承离线结果|
-|R-09|SPEC + AS_BUILT|插件可发现、启停、排序、配置、调度和卸载，扩展路由、挂件、实体动作可操作。数据隔离且安装失败可回退|plugins/*/plugin.json、plugin-loader、manager、install_tx；test_plugin_zip_tx、test_plugin_sdk_integration。附录 18 项之外另见音频、图像、PDF、工作流与自动化等清单，逐项端到端 UNKNOWN|
+|R-09|SPEC + AS_BUILT|插件可发现、启停、排序、配置、调度和卸载，扩展路由、挂件、实体动作可操作。数据隔离且安装失败可回退|plugins/*/plugin.json、plugin-loader、manager、install_tx；test_plugin_zip_tx、test_plugin_sdk_integration。附录 18 项之外另见音频、图像、PDF、工作流与自动化等清单，逐项端到端 UNKNOWN。PDF 工具箱处理须可停止等待，失败可见可重试，不重复提交，结果可下载、刷新历史回读（test_pdf_toolkit_browser）|
 
 非功能要求包括 Markdown 可迁移、前端原生模块、移动布局与主题、输入校验、错误可见、日志脱敏、数据最小外传、并发失败可恢复。新增性能要求先录负载、硬件和测量指标再比较。禁止以索引代替原库或推算历史附件元数据。无法恢复的原始签收和性能阈值为 UNKNOWN。

@@ -96,6 +96,10 @@ def _record_job(
     """Persist output artifact under plugin data_dir and append bounded history entry."""
     job_id = uuid.uuid4().hex[:12]
     safe_name = re.sub(r"[^a-zA-Z0-9._\-\u4e00-\u9fff]+", "_", Path(filename).name).strip("._") or f"{job_id}.bin"
+    # Leave space for the job prefix and the atomic writer's temporary suffix.
+    if len(safe_name.encode("utf-8")) > 200:
+        stem, suffix = Path(safe_name).stem, Path(safe_name).suffix
+        safe_name = stem.encode("utf-8")[:200 - len(suffix.encode("utf-8"))].decode("utf-8", "ignore") + suffix
     stored_name = f"{job_id}_{safe_name}"
     out_dir = _outputs_dir(ctx)
     target_path = safe_join(out_dir, stored_name)
@@ -143,13 +147,17 @@ def _read_upload_bytes(upload: UploadFile, max_bytes: int) -> bytes:
     return data
 
 
-def _open_pdf_bytes(data: bytes, password: str = "") -> pymupdf.Document:
+def _parse_pdf(data: bytes) -> pymupdf.Document:
     if not data.startswith(b"%PDF-"):
         raise AppError("E-4001", "上传文件不是合法的 PDF 文档", status_code=400)
     try:
-        doc = pymupdf.open(stream=data, filetype="pdf")
+        return pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:
-        raise AppError("E-4001", f"无法解析 PDF 文档：{exc}", status_code=400) from exc
+        raise AppError("E-4001", "无法解析 PDF 文档，请检查文件是否完整", status_code=400) from exc
+
+
+def _open_pdf_bytes(data: bytes, password: str = "") -> pymupdf.Document:
+    doc = _parse_pdf(data)
     if doc.needs_pass:
         if not password or doc.authenticate(password) <= 0:
             doc.close()
@@ -161,7 +169,9 @@ def _parse_page_spec(spec: str, total_pages: int, *, default_all: bool = True) -
     """Parse 1-based page specification like '1-3, 5, 8-10' into sorted unique 0-based indices."""
     raw = (spec or "").strip()
     if not raw:
-        return list(range(total_pages)) if default_all else []
+        if not default_all:
+            raise AppError("E-3001", "请填写目标页码范围", status_code=400)
+        return list(range(total_pages))
     indices: list[int] = []
     seen: set[int] = set()
     for part in raw.replace("，", ",").split(","):
@@ -305,7 +315,7 @@ def register(ctx: PluginContext) -> None:
         return _cfg_int(ctx, "max_file_mb", 50, min_val=1, max_val=200) * 1024 * 1024
 
     @router.get("/history")
-    def get_history(q: str = Query(default=""), tool: str = Query(default="")) -> dict[str, Any]:
+    def get_history(q: str = Query(default=""), tool: str = Query(default=""), compact: bool = False) -> dict[str, Any]:
         with _LOCK:
             hist = _load_history(ctx)
         items = hist
@@ -321,6 +331,9 @@ def register(ctx: PluginContext) -> None:
                 or q_kw in str(h.get("filename") or "").lower()
                 or q_kw in str(h.get("tool") or "").lower()
             ]
+        if compact:
+            # The list only needs metadata. Preserve full responses for existing clients.
+            items = [{k: v for k, v in h.items() if k not in ("thumbs", "text_content")} for h in items]
         return ok_response({"items": items, "total": len(items)})
 
     @router.post("/history/batch")
@@ -398,7 +411,7 @@ def register(ctx: PluginContext) -> None:
             path=fpath,
             media_type=target.get("mime_type") or "application/octet-stream",
             filename=target.get("filename") or fpath.name,
-            headers={"Content-Disposition": f'{disp}; filename="{target.get("filename") or fpath.name}"'},
+            content_disposition_type=disp,
         )
 
     @router.get("/vault-sources")
@@ -425,9 +438,7 @@ def register(ctx: PluginContext) -> None:
         max_thumbs: int = Form(default=12),
     ) -> dict[str, Any]:
         raw = _read_upload_bytes(file, _max_bytes())
-        if not raw.startswith(b"%PDF-"):
-            raise AppError("E-4001", "上传文件不是合法的 PDF 文档", status_code=400)
-        probe = pymupdf.open(stream=raw, filetype="pdf")
+        probe = _parse_pdf(raw)
         was_encrypted = bool(probe.is_encrypted)
         if probe.needs_pass:
             if not password or probe.authenticate(password) <= 0:

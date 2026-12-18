@@ -23,5 +23,7 @@
 |T-011|R-07|AUDIT|P1|系统加密包 API 未见设置页操作链，内容 ZIP 不能覆盖原库|合成密钥与隔离副本|明确管理入口及可恢复边界|PENDING|NOT_REVIEWED|UNKNOWN|backend/app/routers/backup.py|tests/test_system_backup.py|NONE|误用内容恢复|核对系统包和内容包用户路径|release|
 |T-012|R-01|TECH_DEBT|P2|镜像 Python 3.11 与本机不同，依赖范围和 rclone latest 漂移|目标平台缓存|同镜像构建可追溯且通过回归|PENDING|NOT_REVIEWED|UNKNOWN|backend/requirements.txt|tests/test_health.py|NONE|版本不一致|记录解析版本、评估锁定|release|
 |T-013|R-08|AUDIT|P1|12 月 15 日中断期间服务重新启动且空目录数量变化，历史触发来源 UNKNOWN|可用的历史运维证据|区分健康探针与其他变更，核实中断期间触发来源|UNKNOWN|NOT_REVIEWED|UNKNOWN|docker-compose.yml|tests/test_live_safety.py|NONE|当前运行正常，旧事件未归因|后续按授权查历史事件，禁自动启停或同步|release|
+|T-014|R-09|BUG|P1|PDF 工具箱点击处理报错或长时间等待|插件请求、PyMuPDF、隔离浏览器|处理等待有界，失败可见可重试，中文文件生成下载及历史回读成功|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|plugins/pdf-toolkit/frontend/index.js|tests/test_pdf_toolkit_browser.py|NONE|超时后服务端可能仍在执行|完成定向和兼容回归|test|
+|T-015|R-01|RELEASE|P0|将 PDF 修复合入主分支并提交、推送、发布和本地部署|T-014、T-002、远端、备份及兼容性|完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证|IN_PROGRESS|NOT_REVIEWED|NOT_DEPLOYED|scripts/quality.py|tests/test_system_backup.py|NONE|生产直挂插件，旧镜像和当前候选差异待核对|先执行发布检查|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

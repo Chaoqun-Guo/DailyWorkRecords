@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<main id="main-content"></main>
+<div id="toast-container"></div>
+<script type="module">
+import { loadActivePlugins } from "/js/plugin-loader.js";
+import { navigate } from "/js/router.js";
+const $ = (selector) => document.querySelector(selector);
+function check(ok, message) {
+  if (!ok) throw new Error(message);
+}
+try {
+  localStorage.setItem("worklog_access_token", "fixture");
+  location.hash = "#/pdf-toolkit";
+  await loadActivePlugins();
+  await navigate();
+  const input = $("#pdf-file-input");
+  const files = new DataTransfer();
+  files.items.add(new File([await (await fetch("/sample.pdf")).blob()], "样本.pdf", {type: "application/pdf"}));
+  input.files = files.files;
+  input.dispatchEvent(new Event("change"));
+  const run = $("#pdf-run-btn");
+  const status = () => $("#pdf-run-status")?.textContent || "";
+  $('[data-tool="extract"]').click();
+  $("#pdf-inspect-btn").click();
+  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  while ($("#pdf-inspect-btn").disabled) await wait(30);
+  check($("#pdf-inspect-stage img"), "inspection failed");
+  const realFetch = window.fetch;
+  let mode = "stall", attempts = 0, signal, historySignal;
+  window.fetch = (url, opts) => {
+    if (url.endsWith("/organize")) {
+      attempts++;
+      signal = opts.signal;
+      if (mode === "stall") return new Promise(() => {});
+      if (mode === "invalid") return Promise.resolve(new Response("<html>error</html>"));
+    }
+    if (mode === "history" && url.includes("/pdf-toolkit/history")) {
+      historySignal = opts.signal;
+      return new Promise(() => {});
+    }
+    return realFetch(url, opts);
+  };
+  // Compress only long processing deadlines. Leave the browser watchdog independent.
+  const schedule = window.setTimeout;
+  window.setTimeout = (fn, ms, ...args) => schedule(fn, ms >= 60000 ? 100 : ms, ...args);
+  run.click();
+  run.click();
+  check(run.disabled && attempts === 1, "concurrent submit");
+  await wait(250);
+  check(!run.disabled && signal?.aborted && status().includes("超时"), "processing stuck: " + run.textContent);
+  window.setTimeout = schedule;
+  run.click();
+  check(!$("#pdf-stop-btn").classList.contains("hidden"), "missing stop button");
+  $("#pdf-stop-btn").click();
+  await wait(10);
+  check(signal.aborted && status().includes("停止等待") && !run.disabled && attempts === 2, "stop did not release");
+  mode = "invalid";
+  await run.onclick();
+  check(!run.disabled && !$("#pdf-res-dl") && status().includes("响应"), "invalid response accepted");
+  mode = "history";
+  $("#pdf-page-spec").value = "99";
+  await run.onclick();
+  check(status().includes("越界") && !run.disabled, "page error lost");
+  $("#pdf-page-spec").value = "1";
+  await Promise.race([run.onclick(), wait(1500)]);
+  check(!run.disabled && $("#pdf-res-dl") && historySignal, "history blocked processing");
+  window.fetch = realFetch;
+  await $("#pdf-refresh-history-btn").onclick();
+  check($("[data-hjob]") && $("[data-fdel]") && $("#pdf-page-spec").value === "1", "refresh lost inputs");
+  $("#pdf-page-spec").value = "";
+  await run.onclick();
+  check(status().includes("页码") && $("#pdf-res-dl") && $("#pdf-result-badge").textContent === "上次结果", "previous result lost");
+  await navigate();
+  check($("[data-hjob]") && $("#pdf-result-badge"), "missing history on reopening");
+  $('[data-cat="convert"]').click();
+  $('[data-tool="text_to_pdf"]').click();
+  $("#pdf-t2p-content").value = "hello";
+  await $("#pdf-run-btn").onclick();
+  check($("#pdf-res-dl") && !$("#pdf-run-btn").disabled, "text export failed");
+  document.body.dataset.result = "passed";
+} catch (error) {
+  document.body.textContent = String(error.stack || error);
+}
+</script>
