@@ -28,5 +28,6 @@
 |T-016|R-01|MAINTENANCE|P1|提交既有 62 项历史 Markdown 删除并完成实机测试|main、origin、本机隔离容器及实机护栏|远端删除集完全相同，保留历史，11 项实机套件隔离运行，复核在用服务|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/PROJECT_STATE.md|tests/test_live_safety.py|T-016.json|实机写入仅限独立目标|本项停止，等待新授权|test|
 |T-017|R-08|BUG|P1|清空后新工作区触发旧文件数骤降保护，自动同步中止|同步脚本、rclone、Compose 与状态接口|新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期|CLOSED|NOT_REVIEWED|DEPLOYED|sync/sync.sh|tests/test_sync_safety.py|T-017.json|copy 保留远端独有文件，切回镜像须另审删除清单|本项停止，等待新授权|test|
 |T-018|R-01|MAINTENANCE|P1|历史需求分散、手册缺漏，按代码统一并约束后续同步|源码、清单、历史规格及回执|需求合并可追溯，操作与契约经核对，文档遗漏可拦截|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/REQUIREMENTS.md|tests/test_engineering_gates.py|T-018.json|外部服务与历史签收不推定|本项停止，等待新授权|test|
+|T-019|R-01|MAINTENANCE|P2|合并后仍留三个重复入口，手册文件名中英混用|文档索引、技能和验收脚本|删除指定跳转页，英文命名、引用和门禁通过，保留正文与历史证据|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|docs/DEVELOPMENT.md|tests/test_engineering_gates.py|NONE|站外旧书签需改用新入口|核验手册和引用|test|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

@@ -26,7 +26,7 @@ dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时�
 
 ### 外部接入与参数示例
 
-以下是隔离客户端的协议样例。省略真实授权头。普通用户入口见[使用手册](用户使用手册.md)。读回时同时检查返回实体的 id、status、source 和项目归属，禁止把开发令牌写进示例或版本库。
+以下是隔离客户端的协议样例。省略真实授权头。普通用户入口见[使用手册](USER_GUIDE.md)。读回时同时检查返回实体的 id、status、source 和项目归属，禁止把开发令牌写进示例或版本库。
 
 |目的|调用与数据|核对方式|
 |---|---|---|
@@ -137,7 +137,7 @@ export async function register(uiCtx) {
 1. 核对源码、依赖、路由冲突、权限、外发内容和旧数据兼容，保存旧版包、设置及私有数据恢复点。安装后核对 active 清单、静态资源、权限拒绝、重启和数据回读。
 2. 更新同名自定义插件需明确 overwrite。失败时检查旧目录、路由、作业和配置是否恢复。遇 recovery_failed 保留现场，禁止再次覆盖。不能用停用代替卸载。
 3. `DELETE /api/v1/plugins/{plugin_id}` 会清理配置和启用状态，默认保留私有数据，purge_data=true 会删除。内置仅标记卸载，可 POST 对应 /restore，自定义卸载移除代码，恢复需原包。恢复代码不会自动找回已删设置或数据。
-4. 在独立副本运行下列测试，再补插件自己的正反用例、浏览器和跨模块回归。涉及实际部署的步骤另按[运维手册](部署与运维手册.md)核准。
+4. 在独立副本运行下列测试，再补插件自己的正反用例、浏览器和跨模块回归。涉及实际部署的步骤另按[运维手册](OPERATIONS.md)核准。
 
 ```sh
 .venv/bin/python -IB scripts/quality.py test tests/test_plugin_scaffold.py tests/test_plugin_sdk_integration.py tests/test_plugin_zip_tx.py

@@ -53,7 +53,7 @@ def test_resume_detects_release_inputs_without_listing_private_paths(tmp_path, m
     inputs = {".dockerignore", "backend/Dockerfile", "docker/sync.Dockerfile",
               "backend/requirements.txt", "frontend/manifest.json", "frontend/icon.svg",
               "sync/filter-rules.txt", "plugins/example/plugin.json", "pyproject.toml"}
-    changed = inputs | {"docs/部署与运维手册.md"}
+    changed = inputs | {"docs/OPERATIONS.md"}
     names = changed | {"data/private.md", "scripts/private/example.py", "docs/TASK_CHECKPOINT.md"}
     tree = "".join(f"100644 blob {'0' * 40}\t{name}\0" for name in names)
     monkeypatch.setitem(pending.__globals__, "ROOT", tmp_path)
@@ -210,7 +210,7 @@ def test_documentation_requires_real_changes(monkeypatch):
     row = ["T-123", "R-01", "FEATURE"]
     path = "docs/REQUIREMENTS.md"
     evidence = {"implementationCommit": "a" * 40}
-    for paths in ([], ["CHANGELOG.md"], ["docs/PROJECT_STATE.md"], ["docs/用户使用手册.md"]):
+    for paths in ([], ["CHANGELOG.md"], ["docs/PROJECT_STATE.md"], ["docs/USER_GUIDE.md"]):
         with pytest.raises(ValueError):
             check(row, dict(evidence, documentation=paths))
     evidence["documentation"] = [path]
@@ -241,3 +241,12 @@ def test_documentation_requires_real_changes(monkeypatch):
     replies["log"] += "\ndocs(T-1234): unrelated prior task"
     with pytest.raises(ValueError, match="only commits"):
         check(row, evidence)
+
+
+def test_project_manual_filenames():
+    ck = load("checkpoint")
+    check = ck["check_manual_names"]
+    check(["docs/PROJECT_STATE.md", "docs/PLUGIN_SDK.md", "docs/USER_GUIDE.md"])
+    for name in ("手册", "user-guide", "User_Guide", "DOC__NAME"):
+        with pytest.raises(ValueError, match="manual filename"):
+            check([f"docs/{name}.md"])

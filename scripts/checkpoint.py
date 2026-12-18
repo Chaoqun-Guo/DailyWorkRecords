@@ -19,11 +19,10 @@ DEST = ROOT / "docs/.checkpoint.json"
 STATES = "PENDING IN_PROGRESS IMPLEMENTED_UNVERIFIED VERIFICATION_FAILED VERIFIED BLOCKED DEFERRED UNKNOWN CLOSED".split()
 TYPES = "FEATURE ENHANCEMENT BUG REFACTOR SECURITY PERFORMANCE TECH_DEBT MAINTENANCE RELEASE AUDIT".split()
 SKILLS = ("development", "maintenance", "verification", "release")
-REDIRECTS = {"docs/个人工作记录与知识管理系统需求文档.md", "docs/需求文档增量附录（V2.1~V2.2）.md",
-             "docs/系统架构与设计文档.md"}
-DOCS = [*sorted(REDIRECTS), "docs/用户使用手册.md", "docs/开发与插件SDK手册.md","README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
+DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
         *("docs/" + name + ".md" for name in ("REQUIREMENTS", "ARCHITECTURE", "DECISIONS",
-                                             "DEVELOPMENT", "QUALITY", "部署与运维手册")),
+                                             "DEVELOPMENT", "QUALITY", "OPERATIONS",
+                                             "PLUGIN_SDK", "USER_GUIDE")),
         *(".agents/skills/dwr-" + name + "/SKILL.md" for name in SKILLS)]
 RELEASE_FILES = {"Makefile", ".gitignore", ".dockerignore", "backend/Dockerfile",
                  "docker/sync.Dockerfile", "backend/requirements.txt", "pyproject.toml",
@@ -213,7 +212,20 @@ def check_catalog(requirements, manual, architecture, plugins, pages, routers, v
     require(not variables, "Missing operations settings: " + ", ".join(sorted(variables)))
 
 
+def check_manual_names(paths):
+    for path in paths:
+        require(re.fullmatch(r"docs/[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\.md", path),
+                "Invalid project manual filename. Use UPPER_SNAKE_CASE.md in docs/")
+
+
 def documentation_trace():
+    # Check registered manuals and tracked files, never inspect private untracked notes.
+    managed = {p for p in DOCS if p.startswith("docs/")} | {"docs/PROJECT_STATE.md"}
+    tracked = {p for p in git("ls-files", "-z", "--", "docs").split("\0")
+               if re.fullmatch(r"docs/[^/]+\.md", p, re.I) and (ROOT / p).exists()}
+    check_manual_names(managed | tracked)
+    require(tracked <= managed, "Register new project manuals in checkpoint.DOCS")
+
     def read(name):
         return local(name).read_text(encoding="utf-8")
 
@@ -241,8 +253,8 @@ def documentation_trace():
     settings = set(re.findall(r'alias="([A-Z_0-9]+)"', read("backend/app/config.py")))
     settings.update(re.findall(r"\$\{([A-Z_0-9]+)", read("docker-compose.yml")))
     settings.discard("HOME")
-    documented = set(re.findall(r"\b[A-Z_0-9]+\b", read("docs/部署与运维手册.md")))
-    check_catalog(read("docs/REQUIREMENTS.md"), read("docs/用户使用手册.md"),
+    documented = set(re.findall(r"\b[A-Z_0-9]+\b", read("docs/OPERATIONS.md")))
+    check_catalog(read("docs/REQUIREMENTS.md"), read("docs/USER_GUIDE.md"),
                   read("docs/ARCHITECTURE.md"), plugins, pages, routers, settings - documented,
                   git("show", "HEAD:docs/REQUIREMENTS.md"))
 
@@ -252,7 +264,7 @@ def check_documentation(row, evidence):
     if row[2] in ("AUDIT", "RELEASE"):
         return
     paths = evidence.get("documentation")
-    manuals = {p for p in DOCS if p.startswith("docs/") and p.endswith(".md")} - REDIRECTS
+    manuals = {p for p in DOCS if p.startswith("docs/") and p.endswith(".md")}
     require(isinstance(paths, list) and paths and all(p in manuals for p in paths),
             "Missing authoritative documentation changes")
     if row[2] == "FEATURE":
@@ -269,7 +281,7 @@ def check_documentation(row, evidence):
     task_id = rf"(?<![A-Za-z0-9]){re.escape(row[0])}(?![A-Za-z0-9])"
     require(subjects and all(re.search(task_id, title) for title in subjects),
             "Documentation range must contain only commits for this task")
-    changed = git("diff", "--diff-filter=AM", "--name-only", "-z", base, commit, "--", *paths)
+    changed = git("diff", "--no-renames", "--diff-filter=AM", "--name-only", "-z", base, commit, "--", *paths)
     require(set(paths) <= set(changed.split("\0")), "Declared manual not changed in implementation")
     for name in paths:
         require(git("rev-parse", f"{commit}:{name}") == git("hash-object", "--", name),

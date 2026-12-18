@@ -4,12 +4,12 @@
 
 |现在要做什么|从这里开始|
 |---|---|
-|第一次登录、记一条工作、生成日报|[用户使用手册](docs/用户使用手册.md)|
-|查插件入口、PDF 处理或同步提示|[应用中心与插件速查](docs/用户使用手册.md#应用中心与插件速查) · [同步与备份](docs/用户使用手册.md#同步备份与危险操作)|
+|第一次登录、记一条工作、生成日报|[用户使用手册](docs/USER_GUIDE.md)|
+|查插件入口、PDF 处理或同步提示|[应用中心与插件速查](docs/USER_GUIDE.md#应用中心与插件速查) · [同步与备份](docs/USER_GUIDE.md#同步备份与危险操作)|
 |查产品范围、原需求及后续扩展|[合并需求文档](docs/REQUIREMENTS.md) · [任务、缺口和部署状态](docs/PROJECT_STATE.md)|
 |理解存储、接口、权限、并发和恢复|[系统架构与设计](docs/ARCHITECTURE.md) · [长期决策](docs/DECISIONS.md)|
-|开发功能或插件|[开发与插件 SDK 手册](docs/开发与插件SDK手册.md) · [自主开发流程](docs/DEVELOPMENT.md) · [质量与验收](docs/QUALITY.md)|
-|安装、发布、迁移、排障或回滚|[部署与运维手册](docs/部署与运维手册.md) · [变更记录](CHANGELOG.md)|
+|开发功能或插件|[开发与插件 SDK 手册](docs/PLUGIN_SDK.md) · [自主开发流程](docs/DEVELOPMENT.md) · [质量与验收](docs/QUALITY.md)|
+|安装、发布、迁移、排障或回滚|[部署与运维手册](docs/OPERATIONS.md) · [变更记录](CHANGELOG.md)|
 |交给 Codex 开发或从断点继续|[长期工程指令](AGENTS.md) · [文档联动规则](docs/DEVELOPMENT.md#doc-sync)|
 
 开发者在准备好依赖的独立检出中运行 `make doctor` 和 `make trace`，再用 `make dev` 启动临时副本。`make release-check` 运行离线发布检查，不会部署。当前工作区可能挂载真实数据与插件，禁止直接在仓库根运行 pytest、启动业务服务或进行覆盖式导入。

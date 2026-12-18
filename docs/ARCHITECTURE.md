@@ -128,6 +128,6 @@ erDiagram
 ## 身份、同步与故障边界
 
 - [auth.py](../backend/app/auth.py) 初始化管理员验证信息，JWT 使用 HS256 和版本检查，有效期七天。改密后检查旧会话失效。外部 Token 按摘要、有效期和作用域检查，受限入口也可接受管理员 JWT 的完整权限，采集令牌不能反向访问管理员接口。分享口令仅适用于指定分享。
-- [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](开发与插件SDK手册.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
+- [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](PLUGIN_SDK.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
 - [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
-- 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](部署与运维手册.md)。
+- 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](OPERATIONS.md)。
