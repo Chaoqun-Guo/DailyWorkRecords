@@ -29,7 +29,7 @@
 |T-017|R-08|BUG|P1|清空后新工作区触发旧文件数骤降保护，自动同步中止|同步脚本、rclone、Compose 与状态接口|新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期|CLOSED|NOT_REVIEWED|DEPLOYED|sync/sync.sh|tests/test_sync_safety.py|T-017.json|copy 保留远端独有文件，切回镜像须另审删除清单|本项停止，等待新授权|test|
 |T-018|R-01|MAINTENANCE|P1|历史需求分散、手册缺漏，按代码统一并约束后续同步|源码、清单、历史规格及回执|需求合并可追溯，操作与契约经核对，文档遗漏可拦截|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/REQUIREMENTS.md|tests/test_engineering_gates.py|T-018.json|外部服务与历史签收不推定|本项停止，等待新授权|test|
 |T-019|R-01|MAINTENANCE|P2|合并后仍留三个重复入口，手册文件名中英混用|文档索引、技能和验收脚本|删除指定跳转页，英文命名、引用和门禁通过，保留正文与历史证据|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/DEVELOPMENT.md|tests/test_engineering_gates.py|T-019.json|站外旧书签需改用新入口|本项停止，等待新授权|test|
-|T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|NONE|外部服务及历史行为按实际证据限定|完整门禁与隔离实机|release|
+|T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|T-020.json|外部服务及历史行为按实际证据限定|本项停止，等待新授权|release|
 |T-021|R-09|BUG|P1|整改插件审计发现的真实触发、重复执行、剪藏漏事件、调试授权和历史写入问题|T-020 与独立 codex/T021-plugin-integration 工作树|确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见|IN_PROGRESS|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_phase4_platform_upgrades.py|NONE|源码直挂，合入当前工作区前须单独授权|在独立插件分支隔离核验|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
