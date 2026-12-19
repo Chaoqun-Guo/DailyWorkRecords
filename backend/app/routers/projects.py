@@ -163,6 +163,12 @@ def archive_project(project_id: str, request: Request, db: Database = Depends(ge
     return ok_response(_svc(request, db).archive_project(project_id))
 
 
+@router.get("/{project_id}/summaries")
+def list_project_summaries(project_id: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+    items = _svc(request, db).list_summaries(project_id)
+    return ok_response({"items": items, "total": len(items)})
+
+
 @router.post("/{project_id}/summaries", status_code=201)
 def create_project_summary(
     project_id: str,

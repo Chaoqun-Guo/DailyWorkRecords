@@ -9,7 +9,7 @@
 |make doctor / make static|忽略规则、隔离路径、依赖及 Node 版本 / Python 3.11 语法与 JS 模块语法，不含静态类型证明|
 |make trace / make resume|登记、证据、核心链接、技能和规则检查 / 断点与 Git 现场对照|
 |make backend / make integration|unit 或 api 标记 / integration 标记，不涵盖所有未标记用例|
-|make frontend / make e2e|静态资源与侧栏 / 真实无头浏览器、回环桥与 TestClient 导入恢复场景|
+|make frontend / make e2e|静态资源与侧栏 / 真实无头浏览器、回环桥与 TestClient 覆盖导入恢复、PDF、六模块和插件路由、初始化与拉取确认。浏览器的 WebDAV 差异与合并使用替身，协议另验|
 |make consistency|跨资源、附件、连接、ZIP、加密备份、插件事务和混合恢复|
 |make collect / make test / make offline|收集全部 / 执行离线 / 收集并执行离线。单项用 Python 入口追加 test tests/test_auth.py 等|
 |make compose / make release-check|临时配置静默解析 / trace、隔离、依赖、静态、Compose、收集与完整离线回归|

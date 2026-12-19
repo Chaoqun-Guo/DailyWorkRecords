@@ -9,6 +9,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.file_batch import mutation
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.task_repo import TaskRepo
@@ -54,7 +55,7 @@ class TaskService:
                 body = ""
             data["content"] = body
             with self.db.read_conn() as conn:
-                recs, _ = RecordRepo.list_records(conn, task_id=row["id"], page=1, page_size=50)
+                recs, _ = RecordRepo.list_records(conn, task_id=row["id"], page=1, page_size=-1)
             data["related_records"] = recs
         return data
 
@@ -206,6 +207,13 @@ class TaskService:
         return [self._enrich(r) for r in rows]
 
     def update_task(self, task_id: str, req: TaskUpdate) -> dict[str, Any]:
+        return self.update_task_with_previous(task_id, req)[0]
+
+    def update_task_with_previous(self, task_id: str, req: TaskUpdate) -> tuple[dict[str, Any], str]:
+        with mutation(self, "task.update") as batch:
+            return self._update_task(batch, task_id, req)
+
+    def _update_task(self, batch, task_id, req):
         with self.db.read_conn() as conn:
             existing = TaskRepo.get_by_id(conn, task_id)
         if not existing:
@@ -220,7 +228,7 @@ class TaskService:
         elif new_status != "done" and existing["status"] == "done":
             completed_at = None
 
-        norm_proj_id = (req.project_id.strip() or None) if req.project_id is not None else existing["project_id"]
+        norm_proj_id = ((req.project_id or "").strip() or None) if "project_id" in req.model_fields_set else existing["project_id"]
         updated = {
             **existing,
             "title": req.title.strip() if req.title is not None else existing["title"],
@@ -228,17 +236,17 @@ class TaskService:
             "project_id": norm_proj_id,
             "status": new_status,
             "priority": req.priority if req.priority is not None else existing["priority"],
-            "due_date": req.due_date if req.due_date is not None else existing["due_date"],
+            "due_date": req.due_date if "due_date" in req.model_fields_set else existing["due_date"],
             "completed_at": completed_at,
             "updated_at": ts,
         }
         new_body = req.content if req.content is not None else old_body
-        self.md.write_entity(existing["file_path"], self._frontmatter(updated), new_body)
-        with self.db.transaction() as conn:
+        batch.entity(existing["file_path"], self._frontmatter(updated), new_body)
+        with batch.transaction() as conn:
             TaskRepo.update(conn, task_id, updated)
             TaskRepo.sync_fts(conn, task_id, updated["title"], updated["description"], new_body)
             saved = TaskRepo.get_by_id(conn, task_id)
-        return self._enrich(saved or updated, include_content=True)
+        return self._enrich(saved or updated, include_content=True), existing["status"]
 
     def change_status(self, task_id: str, status: str) -> dict[str, Any]:
         return self.update_task(task_id, TaskUpdate(status=status))  # type: ignore[arg-type]

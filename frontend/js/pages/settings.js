@@ -4,7 +4,7 @@ import { clearToken } from "../auth.js";
 import { bindDualVerify, confirmDialog, dualVerifyHtml, openModal } from "../components/modal.js";
 import { skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { enablePointerDragSort, loadActivePlugins, unloadAllPlugins } from "../plugin-loader.js";
+import { enablePointerDragSort, loadActivePlugins, resetWithPluginHistory, unloadAllPlugins } from "../plugin-loader.js";
 import { refreshLookups } from "../state.js";
 import { copyToClipboard, escapeHtml, formatTimeShort, syncStatusLabel } from "../utils.js";
 
@@ -1434,9 +1434,20 @@ export async function renderSettings(container, { query } = {}) {
 
     const pullBtn = container.querySelector("#set-sync-pull");
     pullBtn.onclick = () =>
-      runWithGuard(pullBtn, "拉取合并中…", async () => {
+      runWithGuard(pullBtn, "检查远端差异…", async () => {
         try {
-          const res = await api.post("/sync/pull-merge");
+          const { summary } = await api.get("/sync/remote-preview");
+          if (!pullBtn.isConnected) return;
+          const proof = await confirmDialog({
+            title: "确认从 WebDAV 拉取合并",
+            message: `预估仅远端 ${summary.remote_only} 项，远端较新 ${summary.remote_newer} 项，潜在冲突 ${summary.conflicts_potential} 项。将按执行时的远端内容写入本地，可能重新导入已清空的历史、更新文件和重建索引。冲突会保留副本。此操作不改变自动上传模式。`,
+            confirmText: "确认拉取合并",
+            requireWord: "PULL",
+            returnVerification: true,
+          });
+          if (!proof || !pullBtn.isConnected) return;
+          pullBtn.textContent = "拉取合并中…";
+          const res = await api.post("/sync/pull-merge", { confirm_text: proof.word });
           if (!pullBtn.isConnected) return;
           const msg = `拉取 ${res.pulled || 0}, 更新 ${res.updated || 0}, 冲突 ${res.conflicted || 0}`;
           showToast(msg, res.conflicted > 0 ? "warning" : "success");
@@ -2623,13 +2634,13 @@ export async function renderSettings(container, { query } = {}) {
       if (!ok || !sysInitRunBtn.isConnected) return;
       await runWithGuard(sysInitRunBtn, "初始化中…", async () => {
         try {
-          const res = await api.post("/system/initialize", {
+          const res = await resetWithPluginHistory(chosen, () => api.post("/system/initialize", {
             resources: chosen,
             confirm_text: ok.word,
             admin_password: ok.password,
-          });
+          }));
           await refreshLookups();
-          if (chosen.includes("plugins_data") || chosen.includes("custom_plugins")) {
+          if (chosen.some(key => ["plugins_data", "custom_plugins", "system_prefs"].includes(key))) {
             await loadActivePlugins();
           }
           const consistent = res?.integrity?.is_consistent ? "数据一致性正常" : "请检查完整性";

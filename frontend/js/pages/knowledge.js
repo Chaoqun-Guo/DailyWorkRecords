@@ -130,6 +130,7 @@ export async function renderKnowledge(container, { param, query }) {
 
   async function openArticleDetail(id, detContainer) {
     let art = await api.get(`/knowledge/articles/${id}`);
+    if (selectedArticleId !== id || !detContainer.isConnected) return;
     const renderOutgoingHtml = (links) =>
       renderOutgoingLinksHtml(links, {
         unlinkPrefix: "data-ka-unlink",
@@ -502,7 +503,7 @@ export async function renderKnowledge(container, { param, query }) {
             openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
           };
         });
-        if (selectedArticleId && res.items.some((x) => x.id === selectedArticleId)) {
+        if (selectedArticleId && (selectedArticleId === param || res.items.some((x) => x.id === selectedArticleId))) {
           await openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
         }
       }
@@ -723,7 +724,8 @@ export async function renderKnowledge(container, { param, query }) {
         };
       });
     } else if (tab === "resolved") {
-      const res = await api.get("/problems?status=resolved&page_size=50");
+      const res = await api.get(`/problems?status=resolved&page_size=50&page=${page}`);
+      if (tab !== "resolved") return;
       body.innerHTML = res.items.length
         ? res.items
             .map(
@@ -736,7 +738,13 @@ export async function renderKnowledge(container, { param, query }) {
             </div>`
             )
             .join("")
-        : emptyState("🟢", "暂无已解决的问题沉淀");
+        : emptyState("🟢", "暂无已解决的问题");
+      const pager = document.createElement("div");
+      body.append(pager);
+      renderPagination(pager, {
+        page, pageSize: 50, total: res.total,
+        onPageChange: next => { page = next; loadTab(); },
+      });
     } else if (tab === "graph") {
       await renderKnowledgeGraph(body, {
         centerType,

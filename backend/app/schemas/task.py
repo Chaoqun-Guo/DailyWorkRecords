@@ -1,13 +1,23 @@
 """Task Pydantic schemas."""
 
+from datetime import date
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 TaskStatus = Literal["todo", "doing", "done", "cancelled"]
 TaskPriority = Literal["P0", "P1", "P2", "P3"]
 
 
-class TaskCreate(BaseModel):
+class _TaskDeadline(BaseModel):
+    @field_validator("due_date", check_fields=False)
+    @classmethod
+    def validate_due_date(cls, value: str | None) -> str | None:
+        if value:
+            date.fromisoformat(value)
+        return value
+
+
+class TaskCreate(_TaskDeadline):
     title: str = Field(..., min_length=1)
     description: str = ""
     content: str = ""
@@ -17,7 +27,7 @@ class TaskCreate(BaseModel):
     due_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
-class TaskUpdate(BaseModel):
+class TaskUpdate(_TaskDeadline):
     title: str | None = Field(default=None, min_length=1)
     description: str | None = None
     content: str | None = None

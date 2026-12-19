@@ -127,7 +127,7 @@ def test_webdav_disabled_returns_400(client: TestClient, auth_headers: dict[str,
     assert r1.status_code == 400
     assert r1.json()["code"] == "E-3001"
 
-    r2 = client.post("/api/v1/sync/pull-merge", headers=auth_headers)
+    r2 = client.post("/api/v1/sync/pull-merge", headers=auth_headers, json={"confirm_text": "PULL"})
     assert r2.status_code == 400
     assert r2.json()["code"] == "E-3001"
 
@@ -277,7 +277,7 @@ def test_remote_preview_and_pull_merge_full_lifecycle(
     assert not any(m == "GET" for m, _, _ in transport.requests)
 
     # 2. Pull-Merge
-    pull_resp = tc.post("/api/v1/sync/pull-merge", headers=headers)
+    pull_resp = tc.post("/api/v1/sync/pull-merge", headers=headers, json={"confirm_text": "PULL"})
     assert pull_resp.status_code == 200
     pull = pull_resp.json()["data"]
     assert pull["pulled"] == 1
@@ -419,7 +419,7 @@ def test_pull_merge_mid_batch_failure_preserves_original_workspace_and_retry(
     )
     _patch_httpx_client(monkeypatch, transport_net)
 
-    resp = tc.post("/api/v1/sync/pull-merge", headers=headers)
+    resp = tc.post("/api/v1/sync/pull-merge", headers=headers, json={"confirm_text": "PULL"})
     assert resp.status_code == 502
     assert resp.json()["code"] == "E-5002"
 
@@ -1220,3 +1220,12 @@ def test_backup_schedule_persistence_and_idempotent_runner(
     assert r_next["triggered"] is True
     assert client.get("/api/v1/backup/archives", headers=auth_headers).json()["data"]["total"] == 2
 
+
+
+def test_pull_requires_explicit_consent(client, auth_headers, monkeypatch):
+    def unexpected(*args):
+        pytest.fail("unconfirmed request reached SyncService")
+    monkeypatch.setattr("app.services.sync_service.SyncService.pull_merge", unexpected)
+    for payload in (None, {}, {"confirm_text": True}, {"confirm_text": "cancel"}):
+        response = client.post("/api/v1/sync/pull-merge", headers=auth_headers, json=payload)
+        assert response.status_code == 422

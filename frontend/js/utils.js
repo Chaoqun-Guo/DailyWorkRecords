@@ -58,7 +58,7 @@ export function entityHref(entityType, id) {
   if (entityType === "record") return `#/notes/${id}`;
   if (entityType === "project") return `#/projects/${id}`;
   if (entityType === "problem") return `#/problems/${id}`;
-  if (entityType === "task") return `#/tasks`;
+  if (entityType === "task") return `#/tasks/${id}`;
   if (entityType === "knowledge") return `#/knowledge/${id}`;
   if (entityType === "report") return `#/reports/${id}`;
   return "#/dashboard";

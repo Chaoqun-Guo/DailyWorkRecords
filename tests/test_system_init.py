@@ -225,3 +225,38 @@ def test_verify_password_and_system_init_dual_check(
         json={"resources": ["backups"], "confirm_text": "INIT", "admin_password": "test-pass-123"},
     )
     assert ok_init.status_code == 200
+
+
+def test_plugin_history_is_selective_and_runtime_is_fresh(client, auth_headers, isolated_env):
+    manager = client.app.state.plugin_manager
+    pid = "pdf-toolkit"
+    manager.update_plugin_preferences({"pinned": [pid], "record_recent": pid, "hidden": ["workflow-pipelines"]})
+    ctx = manager._contexts[pid]
+    marker = ctx.data_dir / "old.json"
+    marker.write_text("[]")
+    manager.emit_event("fixture.history")
+    manager._scheduler_logs.append({"plugin_id": pid})
+    jobs = manager._scheduled_jobs
+    assert jobs
+    jobs[0].update(last_error="old", run_count=1)
+    mounted = set(manager._mounted_plugin_ids)
+    routes = len(client.app.router.routes)
+
+    def initialize(resource):
+        response = client.post("/api/v1/system/initialize", headers=auth_headers, json={
+            "resources": [resource], "confirm_text": "INIT", "admin_password": "test-pass-123"})
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["recovery_point"]
+
+    initialize("tasks")
+    assert marker.exists() and manager.list_recent_events() and manager.list_scheduler_logs()
+    assert manager.get_plugin_preferences()["recent"] == [pid]
+    initialize("plugins_data")
+    prefs = manager.get_plugin_preferences()
+    assert prefs["recent"] == [] and prefs["pinned"] == [pid] and prefs["hidden"] == ["workflow-pipelines"]
+    assert not marker.exists() and not manager.list_recent_events() and not manager.list_scheduler_logs()
+    assert manager._contexts[pid] is not ctx and mounted == manager._mounted_plugin_ids
+    assert routes == len(client.app.router.routes)
+    assert len(jobs) == len(manager._scheduled_jobs)
+    assert all(j["run_count"] == 0 and not j["last_error"] and j["last_run"] > 0 for j in manager._scheduled_jobs)
+    assert client.get("/api/v1/plugins/pdf-toolkit/history", headers=auth_headers).status_code == 200

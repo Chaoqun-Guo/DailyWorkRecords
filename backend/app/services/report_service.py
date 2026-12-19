@@ -18,6 +18,7 @@ from app.repositories.task_repo import TaskRepo
 from app.services.llm_service import LLMService
 from app.utils.time_utils import iso_week_id, month_bounds, now_iso, today_str, week_bounds
 
+# Internal aggregate queries use SQLite LIMIT -1 to include every page.
 logger = logging.getLogger("worklog.services.reports")
 
 _POLISH_STYLE_PROMPTS: dict[str, str] = {
@@ -44,7 +45,7 @@ def render_daily_report(
     for pr in resolved_problems:
         done_lines.append(f"- [解决问题] {pr['title']}")
     for r in records:
-        title = r.get("title") or r.get("excerpt", "").splitlines()[0] if r.get("excerpt") else "工作记录"
+        title = r.get("title") or (r["excerpt"].splitlines()[0] if r.get("excerpt") else "工作记录")
         proj = f" [{r['project_name']}]" if r.get("project_name") else ""
         done_lines.append(f"- [记录]{proj} {title}")
     if not done_lines:
@@ -85,6 +86,7 @@ def render_weekly_report(
     """Pure function: aggregate weekly report."""
     summary = f"统计周期：{start_date} ~ {end_date}。共沉淀工作记录 {len(records)} 条，完成任务 {len(done_tasks)} 项，解决问题 {len(resolved_problems)} 个。"
     done_lines = [f"- [{t.get('project_name') or '未归类'}] {t['title']}" for t in done_tasks]
+    done_lines += [f"- [解决问题] {p['title']}" for p in resolved_problems]
     done_lines += [f"- [记录 {r['record_date']}] {r.get('title') or r['id'][:8]}" for r in records]
     if not done_lines:
         done_lines = ["- 本周暂无完成记录"]
@@ -204,6 +206,9 @@ class ReportService:
             row = {
                 **existing,
                 "version": new_ver,
+                "report_date": report_date,
+                "start_date": start_date if start_date is not None else existing["start_date"],
+                "end_date": end_date if end_date is not None else existing["end_date"],
                 "status": status,
                 "file_path": file_path,
                 "updated_at": ts,
@@ -252,7 +257,7 @@ class ReportService:
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_daily(conn, target_date)
             records, _ = RecordRepo.list_records(
-                conn, start_date=target_date, end_date=target_date, page=1, page_size=200
+                conn, start_date=target_date, end_date=target_date, page=1, page_size=-1
             )
             for r in records:
                 try:
@@ -261,7 +266,7 @@ class ReportService:
                 except AppError:
                     r["excerpt"] = ""
 
-            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=500)
+            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=-1)
             done_tasks = [
                 t for t in all_tasks
                 if t["status"] == "done" and (t.get("completed_at") or "").startswith(target_date)
@@ -269,7 +274,7 @@ class ReportService:
             doing_tasks = [t for t in all_tasks if t["status"] == "doing"]
             todo_tasks = [t for t in all_tasks if t["status"] == "todo"]
 
-            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=200)
+            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=-1)
             resolved_probs = [
                 p for p in all_probs
                 if p["status"] == "resolved" and (p.get("resolved_at") or "").startswith(target_date)
@@ -323,30 +328,41 @@ class ReportService:
             s, e = week_bounds(None, self.settings.tz)
             start_date = start_date or s
             end_date = end_date or e
+        if start_date > end_date:
+            raise AppError("E-3001", "周报开始日期不能晚于结束日期", status_code=400)
         week_label = iso_week_id(start_date)
         file_path = f"reports/weekly/{week_label}.md"
 
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_by_path(conn, file_path)
             records, _ = RecordRepo.list_records(
-                conn, start_date=start_date, end_date=end_date, page=1, page_size=500
+                conn, start_date=start_date, end_date=end_date, page=1, page_size=-1
             )
-            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=500)
+            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=-1)
             done_tasks = [
                 t for t in all_tasks
                 if t["status"] == "done" and start_date <= (t.get("completed_at") or "")[:10] <= end_date
             ]
             doing_tasks = [t for t in all_tasks if t["status"] == "doing"]
-            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=200)
+            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=-1)
             resolved_probs = [
                 p for p in all_probs
                 if p["status"] == "resolved" and start_date <= (p.get("resolved_at") or "")[:10] <= end_date
             ]
             open_probs = [p for p in all_probs if p["status"] != "resolved"]
 
+            daily, _ = ReportRepo.list_reports(
+                conn, report_type="daily", start_date=start_date, end_date=end_date, sort="report_date", page_size=-1
+            )
+
         content = render_weekly_report(
             start_date, end_date, records, done_tasks, doing_tasks, resolved_probs, open_probs
         )
+        if daily:
+            content += "\n\n## 日报素材"
+            for item in daily:
+                _, body = self.md.read_entity(item["file_path"])
+                content += f"\n\n### {item['report_date']}\n\n" + "\n".join("> " + line for line in body.splitlines())
         return self._save_report(
             existing=existing,
             report_type="weekly",
@@ -368,14 +384,14 @@ class ReportService:
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_by_path(conn, file_path)
             records, _ = RecordRepo.list_records(
-                conn, start_date=start_date, end_date=end_date, page=1, page_size=1000
+                conn, start_date=start_date, end_date=end_date, page=1, page_size=-1
             )
-            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=1000)
+            all_tasks, _ = TaskRepo.list_tasks(conn, page=1, page_size=-1)
             done_tasks = [
                 t for t in all_tasks
                 if t["status"] == "done" and start_date <= (t.get("completed_at") or "")[:10] <= end_date
             ]
-            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=500)
+            all_probs, _ = ProblemRepo.list_problems(conn, page=1, page_size=-1)
             resolved_probs = [
                 p for p in all_probs
                 if p["status"] == "resolved" and start_date <= (p.get("resolved_at") or "")[:10] <= end_date
@@ -405,9 +421,9 @@ class ReportService:
                 raise AppError("E-2001", "项目不存在", status_code=404)
             file_path = f"projects/{proj['slug']}/summaries/latest-summary.md"
             existing = ReportRepo.get_by_path(conn, file_path)
-            records, _ = RecordRepo.list_records(conn, project_id=project_id, page=1, page_size=200)
-            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=200)
-            problems, _ = ProblemRepo.list_problems(conn, project_id=project_id, page=1, page_size=200)
+            records, _ = RecordRepo.list_records(conn, project_id=project_id, page=1, page_size=-1)
+            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=-1)
+            problems, _ = ProblemRepo.list_problems(conn, project_id=project_id, page=1, page_size=-1)
 
         content = render_project_report(proj, records, tasks, problems)
         return self._save_report(

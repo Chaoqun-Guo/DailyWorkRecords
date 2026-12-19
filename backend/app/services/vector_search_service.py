@@ -119,10 +119,10 @@ class VectorSearchService:
                     where.append("k.project_id = ?")
                     params.append(project_id)
                 if start_date:
-                    where.append("substr(k.updated_at, 1, 10) >= ?")
+                    where.append("substr(k.created_at, 1, 10) >= ?")
                     params.append(start_date)
                 if end_date:
-                    where.append("substr(k.updated_at, 1, 10) <= ?")
+                    where.append("substr(k.created_at, 1, 10) <= ?")
                     params.append(end_date)
                 if tags:
                     for t in tags:
@@ -162,6 +162,12 @@ class VectorSearchService:
                 if project_id:
                     where.append("t.project_id = ?")
                     params.append(project_id)
+                if start_date:
+                    where.append("substr(t.created_at, 1, 10) >= ?")
+                    params.append(start_date)
+                if end_date:
+                    where.append("substr(t.created_at, 1, 10) <= ?")
+                    params.append(end_date)
                 rows = conn.execute(
                     f"""
                     SELECT t.id, t.title, t.project_id, t.status, t.priority, t.due_date, t.updated_at,
@@ -193,6 +199,12 @@ class VectorSearchService:
                 if project_id:
                     where.append("pr.project_id = ?")
                     params.append(project_id)
+                if start_date:
+                    where.append("substr(pr.created_at, 1, 10) >= ?")
+                    params.append(start_date)
+                if end_date:
+                    where.append("substr(pr.created_at, 1, 10) <= ?")
+                    params.append(end_date)
                 rows = conn.execute(
                     f"""
                     SELECT pr.id, pr.title, pr.project_id, pr.status, pr.updated_at,
@@ -224,6 +236,12 @@ class VectorSearchService:
                 if project_id:
                     where.append("rm.project_id = ?")
                     params.append(project_id)
+                if start_date:
+                    where.append("rm.report_date >= ?")
+                    params.append(start_date)
+                if end_date:
+                    where.append("rm.report_date <= ?")
+                    params.append(end_date)
                 rows = conn.execute(
                     f"""
                     SELECT rm.id, rm.type, rm.report_date, rm.project_id, rm.updated_at,
@@ -294,22 +312,27 @@ class VectorSearchService:
         q_norm = math.sqrt(sum(v * v for v in q_vec.values())) or 1.0
 
         q_tok_set = set(q_tokens)
-        scored: list[dict[str, Any]] = []
-        for idx, d in enumerate(docs):
-            tf = doc_tfs[idx]
-            common = q_tok_set & set(tf.keys())
-            if not common:
-                continue
-            dot = 0.0
-            d_norm_sq = 0.0
+        def similarity(tf: Counter[str]) -> float:
+            dot = d_norm_sq = 0.0
             for tok, cnt in tf.items():
                 idf = math.log((n_docs + 1.0) / (df.get(tok, 1) + 1.0)) + 1.0
-                w = (1.0 + math.log(cnt)) * idf
-                d_norm_sq += w * w
-                if tok in q_vec:
-                    dot += w * q_vec[tok]
-            d_norm = math.sqrt(d_norm_sq) or 1.0
-            sim = dot / (q_norm * d_norm)
+                weight = (1.0 + math.log(cnt)) * idf
+                d_norm_sq += weight * weight
+                dot += weight * q_vec.get(tok, 0.0)
+            return dot / (q_norm * (math.sqrt(d_norm_sq) or 1.0))
+
+        scored: list[dict[str, Any]] = []
+        for d, tf in zip(docs, doc_tfs):
+            if q_tok_set.isdisjoint(tf):
+                continue
+            sim = similarity(tf)
+            # A long report can dilute an entire matching paragraph below the
+            # threshold. Score matching paragraphs using the same corpus IDF.
+            if sim < min_similarity and q_tok_set.issubset(tf):
+                for paragraph in d["body"].split("\n\n"):
+                    passage = Counter(tokenize_semantic(paragraph))
+                    if q_tok_set.issubset(passage):
+                        sim = max(sim, similarity(passage))
             if sim < min_similarity:
                 continue
             scored.append(

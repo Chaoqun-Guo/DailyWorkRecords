@@ -14,7 +14,7 @@ const STATUS_LABELS = {
   cancelled: "已取消",
 };
 
-export async function renderTasks(container) {
+export async function renderTasks(container, { param } = {}) {
   let currentView = "kanban"; // kanban | list | today | overdue | history
   let filterProject = "";
   let filterPriority = "";
@@ -141,6 +141,10 @@ export async function renderTasks(container) {
       `,
       onMount: (box, close) => {
         if (existing) {
+          const project = box.querySelector("#tm-proj");
+          if (existing.project_id && !project.value) {
+            project.add(new Option(existing.project_name || existing.project_id, existing.project_id, true, true));
+          }
           mountEntityActions(box.querySelector("#tm-plugin-actions"), "task", existing);
           api
             .get(`/tasks/${existing.id}`)
@@ -499,4 +503,12 @@ export async function renderTasks(container) {
   });
 
   await loadTasks();
+  if (param) {
+    try {
+      const task = await api.get(`/tasks/${encodeURIComponent(param)}`);
+      if (container.querySelector("#task-create-btn")) openTaskModal(task);
+    } catch (err) {
+      showToast(err.message || "任务不存在", "error");
+    }
+  }
 }

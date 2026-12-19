@@ -27,6 +27,7 @@ from app.schemas.project import (
 from app.utils.file_utils import atomic_write_text, safe_join
 from app.utils.time_utils import now_iso
 
+# Internal aggregate queries use SQLite LIMIT -1 to include every page.
 logger = logging.getLogger("worklog.services.projects")
 
 
@@ -113,7 +114,7 @@ class ProjectService:
             if not row:
                 raise AppError("E-2001", "项目不存在", status_code=404, detail=project_id)
             milestones = ProjectRepo.list_milestones(conn, project_id)
-            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=200)
+            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=-1)
         try:
             _, body = self.md.read_entity(row["file_path"])
         except AppError:
@@ -346,9 +347,9 @@ class ProjectService:
             proj = ProjectRepo.get_by_id(conn, project_id)
             if not proj:
                 raise AppError("E-2001", "项目不存在", status_code=404)
-            records, _ = RecordRepo.list_records(conn, project_id=project_id, page=1, page_size=100)
-            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=100)
-            problems, _ = ProblemRepo.list_problems(conn, project_id=project_id, page=1, page_size=100)
+            records, _ = RecordRepo.list_records(conn, project_id=project_id, page=1, page_size=-1)
+            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=-1)
+            problems, _ = ProblemRepo.list_problems(conn, project_id=project_id, page=1, page_size=-1)
             milestones = ProjectRepo.list_milestones(conn, project_id)
 
         events: list[dict[str, Any]] = [
@@ -460,6 +461,22 @@ class ProjectService:
             article_id, KnowledgeUpdate(project_id="")
         )
         return {"article": updated, "unlinked": True}
+
+    def list_summaries(self, project_id: str) -> list[dict[str, Any]]:
+        with self.db.read_conn() as conn:
+            project = ProjectRepo.get_by_id(conn, project_id)
+        if not project:
+            raise AppError("E-2001", "项目不存在", status_code=404)
+        directory = self.md.resolve_rel(f"projects/{project['slug']}/summaries")
+        summaries = []
+        for path in directory.glob("*.md"):
+            if path.name == "latest-summary.md" or path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(self.md.root).as_posix()
+            meta, body = self.md.read_entity(rel)
+            if meta.get("type") == "summary" and meta.get("project_id") == project_id:
+                summaries.append({**meta, "content": body, "file_path": rel})
+        return sorted(summaries, key=lambda item: (str(item.get("created_at")), item["file_path"]), reverse=True)
 
     def create_summary(self, project_id: str, req: ProjectSummaryCreate) -> dict[str, Any]:
         with self.db.read_conn() as conn:

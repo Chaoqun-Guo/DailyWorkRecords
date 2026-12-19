@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 def test_daily_report_pure_and_never_overwrites_manual_edit(
     client: TestClient, auth_headers: dict[str, str], isolated_env: dict[str, Path]
 ):
-    target_date = "2026-11-30"
+    from app.utils.time_utils import today_str
+    target_date = today_str(client.app.state.settings.tz)
     rec = client.post(
         "/api/v1/records",
         headers=auth_headers,
@@ -19,7 +20,7 @@ def test_daily_report_pure_and_never_overwrites_manual_edit(
         headers=auth_headers,
         json={"title": "实现日报纯函数", "status": "done"},
     ).json()["data"]
-    assert task["completed_at"].startswith(target_date) or True
+    assert task["completed_at"].startswith(target_date)
 
     # Generate daily report
     gen = client.post(
@@ -33,6 +34,7 @@ def test_daily_report_pure_and_never_overwrites_manual_edit(
     assert "## 进行中与卡点" in report["content"]
     assert "## 明日预设" in report["content"]
     assert "完成数据层" in report["content"]
+    assert "实现日报纯函数" in report["content"]
 
     # Constraint B-5: original record must be untouched
     assert rec_file.read_bytes() == rec_bytes_before

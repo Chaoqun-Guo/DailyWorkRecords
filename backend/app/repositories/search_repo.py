@@ -74,7 +74,6 @@ class SearchRepo:
                 JOIN records_fts fts ON fts.id = r.id
                 WHERE {' AND '.join(where)}
                 ORDER BY r.record_date DESC, r.updated_at DESC
-                LIMIT 100
                 """,
                 params,
             ).fetchall()
@@ -118,7 +117,6 @@ class SearchRepo:
                 JOIN tasks_fts fts ON fts.id = t.id
                 WHERE {' AND '.join(where)}
                 ORDER BY t.updated_at DESC
-                LIMIT 100
                 """,
                 params,
             ).fetchall()
@@ -162,7 +160,6 @@ class SearchRepo:
                 JOIN problems_fts fts ON fts.id = pr.id
                 WHERE {' AND '.join(where)}
                 ORDER BY pr.updated_at DESC
-                LIMIT 100
                 """,
                 params,
             ).fetchall()
@@ -213,7 +210,6 @@ class SearchRepo:
                 JOIN knowledge_fts fts ON fts.id = ka.id
                 WHERE {' AND '.join(where)}
                 ORDER BY ka.updated_at DESC
-                LIMIT 100
                 """,
                 params,
             ).fetchall()
@@ -254,7 +250,6 @@ class SearchRepo:
                 JOIN reports_fts fts ON fts.id = rm.id
                 WHERE {' AND '.join(where)}
                 ORDER BY rm.report_date DESC
-                LIMIT 100
                 """,
                 params,
             ).fetchall()
@@ -274,5 +269,5 @@ class SearchRepo:
                     }
                 )
 
-        results.sort(key=lambda x: x["updated_at"], reverse=True)
+        results.sort(key=lambda x: (x["updated_at"], x["entity_type"], x["id"]), reverse=True)
         return results

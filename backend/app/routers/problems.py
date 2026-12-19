@@ -75,8 +75,8 @@ def get_problem(problem_id: str, request: Request, db: Database = Depends(get_db
 def update_problem(
     problem_id: str, body: ProblemUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    updated = _svc(request, db).update_problem(problem_id, body)
-    topic = "problem.resolved" if updated.get("status") == "resolved" else "problem.updated"
+    updated, previous = _svc(request, db).update_problem_with_previous(problem_id, body)
+    topic = "problem.resolved" if previous != updated["status"] and updated.get("status") == "resolved" else "problem.updated"
     emit_app_event(request, topic, {
         "id": updated["id"],
         "title": updated.get("title") or "",
@@ -95,8 +95,8 @@ def update_problem_status(
     request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    updated = _svc(request, db).change_status(problem_id, body.status)
-    topic = "problem.resolved" if updated.get("status") == "resolved" else "problem.updated"
+    updated, previous = _svc(request, db).update_problem_with_previous(problem_id, ProblemUpdate(status=body.status))
+    topic = "problem.resolved" if previous != updated["status"] and updated.get("status") == "resolved" else "problem.updated"
     emit_app_event(request, topic, {
         "id": updated["id"],
         "title": updated.get("title") or "",

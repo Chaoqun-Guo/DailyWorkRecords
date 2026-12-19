@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.auth import require_auth
 from app.database import Database, get_db
 from app.schemas.common import ok_response
-from app.schemas.sync import ConflictResolveRequest
+from app.schemas.sync import ConflictResolveRequest, PullMergeRequest
 from app.services.sync_service import SyncService
 
 router = APIRouter(
@@ -64,7 +64,7 @@ def remote_preview(request: Request, db: Database = Depends(get_db)) -> dict[str
 
 
 @router.post("/pull-merge")
-def pull_merge(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+def pull_merge(body: PullMergeRequest, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
     return ok_response(_svc(request, db).pull_merge())
 
 

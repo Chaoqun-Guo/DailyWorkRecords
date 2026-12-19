@@ -262,7 +262,7 @@ def execute_mcp_tool(
 
     if name == "update_task_status":
         status_val: TaskStatus = str(args.get("status") or "done")  # type: ignore[assignment]
-        return TaskService(db, settings).update_status(str(args.get("task_id") or ""), status_val)
+        return TaskService(db, settings).change_status(str(args.get("task_id") or ""), status_val)
 
     if name == "create_problem":
         return ProblemService(db, settings).create_problem(

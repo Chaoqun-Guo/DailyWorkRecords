@@ -66,7 +66,7 @@ sequenceDiagram
 |记录关系|records、record_versions、record_relations、record_tags、tags、attachments|附件实体与原名、时间、归属分别验真。版本和回收站也占空间|
 |执行|projects 与 tasks、milestones、problems、records 关联|状态时间、里程碑来源、归档和删除语义按实体处理|
 |知识与报告|knowledge_articles、knowledge_tags、wikilinks、report_metadata|双链目标、报告时期、项目归属和版本不能仅靠全文检索还原|
-|检索|records、tasks、problems、knowledge、reports 对应五张 FTS5 虚表|[搜索仓储](../backend/app/repositories/search_repo.py) 的 LIKE 候选有上限。向量和混合排序不能保证找回候选外数据|
+|检索|records、tasks、problems、knowledge、reports 对应五张 FTS5 虚表|[搜索仓储](../backend/app/repositories/search_repo.py) 用 LIKE 匹配索引内容。语义排序受候选窗口限制|
 |控制信息|app_config、api_tokens、share_links、sync_status、notification_channels、notification_logs|配置、认证版本、凭证摘要、加密值和历史投递需要原库。日志并非完整数据库副本|
 |扩展|plugins 为内置源码，data/custom_plugins 为安装代码，data/plugins 为私有数据|按 ID 核对清单、设置、数据、挂载及代码版本|
 |备份与同步|data/backups、data/logs、内置服务 data/webdav|内容 ZIP、加密系统包、远端工作副本与归档各有用途，不能互换|
@@ -95,7 +95,13 @@ erDiagram
 
 ### 从搜索词到结果列表
 
-[SearchService](../backend/app/services/search_service.py) 按 types、tags、项目与时间组织过滤。fts 模式由 SQL 在标题与索引列上做 LIKE，每类候选上限 100。[本地向量服务](../backend/app/services/vector_search_service.py) 将内容分词，按 TF-IDF 相似度返回候选。hybrid 按实体类型与 ID 合并两个序列，使用加权倒数排名融合，再按分值、更新时间排序和分页。总数反映候选集，不能用于整库盘点。索引重建期间服务拒绝查询。问答入口另在 knowledge/rag-ask，需要区分检索材料和模型生成内容。
+[SearchService](../backend/app/services/search_service.py) 按 types、tags、项目与时间组织过滤。fts 模式由 SQL 在标题与索引列上做 LIKE，按更新时间、类型和 ID 稳定排序后分页。记录按业务日，报告按报告日，任务、问题和知识按创建日筛选。[本地向量服务](../backend/app/services/vector_search_service.py) 将内容分词，对记录和知识各取最近 400 项、任务和问题各 300 项、报告 200 项，按 TF-IDF 相似度选取前 100 项。全文低分时对包含全部查询词的段落按相同 IDF 复核。hybrid 按实体类型与 ID 合并两个序列，使用加权倒数排名融合，再按分值、更新时间排序和分页。总数反映候选集，不能用于整库盘点。索引重建期间服务拒绝查询。问答入口另在 knowledge/rag-ask，需要区分检索材料和模型生成内容。
+
+### 跨模块写入和回读
+
+- 记录详情为每次加载创建独立编辑区，延迟保存只读取本次字段。下拉列表缺项时保留原关联 ID。任务和问题更新通过 FileBatch 与数据库事务提交，HTTP 路由根据同一次更新前后的状态派发完成或解决事件。
+- 项目页分页读完关联数据，汇总统计不受列表页长限制。手写总结由 `GET /api/v1/projects/{id}/summaries` 在目标项目 summaries 目录按类型和项目 ID 读取。自动报告单独使用 report_metadata 和报告版本。周报引用当期日报现有正文，重新生成同步报告日期和起止日。
+- 初始化在维护门和同步锁内按资源处理。plugins_data 清理私有目录、配置与最近使用，重建插件路由、订阅和调度上下文。system_prefs 单独重置整个导航偏好。插件重挂失败返回错误，文件与数据库跨阶段操作仍需保留并核验恢复点。
 
 ## 浏览器、协议与接口索引
 
@@ -129,5 +135,5 @@ erDiagram
 
 - [auth.py](../backend/app/auth.py) 初始化管理员验证信息，JWT 使用 HS256 和版本检查，有效期七天。改密后检查旧会话失效。外部 Token 按摘要、有效期和作用域检查，受限入口也可接受管理员 JWT 的完整权限，采集令牌不能反向访问管理员接口。分享口令仅适用于指定分享。
 - [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](PLUGIN_SDK.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
-- [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
+- [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。手动拉取先 GET remote-preview，再由用户输入 PULL。POST pull-merge 必须带 confirm_text，确认仅表示同意本次操作，不锁定预览快照。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
 - 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](OPERATIONS.md)。

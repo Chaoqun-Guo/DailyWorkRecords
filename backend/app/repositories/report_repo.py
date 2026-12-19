@@ -36,10 +36,12 @@ class ReportRepo:
         conn.execute(
             """
             UPDATE report_metadata
-            SET version = ?, status = ?, file_path = ?, updated_at = ?
+            SET version = ?, status = ?, file_path = ?, updated_at = ?,
+                report_date = ?, start_date = ?, end_date = ?
             WHERE id = ?
             """,
-            (row["version"], row["status"], row["file_path"], row["updated_at"], report_id),
+            (row["version"], row["status"], row["file_path"], row["updated_at"],
+             row["report_date"], row.get("start_date"), row.get("end_date"), report_id),
         )
 
     @staticmethod

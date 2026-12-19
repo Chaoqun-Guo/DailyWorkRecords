@@ -93,7 +93,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "plugins_data",
         "label": "插件运行数据与配置",
-        "description": "清空插件本地存储数据、参数配置与排序，并恢复已卸载内置插件（保留插件源码）",
+        "description": "清空插件私有数据、配置、排序、最近使用、事件和调度历史，恢复内置插件。保留核心业务数据与插件源码，当前页面清除插件暂存",
         "category": "plugins",
         "danger_level": "medium",
         "unit": "项插件数据",
@@ -125,7 +125,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "system_prefs",
         "label": "AI 运行配置 / 布局 / 同步日志",
-        "description": "重置 AI 接口运行时配置、首页模块布局、WebDAV 同步状态与同步日志",
+        "description": "重置 AI 接口运行时配置、首页布局、插件导航偏好和最近使用、WebDAV 同步状态与同步日志",
         "category": "system",
         "danger_level": "low",
         "unit": "项状态",
@@ -157,10 +157,12 @@ _SYSTEM_PREF_KEYS = ("system:llm_config", "dashboard:modules", "plugins:nav_pref
 
 def _clear_dir_contents(directory: Path, recreate: bool = True) -> None:
     """Delete all children inside a directory without failing on missing dirs."""
+    if directory.is_symlink():
+        raise AppError("E-5003", "初始化目标不能是符号链接", status_code=409)
     if directory.exists():
         for child in list(directory.iterdir()):
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
             else:
                 child.unlink(missing_ok=True)
     if recreate:
@@ -252,11 +254,20 @@ class SystemInitService:
             }
 
         pdata_dir = self.settings.data_path / "plugins"
+        if pdata_dir.is_symlink():
+            raise AppError("E-5003", "插件数据目录不能是符号链接", status_code=409)
         counts["plugins_data"] = (
             sum(1 for p in pdata_dir.iterdir() if p.is_dir() and any(p.rglob("*")))
             if pdata_dir.is_dir()
             else 0
         )
+        with self.db.read_conn() as conn:
+            counts["plugins_data"] += conn.execute("""
+                SELECT COUNT(*) FROM app_config
+                WHERE key LIKE 'plugin:%' OR key IN ('plugins:order', 'plugins:uninstalled')
+                    OR (key='plugins:nav_prefs' AND CASE WHEN json_valid(value)
+                        THEN json_array_length(value, '$.recent') > 0 ELSE 0 END)
+            """).fetchone()[0]
         cplug_dir = self.settings.custom_plugins_path
         counts["custom_plugins"] = (
             sum(1 for p in cplug_dir.iterdir() if p.is_dir() and (p / "plugin.json").is_file())
@@ -636,6 +647,13 @@ class SystemInitService:
                     "DELETE FROM app_config WHERE key LIKE 'plugin:%' OR key IN ('plugins:order', 'plugins:uninstalled')"
                 ).rowcount
 
+                if "system_prefs" not in sel_set:
+                    removed_counts["plugins_data"] += conn.execute("""
+                        UPDATE app_config SET value=json_set(value, '$.recent', json('[]'))
+                        WHERE key='plugins:nav_prefs' AND CASE WHEN json_valid(value)
+                            THEN json_array_length(value, '$.recent') > 0 ELSE 0 END
+                    """).rowcount
+
             if "backups" in sel_set:
                 ph = ",".join("?" for _ in _BACKUP_CONFIG_KEYS)
                 removed_counts["backups"] += conn.execute(
@@ -710,20 +728,10 @@ class SystemInitService:
             pdata_dir = self.settings.data_path / "plugins"
             if pdata_dir.is_dir():
                 disk_pcount = sum(1 for p in pdata_dir.iterdir() if p.is_dir() and any(p.rglob("*")))
-                removed_counts["plugins_data"] = max(removed_counts["plugins_data"], disk_pcount)
+                removed_counts["plugins_data"] += disk_pcount
             _clear_dir_contents(pdata_dir, recreate=True)
             if plugin_manager is not None:
-                plugin_manager._contexts.clear()
-                plugin_manager.scan_plugins()
-                for pid, entry in list(plugin_manager._discovered.items()):
-                    if entry.get("source") == "builtin" and pid not in plugin_manager._mounted_plugin_ids:
-                        try:
-                            plugin_manager.mount_single_plugin(pid)
-                        except Exception as exc:
-                            logger.warning(
-                                "Failed remounting built-in plugin after init",
-                                extra={"data": {"plugin": pid, "error": str(exc)}},
-                            )
+                plugin_manager.reset_runtime()
 
         if "backups" in sel_set:
             bdir = self.settings.data_path / "backups"

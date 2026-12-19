@@ -123,9 +123,13 @@ export async function register(uiCtx) {
 |ctx.register_scheduler(300, tick, name="汇总")|需 scheduler:register。无参同步函数，最短 30 秒，同一插件只保留最后一项，最近 50 条日志在内存。手动运行也要防重复|
 |ctx.subscribe_event("record.created", handler)、ctx.emit_event(topic, payload)|handler 接收 topic 和 payload。支持星号订阅，同步派发，最多三层递归，停用跳过，最近 60 条事件。按来源与实体 ID 去重，不能依赖事件持久重放|
 
+任务与问题的 HTTP 更新只有从其他状态转到 done 或 resolved 时才发 task.completed 或 problem.resolved，再次保存派发普通 updated 事件。调用服务本身不会自动触发路由事件。不要把多次事件当成多次用户授权。
+
+初始化 plugins_data 会卸载并重新注册已挂载插件，清除私有文件、事件与调度历史并恢复内置插件。注册函数应可重复运行，默认模板须与历史分开。调度重新按间隔计时。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
+
 ## 前端扩展
 
-- register 可返回清理函数，释放监听器、定时器和待处理请求。render 的第二参数含 route、param 和 query，query 为 URLSearchParams。同名路由可能覆盖旧处理器。见 [plugin-loader.js](../frontend/js/plugin-loader.js)。
+- register 可返回清理函数，释放监听器、定时器和待处理请求。render 的首个参数是本次路由独立的页面容器，异步回写前检查 isConnected。第二参数含 route、param 和 query，query 为 URLSearchParams。同名路由可能覆盖旧处理器。见 [plugin-loader.js](../frontend/js/plugin-loader.js)。
 - uiCtx.api 支持 get、post、put、patch、del、upload。相对路径自动加插件前缀，开头带斜线则从核心 API 根解析。不要重复写 /api/v1。用 textContent、escapeHtml 或 renderSafeMarkdown 处理非可信文本。
 - registerDashboardWidget 接收 id、title、defaultHidden 和 render(el)。保持 id 稳定以保留布局。registerEntityAction 接收实体类名和含 id、label、onClick 的对象，按 record、task、project、problem、knowledge、report 核对注入位置。异步挂件与动作自行捕获异常并恢复按钮，卸载后不能回写旧页面。
 - 参考 focus-timer 挂件、project-retro-aggregator 项目动作和 pdf-toolkit 上传、等待取消及历史查询。必要时调用 refreshLookups 更新跨页选项。

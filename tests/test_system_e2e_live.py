@@ -195,7 +195,7 @@ def test_system_webdav_bidirectional_pull_merge_and_search_live(
             assert created.status_code in (201, 405)
         with _locked_probe(wd, f"/{rel_path}", body):
             check_preview([rel_path])
-            pull = c.post("/api/v1/sync/pull-merge", headers=hdr)
+            pull = c.post("/api/v1/sync/pull-merge", headers=hdr, json={"confirm_text": "PULL"})
             if pull.status_code != 200 or pull.json()["data"]["pulled"] != 1:
                 raise AssertionError("Probe pull not confirmed")
             srch = c.get("/api/v1/search", params={"q": probe_token}, headers=hdr)

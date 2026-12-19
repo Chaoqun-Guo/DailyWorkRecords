@@ -1256,6 +1256,31 @@ class PluginManager:
                 self._route_objects[plugin_id] = [r for r in routes if id(r) not in before]
                 self._app.openapi_schema = None
 
+    def reset_runtime(self) -> None:
+        """Recreate closures after selective storage reset, under the maintenance lease."""
+        self._event_logs.clear()
+        self._scheduler_logs.clear()
+        previous = self._mounted_plugin_ids.copy()
+        for pid in previous:
+            self.unload(pid)
+        failed = []
+        for pid, entry in list(self.scan_plugins().items()):
+            if pid not in previous and entry["source"] != "builtin":
+                continue
+            try:
+                self.mount_single_plugin(pid)
+                if pid not in self._mounted_plugin_ids:
+                    failed.append(pid)
+            except (Exception, SystemExit) as exc:
+                self.unload(pid)
+                entry["load_error"] = type(exc).__name__
+                self._discovered[pid] = entry
+                failed.append(pid)
+        for job in self._scheduled_jobs:
+            job["last_run"] = time.monotonic()
+        if failed:
+            raise AppError("E-5003", "插件数据已重置，部分插件加载失败，请检查插件管理", status_code=503)
+
     def mount_plugins(self, app: FastAPI) -> None:
         with install_tx.exclusive(self, "plugins.startup"):
             self._app = app

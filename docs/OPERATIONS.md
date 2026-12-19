@@ -72,7 +72,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:8080/api/v1/system/health
 
 ### 初始化与账户
 
-仅重置选中资源时也先核对 GET /api/v1/system/initialize/preview，保存并验真独立恢复点。backups 会删除 data/backups 顶层 ZIP 并重置计划，保留 system 子目录。system_prefs 会清除同步状态、拉取清单和日志，下一次比较缺少历史参照。输入 INIT 和管理员密码是二次确认，操作前仍需明确授权。初始化不能找回密码。忘记密码时保留原库和凭据材料，先核实可用会话和受控恢复点，不能通过改 .env、删库或重建索引重置。
+仅重置选中资源时也先核对 GET /api/v1/system/initialize/preview，保存并验真独立恢复点。backups 会删除 data/backups 顶层 ZIP 并重置计划，保留 system 子目录。system_prefs 会清除同步状态、拉取清单和日志，下一次比较缺少历史参照。plugins_data 会恢复内置插件、重建运行上下文并清空私有历史与最近访问。预览按有内容的目录和配置项计数，不含内存和浏览器暂存。先关闭其他客户端，核验系统包可解密。重挂失败时磁盘可能已改变，暂停写入，检查恢复点和插件状态，不要直接重复初始化。输入 INIT 和管理员密码是二次确认，操作前仍需明确授权。初始化不能找回密码。忘记密码时保留原库和凭据材料，先核实可用会话和受控恢复点，不能通过改 .env、删库或重建索引重置。
 
 ## 冻结、迁移与回滚
 
@@ -99,7 +99,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:8080/api/v1/system/health
 
 工作区重新开始且需保留旧远端时，先只读检查同名冲突、差异和原件。获准后在本机配置持久设置 `SYNC_MODE=copy`，确认候选镜像、只读源、目标、挂载与间隔后重建 sync。copy 使用 rclone copy 和零删除预算，不传播本地删除，不自动拉取。--update 可能跳过较新的远端文件，实际替换时旧版进入 .sync/archive。核对首轮与下一轮退出码、计数、旧文件和新增字节，不能只看成功图标。
 
-sync-baseline.json 为镜像基线，sync-copy-baseline.json 为上传基线，sync-manifest.json 用于拉取比较。不要重置基线、自动拉取或改用旧同步镜像。切换 mirror 可能传播删除，须另审清单并授权。pull-merge 会写本地并更新索引，双方变化或同名差异无基线时要检查冲突副本。恢复原始数据库不能靠远端正文或索引重建。
+sync-baseline.json 为镜像基线，sync-copy-baseline.json 为上传基线，sync-manifest.json 用于拉取比较。不要重置基线、自动拉取或改用旧同步镜像。切换 mirror 可能传播删除，须另审清单并授权。前后端须配套升级。只读核对 `GET /api/v1/sync/remote-preview` 后，经本次明确授权才能提交 `POST /api/v1/sync/pull-merge` 和 `{"confirm_text":"PULL"}`。旧的无请求体调用返回 422。确认不会锁定远端版本，超时应先核对工作区和清单。pull-merge 会写本地并更新索引，双方变化或同名差异无基线时要检查冲突副本。恢复原始数据库不能靠远端正文或索引重建。
 
 <a id="live-target"></a>
 ### 实机验证目标和停止条件

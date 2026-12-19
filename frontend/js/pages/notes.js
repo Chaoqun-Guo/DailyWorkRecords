@@ -656,10 +656,15 @@ export async function renderNotes(container, { param, query }) {
   };
 
   async function loadDetail(id) {
-    const detail = container.querySelector("#notes-detail-panel");
+    // Pending autosaves must keep the fields of their own record after navigation.
+    const panel = container.querySelector("#notes-detail-panel");
+    if (!panel || selectedId !== id) return;
+    const detail = document.createElement("div");
+    panel.replaceChildren(detail);
     detail.innerHTML = skeletonLines(5);
     try {
       let rec = await api.get(`/records/${id}`);
+      if (!detail.isConnected) return;
       const renderRecOutgoingHtml = (links) =>
         renderOutgoingLinksHtml(links, {
           unlinkPrefix: "data-rec-unlink",
@@ -765,6 +770,12 @@ export async function renderNotes(container, { param, query }) {
         </div>
       `;
 
+      for (const [selector, value] of [
+        ["#det-proj", rec.project_id], ["#det-task", rec.task_id], ["#det-prob", rec.problem_id],
+      ]) {
+        const input = detail.querySelector(selector);
+        if (value && !input.value) input.add(new Option(`当前关联 · ${value}`, value, true, true));
+      }
       const saveAll = async (newContent) => {
         const tags = detail.querySelector("#det-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
         rec = await api.put(`/records/${id}`, {
@@ -776,7 +787,7 @@ export async function renderNotes(container, { param, query }) {
           record_date: detail.querySelector("#det-date").value,
           tags,
         });
-        refreshRecLinksUI(rec);
+        if (detail.isConnected) refreshRecLinksUI(rec);
         await refreshLookups();
         loadList();
       };

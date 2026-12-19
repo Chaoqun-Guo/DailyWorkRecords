@@ -107,17 +107,28 @@ export async function renderProjects(container, { param }) {
     });
   }
 
+  async function projectItems(path) {
+    const items = [];
+    const sep = path.includes("?") ? "&" : "?";
+    for (let page = 1; ; page++) {
+      const res = await api.get(`${path}${sep}page_size=100&page=${page}`);
+      items.push(...res.items);
+      if (page >= res.total_pages || !res.items.length) return { ...res, items };
+    }
+  }
+
   async function loadProjectHome(pid, initialTab = "overview") {
     const home = container.querySelector("#proj-home-area");
     home.innerHTML = skeletonLines(4);
     try {
       const [proj, tasksRes, recsRes, timelineRes, knowRes] = await Promise.all([
         api.get(`/projects/${pid}`),
-        api.get(`/projects/${pid}/tasks`),
-        api.get(`/projects/${pid}/records`),
+        projectItems(`/projects/${pid}/tasks`),
+        projectItems(`/projects/${pid}/records`),
         api.get(`/projects/${pid}/timeline`),
-        api.get(`/knowledge/articles?project_id=${pid}&page_size=50`),
+        projectItems(`/knowledge/articles?project_id=${pid}`),
       ]);
+      if (selectedId !== pid || !home.isConnected) return;
       let activeTab = initialTab;
       const msBySource = new Set(
         (proj.milestones || [])
@@ -216,6 +227,7 @@ export async function renderProjects(container, { param }) {
             initialValue: proj.content,
             onSave: async (val) => {
               await api.put(`/projects/${pid}`, { content: val });
+              proj.content = val;
             },
           });
         } else if (activeTab === "tasks") {
@@ -664,9 +676,30 @@ export async function renderProjects(container, { param }) {
               <button class="btn btn-sm" id="new-manual-sum">✍️ 手写并保存阶段总结</button>
             </div>
             <div id="proj-sum-out"></div>
+            <h3>手写总结历史</h3>
+            <div id="proj-sum-history">正在加载…</div>
           `;
+          const history = tabBody.querySelector("#proj-sum-history");
+          async function readSummaries() {
+            try {
+              const { items } = await api.get(`/projects/${pid}/summaries`);
+              history.innerHTML = items.map(item => `<details class="card">
+                <summary>${escapeHtml(item.title)} · ${escapeHtml(formatTimeShort(item.created_at))}</summary>
+                <pre style="white-space:pre-wrap">${escapeHtml(item.content)}</pre>
+              </details>`).join("") || "暂无手写总结";
+            } catch (err) {
+              history.textContent = err.message || "读取总结失败";
+            }
+          }
+          readSummaries();
           tabBody.querySelector("#gen-proj-sum").onclick = async () => {
-            const rep = await api.post(`/reports/project/${pid}/generate`);
+            const path = `/reports/project/${pid}/generate`;
+            let rep = await api.post(path);
+            if (rep.confirm_required) {
+              if (!await confirmDialog({ title: "保留人工修改确认", message: rep.message, confirmText: "生成新版本" })) return;
+              rep = await api.post(path + "?force_new_version=true");
+            }
+            if (!history.isConnected) return;
             tabBody.querySelector("#proj-sum-out").innerHTML = `<pre style="white-space:pre-wrap;background:var(--color-bg-secondary);padding:12px;border-radius:8px">${escapeHtml(rep.content)}</pre>`;
             showToast("项目总结已生成并保存到 reports", "success");
           };
@@ -686,6 +719,7 @@ export async function renderProjects(container, { param }) {
                   const saved = await api.post(`/projects/${pid}/summaries`, { title, content });
                   close();
                   tabBody.querySelector("#proj-sum-out").innerHTML = `<div class="card"><strong>${escapeHtml(saved.title)}</strong><div style="font-size:12px;color:var(--color-text-muted)">文件: ${escapeHtml(saved.file_path)}</div><pre style="white-space:pre-wrap;margin-top:8px">${escapeHtml(saved.content)}</pre></div>`;
+                  await readSummaries();
                   showToast("阶段总结已保存", "success");
                 };
               },

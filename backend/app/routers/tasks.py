@@ -147,8 +147,8 @@ def get_task(task_id: str, request: Request, db: Database = Depends(get_db)) -> 
 def update_task(
     task_id: str, body: TaskUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    updated = _svc(request, db).update_task(task_id, body)
-    topic = "task.completed" if updated.get("status") == "done" else "task.updated"
+    updated, previous = _svc(request, db).update_task_with_previous(task_id, body)
+    topic = "task.completed" if previous != updated["status"] and updated.get("status") == "done" else "task.updated"
     emit_app_event(request, topic, {
         "id": updated["id"],
         "title": updated.get("title") or "",
@@ -164,8 +164,8 @@ def update_task(
 def update_task_status(
     task_id: str, body: TaskStatusUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    updated = _svc(request, db).change_status(task_id, body.status)
-    topic = "task.completed" if updated.get("status") == "done" else "task.updated"
+    updated, previous = _svc(request, db).update_task_with_previous(task_id, TaskUpdate(status=body.status))
+    topic = "task.completed" if previous != updated["status"] and updated.get("status") == "done" else "task.updated"
     emit_app_event(request, topic, {
         "id": updated["id"],
         "title": updated.get("title") or "",

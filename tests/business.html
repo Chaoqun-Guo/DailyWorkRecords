@@ -1,0 +1,161 @@
+<!doctype html><meta charset="utf-8">
+<main id="main-content"></main><div id="modal-root"></div><div id="toast-container"></div>
+<script type="module">
+import { api } from "/js/api.js";
+import { renderNotes } from "/js/pages/notes.js";
+import { renderProjects } from "/js/pages/projects.js";
+import { renderTasks } from "/js/pages/tasks.js";
+import { renderProblems } from "/js/pages/problems.js";
+import { renderKnowledge } from "/js/pages/knowledge.js";
+import { renderReports } from "/js/pages/reports.js";
+import { renderSettings } from "/js/pages/settings.js";
+import { renderSearch } from "/js/pages/search.js";
+import { navigate } from "/js/router.js";
+import * as plugins from "/js/plugin-loader.js";
+const $ = s => document.querySelector(s);
+const check = (ok, label) => { if (!ok) throw new Error(label); };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+async function until(test, label) {
+  for (let n = 0; n < 200; n++) {
+    if (test()) return;
+    await sleep(10);
+  }
+  throw new Error(label);
+}
+const main = $("main");
+let step = "setup";
+try {
+  localStorage.setItem("worklog_access_token", "fixture");
+  const project = await api.post("/projects", {name:"Cross"});
+  const project_id = project.id;
+  const task = await api.post("/tasks", {title:"LoopTask", project_id, due_date:"2026-12-09"});
+  const problem = await api.post("/problems", {title:"Problem", project_id});
+  const a = await api.post("/records", {title:"First", content:"Original", task_id:task.id, project_id, problem_id:problem.id});
+  const b = await api.post("/records", {title:"Other", content:"Second"});
+  step = "records";
+  await renderNotes(main, {param:a.id, query:new URLSearchParams()});
+  const input = $("#det-editor-mount textarea");
+  input.value = "Revised";
+  input.dispatchEvent(new Event("input"));
+  $('[data-rec-id="' + b.id + '"]').click();
+  await until(() => $("#det-title")?.value === "Other", "select second");
+  await sleep(2200);
+  const saved = await api.get("/records/" + a.id);
+  check(saved.title === "First" && saved.content.trim() === "Revised" && saved.task_id === task.id &&
+        saved.problem_id === problem.id && saved.project_id === project_id, "late save changed fields");
+  check((await api.get("/records/" + b.id)).content.trim() === "Second", "unrelated edit");
+
+  step = "problems";
+  await renderProblems(main, {param:problem.id});
+  $("#pd-sol").value = "Unique solution";
+  const status = $("#pd-status");
+  status.value = "resolved";
+  await status.onchange({target:status});
+  check((await api.get("/problems/" + problem.id)).solution === "Unique solution", "solution lost");
+  step = "knowledge";
+  for (let i = 0; i < 22; i++)
+    await api.post("/knowledge/articles", {type:"article", title:"Article " + i, content:"Text " + i, project_id});
+  const tail = (await api.get("/knowledge/articles?type=article&page_size=20&page=2")).items[0];
+  await renderKnowledge(main, {param:tail.id, query:new URLSearchParams()});
+  await until(() => $("#ka-ed-mount textarea"), "off-page article");
+  check($("#ka-ed-mount textarea").value.trim() === (await api.get("/knowledge/articles/" + tail.id)).content.trim(), "article body");
+  $('[data-ktab="resolved"]').click();
+  await until(() => main.innerText.includes("Unique solution"), "resolved view");
+
+  step = "project";
+  await renderProjects(main, {param:project_id});
+  $('[data-phtab="summary"]').click();
+  $("#new-manual-sum").click();
+  $("#msum-title").value = "Saved summary";
+  $("#msum-content").value = "Persisted body";
+  await $("#msum-save").onclick();
+  await renderProjects(main, {param:project_id});
+  $('[data-phtab="summary"]').click();
+  await until(() => $("#proj-sum-history")?.textContent.includes("Persisted body"), "reload summary");
+  step = "reports";
+  const report = await api.post("/reports/project/" + project_id + "/generate");
+  await renderReports(main, {param:report.id});
+  check(main.textContent.includes("LoopTask"), "report integration");
+  step = "search";
+  await renderSearch(main, {query:new URLSearchParams({q:"LoopTask"})});
+  check($('a[href="#/tasks/' + task.id + '"]'), "task link");
+  await renderTasks(main, {param:task.id});
+  check($("#tm-title").value === "LoopTask", "task details");
+  check($("#tm-proj").value === project_id, "task project");
+  $("#tm-proj").value = $("#tm-due").value = "";
+  check($("#tm-proj").value === "", "clear selection");
+  await $("#tm-save").onclick();
+  const updated = await api.get("/tasks/" + task.id);
+  check(!updated.project_id && !updated.due_date, "clear task fields");
+
+  step = "plugins";
+  await plugins.loadActivePlugins();
+  const ids = (await api.get("/plugins/active")).items.map(p => p.id).sort();
+  const routes = plugins.getRegisteredRoutes();
+  for (const list of [routes, plugins.getRegisteredWidgets()]) {
+    check(ids.length >= 38 && ids.join() === list.map(r => r.pluginId).sort().join(), "missing registration");
+  }
+  for (const type of ["record", "knowledge", "task", "problem", "project", "report"])
+    check(plugins.getEntityActions(type).length, "no actions " + type);
+  for (const {route} of routes) {
+    step = "plugin " + route;
+    location.hash = "#/" + route;
+    await navigate();
+    check(main.textContent.trim() && !main.textContent.includes("加载失败"), "page failed");
+  }
+  step = "pull confirmation";
+  location.hash = "#/settings";
+  await renderSettings(main);
+  const btn = $("#set-sync-pull");
+  const realGet = api.get;
+  api.get = async path => {
+    if (path === "/sync/remote-preview") throw new Error("fixture unavailable");
+    return realGet(path);
+  };
+  await btn.onclick();
+  check(!btn.disabled && !$("#confirm-word-input"), "preview failure");
+  api.get = realGet;
+  for (const action of ["cancel", "close", "confirm"]) {
+    const pending = btn.onclick();
+    await btn.onclick();
+    await until(() => $("#confirm-word-input"), "missing confirmation");
+    check($("#confirm-ok-btn").disabled && $("#modal-root").textContent.includes("28"), "not guarded");
+    if (action === "confirm") {
+      $("#confirm-word-input").value = "PULL";
+      $("#confirm-word-input").dispatchEvent(new Event("input"));
+      $("#confirm-ok-btn").click();
+    } else $(action === "cancel" ? "#confirm-cancel-btn" : "#modal-close-x").click();
+    await pending;
+    check(!btn.disabled, "button stuck");
+  }
+  step = "reset";
+  await plugins.updatePluginPrefs({record_recent: routes[0].pluginId});
+  let rejected = false;
+  try {
+    await plugins.resetWithPluginHistory(["plugins_data"], async () => { throw new Error("denied"); });
+  } catch { rejected = true; }
+  check(rejected && plugins.getPluginPrefs().recent.length === 1, "failed reset erased history");
+  localStorage.setItem("worklog_audio_to_meeting_text", "old");
+  sessionStorage.setItem("worklog_data_handoff", "old");
+  sessionStorage.setItem("other", "keep");
+  $('[data-init-res="plugins_data"]').click();
+  plugins.recordRecentPluginByRoute(routes[1].route);
+  $("#sys-init-run").click();
+  for (const [id, value] of [["word", "INIT"], ["pw", "test-pass-123"]]) {
+    const field = $("#confirm-" + id + "-input");
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  }
+  $("#confirm-ok-btn").click();
+  await until(() => $("#toast-container").textContent.includes("资源初始化"), "reset completion");
+  await sleep(300);
+  check(!localStorage.worklog_audio_to_meeting_text && !sessionStorage.worklog_data_handoff &&
+        sessionStorage.other === "keep" && localStorage.worklog_access_token === "fixture", "storage scope");
+  check(!(await api.get("/plugins/preferences")).recent.length, "recent restored");
+  check((await api.get("/records/" + a.id)).title === "First", "record lost");
+  check(plugins.getRegisteredRoutes().length === ids.length, "remount");
+  document.body.dataset.result = "passed";
+} catch (err) {
+  document.body.textContent = step + " " + err.stack + " " + $("#toast-container").textContent.slice(-120);
+}
+</script>

@@ -182,6 +182,7 @@ export async function renderProblems(container, { param }) {
       api.get("/records?page_size=50"),
     ]);
 
+    if (!detail.isConnected || selectedId !== id) return;
     detail.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
         <input id="pd-title" class="input" style="flex:1;font-weight:700" value="${escapeHtml(p.title)}" />
@@ -237,25 +238,35 @@ export async function renderProblems(container, { param }) {
       </div>
     `;
 
-    detail.querySelector("#pd-status").onchange = async (e) => {
-      await api.patch(`/problems/${id}/status`, { status: e.target.value });
-      showToast(e.target.value === "resolved" ? "问题已解决，已沉淀至知识库" : "问题状态已更新", "success");
-      loadList();
-      loadDetail(id);
-    };
     mountEntityActions(detail.querySelector("#pd-plugin-actions"), "problem", p);
 
-    detail.querySelector("#pd-save").onclick = async () => {
-      await api.put(`/problems/${id}`, {
-        title: detail.querySelector("#pd-title").value.trim(),
-        phenomenon: detail.querySelector("#pd-phenom").value,
-        root_cause: detail.querySelector("#pd-cause").value,
-        solution: detail.querySelector("#pd-sol").value,
-      });
-      await refreshLookups();
-      showToast("问题分析已保存", "success");
-      loadList();
-    };
+    async function saveProblem(changeStatus) {
+      const select = detail.querySelector("#pd-status");
+      const save = detail.querySelector("#pd-save");
+      if (save.disabled) return;
+      select.disabled = save.disabled = true;
+      try {
+        const updated = await api.put(`/problems/${id}`, {
+          title: detail.querySelector("#pd-title").value.trim(),
+          phenomenon: detail.querySelector("#pd-phenom").value,
+          root_cause: detail.querySelector("#pd-cause").value,
+          solution: detail.querySelector("#pd-sol").value,
+          ...(changeStatus ? { status: select.value } : {}),
+        });
+        Object.assign(p, updated);
+        await refreshLookups();
+        showToast(changeStatus && updated.status === "resolved"
+          ? "问题已解决，可在知识库的已解决问题中查看" : "问题分析已保存", "success");
+        if (save.isConnected) loadList();
+      } catch (err) {
+        select.value = p.status;
+        showToast(err.message || "保存失败，已保留草稿", "error");
+      } finally {
+        select.disabled = save.disabled = false;
+      }
+    }
+    detail.querySelector("#pd-status").onchange = () => saveProblem(true);
+    detail.querySelector("#pd-save").onclick = () => saveProblem(false);
 
     function appendFieldText(textareaEl, heading, items) {
       if (!textareaEl || !items.length) return false;

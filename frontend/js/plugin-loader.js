@@ -114,8 +114,41 @@ export async function applySidebarPreset(mode) {
   return getPluginPrefs();
 }
 
+let resettingHistory = false;
+const pendingRecent = new Set();
+
+export async function resetWithPluginHistory(resources, initialize) {
+  const clearData = resources.includes("plugins_data");
+  if (!clearData && !resources.includes("system_prefs")) return initialize();
+  if (resettingHistory) throw new Error("正在重置插件历史");
+  resettingHistory = true;
+  clearTimeout(recentSyncTimer);
+  try {
+    await Promise.allSettled([...pendingRecent]);
+    const result = await initialize();
+    pluginPrefs.recent = [];
+    if (clearData) {
+      for (const [store, key] of [
+        ["localStorage", "worklog_audio_to_meeting_text"],
+        ["sessionStorage", "worklog_diagram_handoff"],
+        ["sessionStorage", "worklog_data_handoff"],
+        ["sessionStorage", "worklog_hs_sidebar_open"],
+      ]) {
+        try {
+          window[store].removeItem(key);
+        } catch {
+          showToast("浏览器限制存储访问，请手动清理插件暂存", "warning");
+        }
+      }
+    }
+    return result;
+  } finally {
+    resettingHistory = false;
+  }
+}
+
 export function recordRecentPluginByRoute(route) {
-  if (!route) return;
+  if (!route || resettingHistory) return;
   const hit = registeredRouteMeta.find((r) => r.route === route);
   if (!hit) return;
   const nextRecent = [hit.pluginId, ...(pluginPrefs.recent || []).filter((id) => id !== hit.pluginId)].slice(0, 5);
@@ -132,13 +165,15 @@ export function recordRecentPluginByRoute(route) {
   if (unchanged) return;
   clearTimeout(recentSyncTimer);
   recentSyncTimer = setTimeout(() => {
-    api.put("/plugins/preferences", { record_recent: hit.pluginId }).then(
+    const request = api.put("/plugins/preferences", { record_recent: hit.pluginId }).then(
       (res) => {
         applyServerPrefs(res);
         window.dispatchEvent(new CustomEvent("worklog:plugin-prefs-changed", { detail: getPluginPrefs() }));
       },
       () => {}
     );
+    pendingRecent.add(request);
+    request.finally(() => pendingRecent.delete(request));
   }, 250);
 }
 
@@ -678,7 +713,12 @@ function createPluginUiContext(plugin) {
         categoryLabel: plugin.category_label || "其他扩展",
         categoryIcon: plugin.category_icon || "🧩",
       });
-      registerRoute(route, opts.render);
+      // A stale plugin timer or delayed response must never replace the next page.
+      registerRoute(route, (main, params) => {
+        const page = document.createElement("div");
+        main.replaceChildren(page);
+        return opts.render(page, params);
+      });
       if (pluginsBootstrapped) {
         renderSidebarPlugins();
       }

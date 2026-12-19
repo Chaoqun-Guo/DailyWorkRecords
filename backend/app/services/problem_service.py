@@ -10,6 +10,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.file_batch import mutation
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.record_repo import RecordRepo
@@ -207,6 +208,13 @@ class ProblemService:
         return [{**r, "is_deleted": bool(r.get("is_deleted", 0))} for r in rows], total
 
     def update_problem(self, problem_id: str, req: ProblemUpdate) -> dict[str, Any]:
+        return self.update_problem_with_previous(problem_id, req)[0]
+
+    def update_problem_with_previous(self, problem_id: str, req: ProblemUpdate) -> tuple[dict[str, Any], str]:
+        with mutation(self, "problem.update") as batch:
+            return self._update_problem(batch, problem_id, req)
+
+    def _update_problem(self, batch, problem_id, req):
         with self.db.read_conn() as conn:
             existing = ProblemRepo.get_by_id(conn, problem_id)
         if not existing:
@@ -234,8 +242,8 @@ class ProblemService:
             "updated_at": ts,
         }
         body = build_problem_body(updated["phenomenon"], updated["root_cause"], updated["solution"])
-        self.md.write_entity(existing["file_path"], self._frontmatter(updated), body)
-        with self.db.transaction() as conn:
+        batch.entity(existing["file_path"], self._frontmatter(updated), body)
+        with batch.transaction() as conn:
             ProblemRepo.update(conn, problem_id, updated)
             ProblemRepo.sync_fts(
                 conn,
@@ -246,7 +254,7 @@ class ProblemService:
                 updated["solution"],
             )
             WikilinkRepo.sync_links(conn, "problem", problem_id, body, ts)
-        return self.get_problem(problem_id)
+        return self.get_problem(problem_id), existing["status"]
 
     def change_status(self, problem_id: str, status: str) -> dict[str, Any]:
         return self.update_problem(problem_id, ProblemUpdate(status=status))  # type: ignore[arg-type]
