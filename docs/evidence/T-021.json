@@ -1,0 +1,71 @@
+{
+  "task": "T-021",
+  "requirement": "R-09",
+  "criterion": "确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见",
+  "implementation": "plugins/workflow-pipelines/backend/entry.py",
+  "test": "tests/test_phase4_platform_upgrades.py",
+  "run": {
+    "task": "T-021",
+    "time": "2026-12-20T07:09:37+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "fingerprint": "158f8f87733fc94fdd054de9e42741d06eb24b0389f6e6fe5961e435aabd0e02",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "1c517fddad2442efae1681d71a02e3397b0f701919a2b8f210bfbb22bb331fd0",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-021",
+    "summary": "438 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "候选分支 codex/T021-plugin-integration。仅在合成环境测试，未访问现用工作区或真实第三方。模型用回环替身，未执行真实消息、付费服务和远端写入。插件同进程信任边界与大规模性能见 T-003 和 T-008。历史扩展包未改动。",
+  "review": "对照插件前端与入口、SDK、MCP 调度、事件派发、持久化及异常路径复审。错误回放可能使已完成的前序动作重复，改为显式失败并提示检查。仍需用户在重试前核对部分成功，不承诺跨插件全局事务。清单和页面已同步移除误导性模拟提示。",
+  "gates": {
+    "G01": "PASS 对应 F-111、127、129、137、148，范围见任务表与 T-020.json 插件索引",
+    "G02": "PASS 网页剪藏发送事件，手动广播返回真实结果，异常不重复执行",
+    "G03": "PASS 复用 SDK 域权限、MCP 实体参数、事件总线和原子文件工具",
+    "G04": "PASS 调试台、机器人、广播、剪藏、演示历史前后端契约一致",
+    "G05": "PASS 浏览器分别取消三个入口。另从 API 执行剪藏、机器人及工具并回查任务、日志",
+    "G06": "PASS 演示历史读写、损坏原件保留、任务回读和选择性初始化",
+    "G07": "PASS 人工注入流水线落盘异常、坏 JSON、缺确认和权限负例",
+    "G08": "PASS 剪藏到业务记录与任务，插件重置后保留两者并清空插件访问痕迹",
+    "G09": "PASS 不再使用固定管理员调试，按清单与域代理过滤，写入需确认，ZIP 不携带令牌",
+    "G10": "PASS 演示稿读改写加锁、原子保存，部分执行失败不会自动重试",
+    "G11": "PASS 绑定 release 438 通过，0 跳过，另有实机 11 项",
+    "G12": "PASS 禁网容器运行完整候选、真实 WebDAV 和模型替身，再验证剪藏到重置",
+    "G13": "PASS 前一候选 T-020 的业务、浏览器与数据安全套件重跑",
+    "G14": "PASS 完成独立审查轮次，修正残留沙箱提示、权限描述、旧调试日志回显和空参数",
+    "G15": "PASS 同步需求、手册、架构、SDK 与运维，并核对清单和网页",
+    "G16": "PASS 完整回执、提交版本、隔离镜像与用例路径在此记录",
+    "G17": "PASS 基于 a12b0de 的独立本地分支，限定路径提交",
+    "G18": "PASS 本地开发与隔离测试，未合入生产挂载路径或推送"
+  },
+  "implementationCommit": "0fcb2dca6e91393f5afa00c4a65d12f1b69173ae",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md",
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "suites": {
+    "tests/test_phase4_platform_upgrades.py": [
+      "test_site_clip_creates_one_pipeline_task_and_survives_partial_failure",
+      "test_agent_probe_scoped_writes_and_token_free_extension",
+      "test_im_execution_persists_one_task_and_log",
+      "test_corrupt_slide_history_is_never_overwritten"
+    ],
+    "tests/test_business_loops.py": "test_business_browser 与 tests/business.html 逐一载入插件页面，并验证取消无需写入。后端逐一停用与恢复见 test_builtin_lifecycle。",
+    "tests/test_system_e2e_live.py": "独立临时项目，实际运行 11 项"
+  },
+  "container": {
+    "window": "2026-12-20 07:10 +08:00",
+    "command": "docker build --pull=false --network=none (本地基础 v2.0.0 加过滤候选) → docker compose up --wait --no-build --pull never → docker compose exec -T app python -B /suite/run.py 和 /suite/check.py → docker compose down",
+    "image": "0ab7cf5cf00cb3e5609861572bc34cd036258f3590b9990133e9c83a19fa6aa1",
+    "exit": 0,
+    "result": "临时 tmpfs，仅 lo，11 passed, 0 skipped。附加脚本初次 HTTP 头参数写法错误，修正后在全新隔离容器重跑。未确认拉取返回 422，清单不变。剪藏生成一项任务，插件选择性初始化创建恢复点，一致性正常，保留记录、任务及置顶，访问、事件、剪藏历史和自定义规则清空，38 插件重新挂载。临时容器已移除。"
+  }
+}
