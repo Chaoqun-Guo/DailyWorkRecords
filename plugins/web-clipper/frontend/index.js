@@ -366,7 +366,11 @@ export function register(uiCtx) {
           reading_status: container.querySelector("#wc-save-rstat").value,
         });
         await uiCtx.refreshLookups();
-        uiCtx.showToast("剪藏已保存并建立索引", "success");
+        if (saved.event_failed) {
+          uiCtx.showToast("剪藏已保存，部分订阅动作失败，请检查事件日志，勿重复保存", "warning");
+        } else {
+          uiCtx.showToast("剪藏已保存并建立索引", "success");
+        }
         loadHistory();
         if (saved.href) {
           window.location.hash = saved.href;

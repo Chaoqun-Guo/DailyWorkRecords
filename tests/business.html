@@ -102,6 +102,18 @@ try {
     location.hash = "#/" + route;
     await navigate();
     check(main.textContent.trim() && !main.textContent.includes("加载失败"), "page failed");
+    if (route === "agent-companion") {
+      $("#ac-tool-sel").value = "create_task";
+      $("#ac-tool-args").value = JSON.stringify({title:"Should not exist"});
+    }
+    for (const selector of ["#wp-trig-btn", "#bot-sim-send", "#ac-probe-btn"]) {
+      if (!$(selector)) continue;
+      const pending = $(selector).onclick();
+      check($("#confirm-cancel-btn"), "action must ask for confirmation");
+      $("#confirm-cancel-btn").click();
+      await pending;
+      check(!$(selector).disabled, "button stuck after cancel");
+    }
   }
   step = "pull confirmation";
   location.hash = "#/settings";

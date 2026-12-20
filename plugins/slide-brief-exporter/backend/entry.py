@@ -6,6 +6,7 @@ import html
 import json
 import re
 import uuid
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,6 +17,9 @@ from app.exceptions import AppError
 from app.plugins.manager import PluginContext
 from app.plugins.sdk import parse_json_object
 from app.utils.time_utils import now_iso, today_str
+from app.utils.file_utils import atomic_write_json
+
+_HISTORY_LOCK = threading.Lock()
 
 VALID_THEMES = ("indigo-modern", "slate-minimal", "dark-tech")
 MAX_HISTORY = 30
@@ -57,14 +61,16 @@ def _load_history(ctx: PluginContext) -> list[dict[str, Any]]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise ValueError("invalid slide history")
+        return data
+    except (OSError, ValueError) as exc:
+        raise AppError("E-5003", "演示稿历史读取失败，已保留原文件，请核验备份", status_code=503) from exc
 
 
 def _save_history(ctx: PluginContext, items: list[dict[str, Any]]) -> None:
     path = _history_path(ctx)
-    path.write_text(json.dumps(items[:MAX_HISTORY], ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, items[:MAX_HISTORY])
 
 
 def _safe_slug(text: str) -> str:
@@ -822,9 +828,10 @@ def register(ctx: PluginContext) -> None:
             "created_at": now_iso(ctx.settings.tz),
         }
 
-        history = _load_history(ctx)
-        history.insert(0, snapshot)
-        _save_history(ctx, history)
+        with _HISTORY_LOCK:
+            history = _load_history(ctx)
+            history.insert(0, snapshot)
+            _save_history(ctx, history)
 
         return {"code": 0, "message": "幻灯片结构已生成", "data": snapshot}
 
@@ -854,26 +861,29 @@ def register(ctx: PluginContext) -> None:
         ids = {str(x).strip() for x in payload.deck_ids if str(x).strip()}
         if not ids:
             raise AppError("E-1001", "请选择至少一条历史记录", status_code=400)
-        items = _load_history(ctx)
-        remaining = [it for it in items if str(it.get("deck_id") or "") not in ids]
-        removed = len(items) - len(remaining)
-        _save_history(ctx, remaining)
+        with _HISTORY_LOCK:
+            items = _load_history(ctx)
+            remaining = [it for it in items if str(it.get("deck_id") or "") not in ids]
+            removed = len(items) - len(remaining)
+            _save_history(ctx, remaining)
         return {"code": 0, "message": "批量删除成功", "data": {"deleted": removed}}
 
     @router.delete("/history/{deck_id}")
     def delete_history_item(deck_id: str) -> dict[str, Any]:
-        items = _load_history(ctx)
-        remaining = [it for it in items if str(it.get("deck_id") or "") != deck_id]
-        if len(remaining) == len(items):
-            raise AppError("E-2001", "未找到对应的演示稿历史记录", status_code=404)
-        _save_history(ctx, remaining)
+        with _HISTORY_LOCK:
+            items = _load_history(ctx)
+            remaining = [it for it in items if str(it.get("deck_id") or "") != deck_id]
+            if len(remaining) == len(items):
+                raise AppError("E-2001", "未找到对应的演示稿历史记录", status_code=404)
+            _save_history(ctx, remaining)
         return {"code": 0, "message": "历史条目已删除", "data": {"deck_id": deck_id, "deleted": True}}
 
     @router.delete("/history")
     def clear_history() -> dict[str, Any]:
-        items = _load_history(ctx)
-        count = len(items)
-        _save_history(ctx, [])
+        with _HISTORY_LOCK:
+            items = _load_history(ctx)
+            count = len(items)
+            _save_history(ctx, [])
         return {"code": 0, "message": "演示稿历史已清空", "data": {"removed": count}}
 
     ctx.include_router(router)

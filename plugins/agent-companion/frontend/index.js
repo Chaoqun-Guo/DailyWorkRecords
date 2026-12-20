@@ -58,8 +58,7 @@ export function register(uiCtx) {
             <input id="ac-srv-url" class="input" value="${esc(window.location.origin)}" />
           </div>
           <div class="form-group">
-            <label class="form-label">Clipper Scope Token (在「系统设置 → 外部采集」创建勾选 clipper:write)</label>
-            <input id="ac-api-tok" type="password" class="input" placeholder="wl_...（可留空并在扩展弹窗填入）" />
+            扩展 ZIP 不携带凭据。安装后核对服务地址，在扩展弹窗输入仅有 clipper:write 权限的令牌。
           </div>
           <div class="form-group">
             <label class="form-label">默认剪藏入库目标</label>
@@ -98,7 +97,7 @@ export function register(uiCtx) {
           </div>
           <button type="button" class="btn btn-primary" id="ac-probe-btn">▶ 执行调用</button>
         </div>
-        <pre id="ac-probe-out" class="ac-code-box">等待执行…（支持 11 个只读/写入 MCP 工具）</pre>
+        <pre id="ac-probe-out" class="ac-code-box">等待执行…（仅列出插件已获授权的工具，写操作会修改真实数据）</pre>
       </div>
     `;
 
@@ -134,7 +133,6 @@ export function register(uiCtx) {
           "/api/v1/plugins/agent-companion/export-extension-zip",
           {
             server_url: container.querySelector("#ac-srv-url").value.trim() || window.location.origin,
-            api_token: container.querySelector("#ac-api-tok").value.trim(),
             default_target: container.querySelector("#ac-ext-target").value,
           },
           "worklog_chrome_clipper_mv3.zip"
@@ -163,15 +161,28 @@ export function register(uiCtx) {
     };
 
     container.querySelector("#ac-probe-btn").onclick = async () => {
+      const button = container.querySelector("#ac-probe-btn");
+      if (button.disabled) return;
+      button.disabled = true;
       const tname = container.querySelector("#ac-tool-sel").value;
       const outEl = container.querySelector("#ac-probe-out");
       try {
         const args = JSON.parse(container.querySelector("#ac-tool-args").value || "{}");
-        const res = await uiCtx.api.post("probe-mcp", { tool_name: tname, arguments: args });
+        const write = preview.tools.find(tool => tool.name === tname)?.scope === "write";
+        if (write && !await uiCtx.confirmDialog({
+          title: "确认执行写入工具",
+          message: `执行 ${tname} 会修改真实业务数据。是否继续？`,
+          confirmText: "确认写入",
+        })) return;
+        if (!outEl.isConnected) return;
+        const res = await uiCtx.api.post("probe-mcp", { tool_name: tname, arguments: args, confirm_write: write });
+        if (write) await uiCtx.refreshLookups();
         outEl.textContent = JSON.stringify(res.result, null, 2);
         uiCtx.showToast(`已调用 MCP 工具 ${tname}`, "success");
       } catch (err) {
         outEl.textContent = `错误：${err.message}`;
+      } finally {
+        button.disabled = false;
       }
     };
   }

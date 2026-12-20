@@ -103,6 +103,8 @@ erDiagram
 - 项目页分页读完关联数据，汇总统计不受列表页长限制。手写总结由 `GET /api/v1/projects/{id}/summaries` 在目标项目 summaries 目录按类型和项目 ID 读取。自动报告单独使用 report_metadata 和报告版本。周报引用当期日报现有正文，重新生成同步报告日期和起止日。
 - 初始化在维护门和同步锁内按资源处理。plugins_data 清理私有目录、配置与最近使用，重建插件路由、订阅和调度上下文。system_prefs 单独重置整个导航偏好。插件重挂失败返回错误，文件与数据库跨阶段操作仍需保留并核验恢复点。
 
+本地插件调试入口通过 SDK 服务映射执行实体工具，外部 MCP 网关单独验证令牌和作用域。站内与外部剪藏均在保存后发出 clip.saved。订阅者与来源写入各自提交，流水线中途异常不重放前序动作。演示历史的读改写使用单进程锁与原子替换，异常文件留待核验。
+
 ## 浏览器、协议与接口索引
 
 [app.js](../frontend/js/app.js) 注册核心页面，[router.js](../frontend/js/router.js) 将 Hash 分为 route、param 和 URLSearchParams。页面使用 state.js 的共享查询数据。插件加载器合并导航、挂件、实体动作与偏好。Service Worker 的资源缓存不能保证断网写入。登录跳转只负责导航，权限由服务端执行。

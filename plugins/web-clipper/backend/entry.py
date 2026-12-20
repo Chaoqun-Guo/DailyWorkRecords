@@ -558,6 +558,11 @@ def register(ctx: PluginContext) -> None:
         history.insert(0, entry)
         _save_history(ctx, history)
 
+        outcomes = ctx.emit_event("clip.saved", {
+            "id": created["id"], "entity_type": entity_type, "title": created["title"],
+            "content": final_md, "source_url": entry["source_url"], "project_id": body.project_id,
+        })
+        entry["event_failed"] = any(not result.get("ok") for result in outcomes)
         return {"code": 0, "message": "剪藏已保存", "data": entry}
 
     @router.get("/history")

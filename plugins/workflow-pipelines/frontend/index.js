@@ -1,6 +1,12 @@
 export function register(uiCtx) {
   const esc = (v) => uiCtx.escapeHtml(v ?? "");
 
+  const confirmTrigger = (topic) => uiCtx.confirmDialog({
+    title: "确认广播事件",
+    message: `将真实触发 ${topic} 的所有匹配流水线和订阅者，可能新增任务、记录、知识或发送通知。是否继续？`,
+    confirmText: "确认执行",
+  });
+
   const TOPIC_OPTIONS = [
     { value: "record.created", label: "record.created（创建工作记录）" },
     { value: "record.updated", label: "record.updated（更新工作记录）" },
@@ -340,15 +346,15 @@ export function register(uiCtx) {
         </div>
 
         <div class="card">
-          <h3 class="card-title">2. 模拟事件触发与事件总线追踪</h3>
+          <h3 class="card-title">2. 手动执行与事件追踪</h3>
           <div class="wp-trig-bar">
-            <select id="wp-trig-topic" class="select" aria-label="模拟触发事件主题">
+            <select id="wp-trig-topic" class="select" aria-label="广播事件事件主题">
               ${TOPIC_OPTIONS.filter((t) => t.value !== "*")
                 .map((t) => `<option value="${esc(t.value)}">${esc(t.value)}</option>`)
                 .join("")}
             </select>
             <input id="wp-trig-title" class="input" placeholder="测试事件标题…" value="测试事件联动触发" />
-            <button type="button" class="btn btn-primary btn-sm" id="wp-trig-btn">▶ 触发</button>
+            <button type="button" class="btn btn-primary btn-sm" id="wp-trig-btn">▶ 广播事件</button>
           </div>
           <div id="wp-events-list"></div>
         </div>
@@ -435,7 +441,7 @@ export function register(uiCtx) {
                     <div class="wp-pipe-actions">
                       <button type="button" class="btn btn-sm wp-toggle-btn" data-id="${esc(p.id)}" data-en="${p.enabled ? "1" : "0"}">${p.enabled ? "⏸️ 停用" : "▶️ 启用"}</button>
                       <button type="button" class="btn btn-sm wp-edit-btn" data-id="${esc(p.id)}">✏️ 编辑</button>
-                      <button type="button" class="btn btn-sm wp-quick-trig-btn" data-id="${esc(p.id)}">▶ 模拟触发</button>
+                      <button type="button" class="btn btn-sm wp-quick-trig-btn" data-id="${esc(p.id)}">▶ 广播事件</button>
                       <button type="button" class="btn btn-sm btn-danger wp-del-btn" data-id="${esc(p.id)}">🗑️ 删除</button>
                     </div>
                   </div>
@@ -496,12 +502,13 @@ export function register(uiCtx) {
           const target = pipelines.find((x) => x.id === b.dataset.id);
           if (!target) return;
           if (!target.enabled) {
-            uiCtx.showToast("该流水线当前处于停用状态，请先启用后再触发测试", "warning");
+            uiCtx.showToast("该流水线当前处于停用状态，请先启用后再执行", "warning");
             return;
           }
           const topic = target.trigger_topic === "*" ? "record.created" : target.trigger_topic;
           const kw = (target.keyword_filter || "").trim();
           const title = kw ? `${target.name}（${kw} 测试）` : `${target.name} 试触发`;
+          if (!await confirmTrigger(topic) || !b.isConnected) return;
           b.disabled = true;
           try {
             const res = await uiCtx.api.post("trigger", { topic, payload: { title, content: title } });
@@ -554,7 +561,7 @@ export function register(uiCtx) {
               `
             )
             .join("")
-        : `<div class="wp-empty-box">暂无事件总线记录，可点击上方「▶ 触发」试用</div>`;
+        : `<div class="wp-empty-box">暂无事件总线记录，广播会执行实际动作</div>`;
     }
 
     async function loadData() {
@@ -705,13 +712,18 @@ export function register(uiCtx) {
     container.querySelector("#wp-trig-btn").onclick = async () => {
       const topic = container.querySelector("#wp-trig-topic").value;
       const title = container.querySelector("#wp-trig-title").value.trim() || "测试事件";
+      const button = container.querySelector("#wp-trig-btn");
+      if (button.disabled || !await confirmTrigger(topic) || !button.isConnected) return;
+      button.disabled = true;
       try {
         const res = await uiCtx.api.post("trigger", { topic, payload: { title, content: title } });
         uiCtx.showToast(`触发 ${topic}：命中 ${res.matched_count || 0} 条流水线`, "success");
         await loadData();
         await uiCtx.refreshLookups?.();
       } catch (err) {
-        uiCtx.showToast(err.message || "模拟触发失败", "error");
+        uiCtx.showToast(err.message || "广播事件失败", "error");
+      } finally {
+        button.disabled = false;
       }
     };
 
@@ -737,6 +749,7 @@ export function register(uiCtx) {
   uiCtx.registerDashboardWidget({ id: "workflow-pipelines-widget", title: "⛓️ 跨插件流水线编排", defaultHidden: true, render: renderWidget });
 
   const triggerEntityPipeline = async (topic, entity) => {
+    if (!await confirmTrigger(topic)) return;
     const title = entity?.title || entity?.name || topic;
     const content = entity?.content || entity?.description || entity?.solution || entity?.phenomenon || title;
     try {

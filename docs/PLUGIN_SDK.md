@@ -127,6 +127,10 @@ export async function register(uiCtx) {
 
 初始化 plugins_data 会卸载并重新注册已挂载插件，清除私有文件、事件与调度历史并恢复内置插件。注册函数应可重复运行，默认模板须与历史分开。调度重新按间隔计时。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
 
+网页剪藏成功入库后与外部剪藏一样派发 clip.saved。订阅失败可留部分结果，手动广播返回 503 时先核对事件日志和目标数据，不自动重放。IM 的 simulate 是真实调用。两者的手动执行按钮均先确认。
+
+agent-companion 的调试台只开放现有清单许可的任务、记录、知识和项目工具。写入需传布尔值 confirm_write=true，仍受 SDK 域权限约束。工具函数复用 execute_entity_tool 的参数转换，插件只通过 ctx 取服务。该入口不支持问题域或模型调用。扩展生成接口忽略旧 api_token 字段，ZIP 内不保存令牌。
+
 ## 前端扩展
 
 - register 可返回清理函数，释放监听器、定时器和待处理请求。render 的首个参数是本次路由独立的页面容器，异步回写前检查 isConnected。第二参数含 route、param 和 query，query 为 URLSearchParams。同名路由可能覆盖旧处理器。见 [plugin-loader.js](../frontend/js/plugin-loader.js)。

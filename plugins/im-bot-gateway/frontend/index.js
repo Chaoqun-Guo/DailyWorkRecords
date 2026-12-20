@@ -15,7 +15,7 @@ export function register(uiCtx) {
 
       <div class="bot-grid">
         <div class="card">
-          <h3 class="card-title">1. 指令沙箱模拟器</h3>
+          <h3 class="card-title">1. 本机指令执行（真实写入）</h3>
           <div class="form-group">
             <label class="form-label">平台负载格式</label>
             <select id="bot-sim-plat" class="select">
@@ -33,9 +33,9 @@ export function register(uiCtx) {
             <button type="button" class="btn btn-sm bot-quick-cmd" data-cmd="/today">/today</button>
             <button type="button" class="btn btn-sm bot-quick-cmd" data-cmd="/note 测试IM随手记 #灵感">/note</button>
             <button type="button" class="btn btn-sm bot-quick-cmd" data-cmd="/ask 总结最近工作重点">/ask</button>
-            <button type="button" class="btn btn-primary btn-sm" id="bot-sim-send" style="margin-left:auto">▶ 发送测试</button>
+            <button type="button" class="btn btn-primary btn-sm" id="bot-sim-send" style="margin-left:auto">▶ 执行指令</button>
           </div>
-          <pre id="bot-sim-reply" style="padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-secondary);font-size:12px;white-space:pre-wrap;min-height:90px">点击「▶ 发送测试」查看机器人响应…</pre>
+          <pre id="bot-sim-reply" style="padding:10px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-secondary);font-size:12px;white-space:pre-wrap;min-height:90px">点击「▶ 执行指令」查看机器人响应…</pre>
         </div>
 
         <div class="card">
@@ -178,6 +178,13 @@ export function register(uiCtx) {
       const plat = container.querySelector("#bot-sim-plat").value;
       const txt = container.querySelector("#bot-sim-text").value.trim();
       if (!txt) return;
+      const button = container.querySelector("#bot-sim-send");
+      if (button.disabled || !await uiCtx.confirmDialog({
+        title: "确认执行机器人指令",
+        message: "本次会写入日志，指令可能创建真实记录、任务或调用配置的模型。是否继续？",
+        confirmText: "确认执行",
+      }) || !button.isConnected) return;
+      button.disabled = true;
       let payload = { text: txt };
       if (plat === "feishu") {
         payload = { event: { message: { content: JSON.stringify({ text: txt }) } } };
@@ -190,7 +197,9 @@ export function register(uiCtx) {
         await loadLogs();
         await uiCtx.refreshLookups?.();
       } catch (err) {
-        uiCtx.showToast(err.message || "指令模拟发送失败", "error");
+        uiCtx.showToast(err.message || "执行指令失败", "error");
+      } finally {
+        button.disabled = false;
       }
     };
 
@@ -221,7 +230,7 @@ export function register(uiCtx) {
       bodyEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center">
           <span class="badge">累计指令 ${Number(res?.total || 0)} 次</span>
-          <a href="#/im-bot-gateway" class="btn btn-sm btn-primary">打开沙箱</a>
+          <a href="#/im-bot-gateway" class="btn btn-sm btn-primary">打开指令执行页</a>
         </div>
       `;
     } catch (err) {

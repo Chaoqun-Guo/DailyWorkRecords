@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, Request
 
@@ -30,13 +30,13 @@ router = APIRouter(
 MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_vault",
-        "description": "使用 SQLite FTS5 全文检索工作记录、任务、项目、问题排查与知识库文章。",
+        "description": "在索引中检索工作记录、任务、报告、问题与知识文章。",
         "scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "搜索关键词"},
-                "types": {"type": "string", "description": "可选实体过滤，逗号分隔：record,task,problem,knowledge,project"},
+                "types": {"type": "string", "description": "可选实体过滤，逗号分隔：record,task,problem,knowledge,report"},
                 "limit": {"type": "integer", "default": 10},
             },
             "required": ["query"],
@@ -201,8 +201,17 @@ def execute_mcp_tool(
     if name == "ask_rag":
         return RagService(db, settings).ask(RagAskRequest(question=str(args.get("question") or "")))
 
+    providers = {
+        "records": RecordService, "tasks": TaskService, "knowledge": KnowledgeService,
+        "projects": ProjectService, "problems": ProblemService,
+    }
+    return execute_entity_tool(name, args, lambda domain: providers[domain](db, settings))
+
+
+def execute_entity_tool(name: str, args: dict[str, Any], service_for: Callable[[str], Any]) -> dict[str, Any]:
+    """Share entity argument mapping. Callers supply their own authorized service boundary."""
     if name == "list_records":
-        items, total = RecordService(db, settings).list_records(
+        items, total = service_for("records").list_records(
             status=args.get("status"),
             q=args.get("q"),
             page=1,
@@ -211,7 +220,7 @@ def execute_mcp_tool(
         return {"total": total, "items": items}
 
     if name == "list_tasks":
-        items, total = TaskService(db, settings).list_tasks(
+        items, total = service_for("tasks").list_tasks(
             status=args.get("status"),
             priority=args.get("priority"),
             page=1,
@@ -220,24 +229,24 @@ def execute_mcp_tool(
         return {"total": total, "items": items}
 
     if name == "list_projects":
-        items = ProjectService(db, settings).list_projects()
+        items = service_for("projects").list_projects()
         return {"total": len(items), "items": items}
 
     if name == "get_entity":
         etype = str(args.get("entity_type") or "")
         eid = str(args.get("entity_id") or "")
         if etype == "record":
-            return RecordService(db, settings).get_record(eid)
+            return service_for("records").get_record(eid)
         if etype == "knowledge":
-            return KnowledgeService(db, settings).get_article(eid)
+            return service_for("knowledge").get_article(eid)
         if etype == "task":
-            return TaskService(db, settings).get_task(eid)
+            return service_for("tasks").get_task(eid)
         if etype == "problem":
-            return ProblemService(db, settings).get_problem(eid)
+            return service_for("problems").get_problem(eid)
         raise ValueError(f"Unsupported entity_type: {etype}")
 
     if name == "create_record":
-        return RecordService(db, settings).create_record(
+        return service_for("records").create_record(
             RecordCreate(
                 title=str(args.get("title") or "").strip(),
                 content=str(args.get("content") or ""),
@@ -250,7 +259,7 @@ def execute_mcp_tool(
         )
 
     if name == "create_task":
-        return TaskService(db, settings).create_task(
+        return service_for("tasks").create_task(
             TaskCreate(
                 title=str(args.get("title") or "").strip(),
                 description=str(args.get("description") or ""),
@@ -262,10 +271,10 @@ def execute_mcp_tool(
 
     if name == "update_task_status":
         status_val: TaskStatus = str(args.get("status") or "done")  # type: ignore[assignment]
-        return TaskService(db, settings).change_status(str(args.get("task_id") or ""), status_val)
+        return service_for("tasks").change_status(str(args.get("task_id") or ""), status_val)
 
     if name == "create_problem":
-        return ProblemService(db, settings).create_problem(
+        return service_for("problems").create_problem(
             ProblemCreate(
                 title=str(args.get("title") or "").strip(),
                 phenomenon=str(args.get("phenomenon") or ""),
@@ -274,7 +283,7 @@ def execute_mcp_tool(
         )
 
     if name == "create_knowledge":
-        return KnowledgeService(db, settings).create_article(
+        return service_for("knowledge").create_article(
             KnowledgeCreate(
                 title=str(args.get("title") or "").strip(),
                 content=str(args.get("content") or ""),

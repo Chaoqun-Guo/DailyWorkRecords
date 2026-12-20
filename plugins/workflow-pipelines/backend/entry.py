@@ -373,10 +373,11 @@ def register(ctx: PluginContext) -> None:
     @router.post("/trigger")
     def trigger_event(body: TriggerEventRequest):
         outcomes = ctx.emit_event(body.topic, body.payload)
-        own = next((o["result"] for o in outcomes if o.get("plugin_id") == ctx.plugin_id and o.get("ok")), None)
-        if not own:
-            own = _execute_pipelines_for_event(ctx, body.topic, body.payload)
-        return ok_response(own)
+        own = next((o for o in outcomes if o.get("plugin_id") == ctx.plugin_id), None)
+        if not own or not own.get("ok"):
+            # A prior action can already have committed. Never replay this broadcast.
+            raise AppError("E-5003", "流水线未完整执行，部分动作可能已生效，请先检查事件和目标数据", status_code=503)
+        return ok_response(own["result"])
 
     @router.get("/events")
     def list_events():

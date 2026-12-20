@@ -162,3 +162,92 @@ def test_event_bus_and_workflow_pipelines_plugin(client: TestClient, auth_header
     )
     assert b_del.status_code == 200 and b_del.json()["data"]["affected_count"] == 1
     assert client.delete(f"/api/v1/plugins/workflow-pipelines/pipelines/{pid}", headers=auth_headers).status_code == 404
+
+
+def test_site_clip_creates_one_pipeline_task_and_survives_partial_failure(client, auth_headers, monkeypatch):
+    import sys
+
+    client.headers.update(auth_headers)
+    prefix = "/api/v1/plugins/workflow-pipelines"
+    client.post(prefix + "/pipelines", json={
+        "name": "Clip follow-up", "trigger_topic": "clip.saved", "enabled": True,
+        "action_type": "create_task", "keyword_filter": "clipfixture",
+    }).raise_for_status()
+    for target in ("knowledge", "record"):
+        response = client.post("/api/v1/plugins/web-clipper/save", json={
+            "target": target, "title": "clipfixture " + target, "content": "offline sample"})
+        assert response.status_code == 201 and not response.json()["data"]["event_failed"]
+        clip = response.json()["data"]
+        path = "/knowledge/articles/" if target == "knowledge" else "/records/"
+        assert "offline sample" in client.get("/api/v1" + path + clip["entity_id"]).json()["data"]["content"]
+    assert client.get("/api/v1/tasks?q=clipfixture").json()["data"]["total"] == 2
+
+    def fail_save(*_):
+        raise OSError("fixture failure after task creation")
+
+    module = sys.modules["worklog_plugin_workflow_pipelines"]
+    monkeypatch.setattr(module, "_save_pipelines", fail_save)
+    response = client.post(prefix + "/trigger", json={
+        "topic": "clip.saved", "payload": {"title": "clipfixture partial"}})
+    assert response.status_code == 503
+    assert client.get("/api/v1/tasks?q=clipfixture").json()["data"]["total"] == 3
+    assert client.get(prefix + "/events").json()["data"]["items"][0]["topic"] == "clip.saved"
+
+
+def test_agent_probe_scoped_writes_and_token_free_extension(client, auth_headers):
+    import io
+    import zipfile
+
+    path = "/api/v1/plugins/agent-companion"
+    probe = path + "/probe-mcp"
+    request = {"tool_name": "create_task", "arguments": {"title": "probeFixture"}}
+    assert client.post(probe, json=request).status_code == 401
+    client.headers.update(auth_headers)
+    assert client.post(probe, json=request).status_code == 403
+    assert client.get("/api/v1/tasks?q=probeFixture").json()["data"]["total"] == 0
+    task = client.post(probe, json={**request, "confirm_write": True}).json()["data"]["result"]
+    client.post(probe, json={
+        "tool_name": "update_task_status", "arguments": {"task_id": task["id"], "status": "done"},
+        "confirm_write": True}).raise_for_status()
+    assert client.get("/api/v1/tasks/" + task["id"]).json()["data"]["status"] == "done"
+    found = client.post(probe, json={"tool_name": "search_vault", "arguments": {"query": "probeFixture"}})
+    assert found.json()["data"]["result"]["total"] == 1
+    for name, args in (("get_entity", {"entity_type": "problem"}), ("create_problem", {"title": "blocked"}),
+                       ("search_vault", {"types": "task,report", "query": "probeFixture"}), ("ask_rag", {})):
+        assert client.post(probe, json={
+            "tool_name": name, "arguments": args, "confirm_write": True}).status_code == 403
+    preview = client.get(path + "/config-preview").json()["data"]
+    assert not any("arguments" in item for item in preview["logs"])
+    entity = next(t for t in preview["tools"] if t["name"] == "get_entity")
+    assert set(entity["inputSchema"]["properties"]["entity_type"]["enum"]) == {"record", "task", "knowledge"}
+    assert client.post(probe, json={"tool_name": "get_entity", "arguments": {"entity_type": []}}).status_code == 403
+    assert not any(item["name"] in ("create_problem", "ask_rag") for item in preview["tools"])
+    response = client.post(path + "/export-extension-zip", json={"api_token": "synthetic-no-archive"})
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "popup.js" in archive.namelist()
+        assert all(b"synthetic-no-archive" not in archive.read(name) for name in archive.namelist())
+
+
+def test_im_execution_persists_one_task_and_log(client, auth_headers):
+    client.headers.update(auth_headers)
+    prefix = "/api/v1/plugins/im-bot-gateway"
+    sent = client.post(prefix + "/simulate", json={"payload": {"text": "/todo demoT021 P1"}})
+    result = sent.json()["data"]
+    task = client.get("/api/v1/tasks/" + result["entity_id"]).json()["data"]
+    assert task["priority"] == "P1" and "demoT021" in task["title"]
+    assert client.get("/api/v1/tasks?q=demoT021").json()["data"]["total"] == 1
+    assert any(row.get("entity_id") == task["id"] for row in client.get(prefix + "/logs").json()["data"]["items"])
+
+
+def test_corrupt_slide_history_is_never_overwritten(client, auth_headers):
+    client.headers.update(auth_headers)
+    plugin = "slide-brief-exporter"
+    folder = client.app.state.plugin_manager._contexts[plugin].data_dir
+    path = "/api/v1/plugins/" + plugin
+    history = folder / "decks.json"
+    for invalid in (b"broken", b"{}", b"[null]"):
+        history.write_bytes(invalid)
+        assert client.get(path + "/history").status_code == 503
+        assert client.post(path + "/build", json={
+            "source_type": "custom", "raw_markdown": "# Test\n\nDetails", "use_ai": False}).status_code == 503
+        assert history.read_bytes() == invalid

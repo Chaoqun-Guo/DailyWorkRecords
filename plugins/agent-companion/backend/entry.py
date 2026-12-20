@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import threading
@@ -13,7 +14,8 @@ from fastapi import Response
 from pydantic import BaseModel, Field
 
 from app.plugins.manager import PluginContext
-from app.routers.mcp import MCP_TOOLS, execute_mcp_tool
+from app.exceptions import AppError
+from app.routers.mcp import MCP_TOOLS, execute_entity_tool
 from app.schemas.common import ok_response
 from app.utils.file_utils import atomic_write_text
 from app.utils.time_utils import now_iso
@@ -66,11 +68,11 @@ if __name__ == "__main__":
 
 class ExtensionExportRequest(BaseModel):
     server_url: str = Field(default="http://localhost:8080", min_length=4, max_length=300)
-    api_token: str = Field(default="", max_length=256)
     default_target: str = Field(default="knowledge")
 
 
 class ProbeMcpRequest(BaseModel):
+    confirm_write: bool = Field(default=False, strict=True)
     tool_name: str = Field(..., min_length=1, max_length=80)
     arguments: dict[str, Any] = Field(default_factory=dict)
 
@@ -99,6 +101,22 @@ def _append_log(ctx: PluginContext, entry: dict[str, Any]) -> None:
 
 def register(ctx: PluginContext) -> None:
     router = ctx.create_router()
+    # The local probe is limited to this manifest. It cannot impersonate an MCP administrator.
+    permissions = {
+        "list_projects": "projects:read", "list_records": "records:read", "list_tasks": "tasks:read",
+        "create_task": "tasks:write", "update_task_status": "tasks:write",
+        "create_record": "records:write", "create_knowledge": "knowledge:write",
+    }
+    readable = {kind for kind in ("record", "task", "knowledge")
+                if ("knowledge" if kind == "knowledge" else kind + "s") + ":read" in ctx.permissions}
+    allowed = {name for name, perm in permissions.items() if perm in ctx.permissions}
+    if readable:
+        allowed.update(("get_entity", "search_vault"))
+    tools = {tool["name"]: copy.deepcopy(tool) for tool in MCP_TOOLS if tool["name"] in allowed}
+    if readable:
+        tools["get_entity"]["inputSchema"]["properties"]["entity_type"]["enum"] = sorted(readable)
+        tools["search_vault"]["inputSchema"]["properties"]["types"]["description"] = "可检索 " + ",".join(sorted(readable))
+        tools["search_vault"]["description"] = "在插件获准读取的类型中执行全文检索"
 
     @router.get("/config-preview")
     def config_preview():
@@ -120,9 +138,12 @@ def register(ctx: PluginContext) -> None:
                 "default_server_url": base,
                 "mcp_endpoint": f"{base}/api/v1/mcp",
                 "clip_endpoint": f"{base}/api/v1/ingest/clip",
-                "tools": MCP_TOOLS,
+                "tools": list(tools.values()),
                 "mcp_client_config": mcp_config,
-                "logs": _load_logs(ctx),
+                "logs": [
+                    {key: item.get(key) for key in ("tool", "ok", "called_at", "argument_count")}
+                    for item in _load_logs(ctx) if isinstance(item, dict)
+                ],
             }
         )
 
@@ -161,7 +182,7 @@ button{margin-top:10px;background:#2563eb;color:#fff;border:none;font-weight:600
   <script src="popup.js"></script>
 </body></html>
 """
-        popup_js = f"""const DEFAULT_CFG = {json.dumps({"server": base, "token": body.api_token.strip(), "target": target}, ensure_ascii=False)};
+        popup_js = f"""const DEFAULT_CFG = {json.dumps({"server": base, "token": "", "target": target}, ensure_ascii=False)};
 document.addEventListener("DOMContentLoaded", async () => {{
   const srv = document.getElementById("srv");
   const tok = document.getElementById("tok");
@@ -238,19 +259,30 @@ document.addEventListener("DOMContentLoaded", async () => {{
 
     @router.post("/probe-mcp")
     def probe_mcp(body: ProbeMcpRequest):
-        res = execute_mcp_tool(
-            body.tool_name,
-            body.arguments,
-            db=ctx.db,
-            settings=ctx.settings,
-            auth_scopes={"*"},
-            is_admin=True,
-        )
+        name, args = body.tool_name, body.arguments
+        if name not in tools or (name == "get_entity" and str(args.get("entity_type")) not in readable):
+            raise AppError("E-1003", "调试工具超出当前插件权限", status_code=403)
+        if tools[name]["scope"] == "write" and not body.confirm_write:
+            raise AppError("E-1003", "请先确认实际写入", status_code=403)
+        required = tools[name].get("inputSchema", {}).get("required", [])
+        if any(not str(args.get(key) or "").strip() for key in required):
+            raise AppError("E-3001", "缺少必填调试参数", status_code=400)
+        try:
+            if name == "search_vault":
+                types = {kind.strip() for kind in str(args.get("types") or "").split(",") if kind.strip()} or readable
+                if not types <= readable:
+                    raise AppError("E-1003", "检索类型超出插件权限", status_code=403)
+                res = ctx.search.search(str(args.get("query") or ""), types=sorted(types), mode="fts",
+                                        page_size=max(1, min(50, int(args.get("limit") or 10))))
+            else:
+                res = execute_entity_tool(name, args, lambda domain: getattr(ctx, domain))
+        except (ValueError, TypeError, KeyError) as exc:
+            raise AppError("E-3001", "请检查调试参数", status_code=400) from exc
         _append_log(
             ctx,
             {
                 "tool": body.tool_name,
-                "arguments": body.arguments,
+                "argument_count": len(args),
                 "ok": True,
                 "called_at": now_iso(ctx.settings.tz),
             },
