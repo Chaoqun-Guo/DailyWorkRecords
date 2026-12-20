@@ -1,8 +1,8 @@
 # 项目状态与任务池
 
-本机 main 在公开版 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18）上增加同步修复 c0134a5（T-017，未推送）。接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。候选 API 声明 2.1.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。原始需求和增量附录已按编号并入[统一需求](REQUIREMENTS.md)，后续变更按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+当前公开版本和本机运行版本为 [v2.1.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.1.0)（b1a8928，2026-12-20）。含 T-017 至 T-021 的同步、手册、工作台与插件更新。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机检查点与 Git 现场。接手基线 e98638b，用户确认的历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机于 2026-12-18 20:40（北京时间）更新 backend e7e9fa741f69 / 镜像 48c8ff4d171f 与 sync 9b6ae2d1da7d / 镜像 7609a685f331。内置 WebDAV 保持原容器，明确使用 copy 每 300 秒上传，不传播删除、不自动拉取。库 v1 未迁移，密钥只读，加密恢复点已验真。后端回退目标为 dailyworkrecords-backend:v2.0.0（600c513f3d06），旧同步镜像不识别 copy，禁止直接回启。回退须核兼容性并另获授权。历史发布见 T-015，后续实机验证见 T-016。保留空工作区和后续启用无删除上传的决定见 D03、D06。工程验收见 T-001，不推定历史业务已签收。
+本机于 2026-12-20 12:42（北京时间）仅重建 backend 407ce6ed3231 / 镜像 65de1e97e65a。原 sync 9b6ae2d1da7d / 镜像 7609a685f331 与内置 WebDAV 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。部署前已出现 SOURCE_EMPTY，空工作区受保护，未向远端写入测试数据，详见 T-022。库 v1 未迁移，密钥只读，升级前加密恢复点由新旧后端验真。回退须另授权，使用 dailyworkrecords-backend:pre-v2.1.0（48c8ff4d171f）与 5d2d637 的宿主插件配套，保留现用同步镜像。历史部署见 T-015、T-017，数据边界见 D03、D06。工程验收与历史业务签收分别记录。
 
 ## 唯一任务表
 
@@ -29,8 +29,8 @@
 |T-017|R-08|BUG|P1|清空后新工作区触发旧文件数骤降保护，自动同步中止|同步脚本、rclone、Compose 与状态接口|新工作区可安全上传，保留远端独有文件和既有熔断，错误可诊断，验证自动周期|CLOSED|NOT_REVIEWED|DEPLOYED|sync/sync.sh|tests/test_sync_safety.py|T-017.json|copy 保留远端独有文件，切回镜像须另审删除清单|本项停止，等待新授权|test|
 |T-018|R-01|MAINTENANCE|P1|历史需求分散、手册缺漏，按代码统一并约束后续同步|源码、清单、历史规格及回执|需求合并可追溯，操作与契约经核对，文档遗漏可拦截|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/REQUIREMENTS.md|tests/test_engineering_gates.py|T-018.json|外部服务与历史签收不推定|本项停止，等待新授权|test|
 |T-019|R-01|MAINTENANCE|P2|合并后仍留三个重复入口，手册文件名中英混用|文档索引、技能和验收脚本|删除指定跳转页，英文命名、引用和门禁通过，保留正文与历史证据|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/DEVELOPMENT.md|tests/test_engineering_gates.py|T-019.json|站外旧书签需改用新入口|本项停止，等待新授权|test|
-|T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|T-020.json|外部服务及历史行为按实际证据限定|本项停止，等待新授权|release|
-|T-021|R-09|BUG|P1|整改插件审计发现的真实触发、重复执行、剪藏漏事件、调试授权和历史写入问题|T-020 与独立 codex/T021-plugin-integration 工作树|确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_phase4_platform_upgrades.py|T-021.json|源码直挂，合入当前工作区前须单独授权|本项停止，等待新授权|release|
-|T-022|R-01|RELEASE|P0|合并、发布 v2.1.0 并部署到本机|T-020、T-021、GitHub、Docker 和验真恢复点|完整回归、版本发布、同版部署和关键读取通过|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/main.py|tests/test_health.py|NONE|插件直挂，回退需同版源码|候选构建与隔离验证|release|
+|T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|T-020.json|外部服务及历史行为按实际证据限定|本项停止，等待新授权|release|
+|T-021|R-09|BUG|P1|整改插件审计发现的真实触发、重复执行、剪藏漏事件、调试授权和历史写入问题|T-020 与独立 codex/T021-plugin-integration 工作树|确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_phase4_platform_upgrades.py|T-021.json|源码直挂，后续仍需配套后端切换|本项停止，等待新授权|release|
+|T-022|R-01|RELEASE|P0|合并、发布 v2.1.0 并部署到本机|T-020、T-021、GitHub、Docker 和验真恢复点|完整回归、版本发布、同版部署和关键读取通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-022.json|插件直挂，回退需同版源码|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

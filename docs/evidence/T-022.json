@@ -1,0 +1,80 @@
+{
+  "task": "T-022",
+  "requirement": "R-01",
+  "criterion": "完整回归、版本发布、同版部署和关键读取通过",
+  "implementation": "backend/app/main.py",
+  "test": "tests/test_health.py",
+  "run": {
+    "task": "T-022",
+    "time": "2026-12-20T12:36:27+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "fingerprint": "6410073aa19c112dcacb68ff92c0b1b1b0f1992cb11b6fbf6e5935928e4ff8a3",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "contract": "42542df342948d231a4124a689d5826c0e40c2542b0b242176fcd6de4c649ad7",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-022",
+    "summary": "438 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "仅发布与部署验收。真实写入、初始化与拉取用隔离数据演练。生产空源阻断，未验证实际上传、异地恢复和外部模型。",
+  "review": "独立复核 13 个提交的路径与新增敏感模式、快进祖先、挂载与配置、单进程、回退镜像和插件版本。缺失确认的接口不兼容已记录。原空源保护可复现，未放宽。",
+  "gates": {
+    "G01": "PASS T-020 与 T-021 已集成，公开发布与本机部署按授权核验。",
+    "G02": "PASS FastAPI、健康、系统配置、MCP 和新备份应用版本同步到 2.1.0。",
+    "G03": "PASS 沿用单 Worker，停旧后端后切换同版插件，无库结构或依赖变化。",
+    "G04": "PASS 镜像文件与源码全量对照，OpenAPI 要求确认体，设置页提供预览和 PULL。",
+    "G05": "PASS 隔离进程完成六模块联动、剪藏到任务以及插件重挂。",
+    "G06": "PASS 候选容器加密备份与空目录恢复演练，本机升级前恢复点验真。",
+    "G07": "PASS 无确认及错误确认被拒，未改拉取清单。原空源保护生效。",
+    "G08": "PASS 本机切换前后只读严格检查覆盖 SQLite、外键、正文、附件与 FTS。",
+    "G09": "PASS 回环、禁网和合成配置隔离，密钥只读，历史差异及待推送路径审查无敏感文件。",
+    "G10": "PASS 隔离故障回滚、同步锁争用与重复合并测试通过。",
+    "G11": "PASS 绑定 release 门禁和镜像套件无失败或跳过。",
+    "G12": "PASS 禁网真实后端、rclone 与模型替身联测 11 项通过，额外重挂 38 个插件。",
+    "G13": "PASS 离线 438 通过，另验 11 项实机，生产只读接口回读正常。",
+    "G14": "PASS 复审合并树、API 与镜像、用户授权和回退步骤，无阻断性差异。",
+    "G15": "PASS CHANGELOG 与运维手册写明版本、兼容性、升级及旧后端风险。",
+    "G16": "PASS 下附绑定回执、镜像、分支、生产验证范围和部署结果。",
+    "G17": "PASS 版本标签指向验过的候选，原镜像和宿主插件提交可追溯。",
+    "G18": "PASS 用户验收另记。保留原同步调度，未手动触发、拉取或迁库。"
+  },
+  "implementationCommit": "b1a89289b439e7ee90792c36af1a19a05dc1dd61",
+  "documentation": [
+    "docs/OPERATIONS.md"
+  ],
+  "release": {
+    "tag": "v2.1.0",
+    "url": "https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.1.0",
+    "publishedAt": "2026-12-20T12:42:39+08:00",
+    "integration": "2563008 合并 6b30b3c 与 5d2d637。版本提交 b1a8928。GitHub main 与标签原子推送，git ls-remote 复核解引用为实现提交。gh release view 确认为公开正式版。",
+    "selection": "运维范围内采用 2.1.0，旧拉取调用缺少 PULL 被拒，升级前后端与直挂插件须同步切换。"
+  },
+  "images": {
+    "backend": "sha256:65de1e97e65ae48ae7755280212a519ad8771246273257069b494e445f7cd2bc",
+    "sync": "sha256:7609a685f3314f9b1cd907c078dbd6095c43b85e87783f68a368e207b511b1be",
+    "base": "dailyworkrecords-backend:v2.0.0 sha256:600c513f3d06b3890451260c278c9bd0ffbdc3a040c53cb03d2d4ceccb8a2ec5",
+    "build": "docker build --pull=false --network=none，使用质量副本。backend 保留未变更的 v2.0.0 依赖层，按原 COPY 规则覆盖 app、static、plugins。非联网重装。核对全部 312 个文件的清单和 SHA-256，pip check 通过。sync 由 docker/sync.Dockerfile 重建，与在用摘要相同。",
+    "runtime": "Python 3.11.18 / SQLite 3.46.1 / FastAPI 0.168.0 / Uvicorn 0.56.0 / Pydantic 2.14.4 / cryptography 51.0.1 / PyMuPDF 1.28.2"
+  },
+  "isolated": {
+    "window": "2026-12-20 12:36–12:42 +08:00",
+    "context": "scripts/quality.py context，314 项包含、37 项排除，exit 0。",
+    "webdav": "scripts/quality.py webdav，rclone v1.76.0 锁、冲突、重复合并、字节与 FTS，exit 0。",
+    "live": "docker compose --env-file live.env exec -T app python -B /suite/run.py。禁网临时栈回环访问，tests/test_system_e2e_live.py 显式合成配置与 --dwr-live-writes，11 passed, 0 skipped, exit 0。外部模型替身。",
+    "integration": "同栈 /suite/check.py，exit 0。无确认与错误确认均 422，拉取清单不变。剪藏恰好创建一个任务，选择性初始化后历史、事件和最近访问清空，置顶、记录及任务保留，38 个插件重挂。临时栈已拆除。",
+    "recovery": "docker run --rm --network=none --read-only --tmpfs /tmp，合成测试副本只读。pytest tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback，9 passed, exit 0。与离线部分重叠。"
+  },
+  "production": {
+    "before": "5d2d637，backend e7e9fa741f69 / 48c8ff4d171f，数据库 v1，严格检查通过。预检最初读取普通检查未提供的 error_categories，修正探针后另以只读连接调用 check_strict。",
+    "backup": "12:42:18 POST system-archives，原有备份全保留，verify、下载摘要与 SQLite 版本通过。切换后再次 verify 有效。未覆盖还原。",
+    "deploy": "2026-12-20 12:42:58 +08:00。docker compose stop -t 30 backend，git merge --ff-only b1a8928，切换已验镜像后 docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend，exit 0。",
+    "checks": "407ce6ed3231 健康，宿主 8080、登录、OpenAPI、配置、七份静态资源、六模块与任务读取、插件 38/38、调度接口、SQLite v1、外键及严格一致性正常。未对现用工作区做业务写入、合并、初始化或迁移。",
+    "sync": "原 sync 9b6ae2d1da7d 与 WebDAV cb7327667533 未重建，copy 每 300 秒。12:37:38、12:42:39 与切换后 12:47:40 报 failed / SOURCE_EMPTY / exit 5。文件数为零，远端计数均 -1，未进入远端探测。三个容器重启次数均为零。",
+    "rollback": "未回退。保留 dailyworkrecords-backend:pre-v2.1.0 和 5d2d637 插件来源，沿用 copy 同步。若需回退另获授权。"
+  }
+}
