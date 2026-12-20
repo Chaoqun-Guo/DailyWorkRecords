@@ -118,10 +118,12 @@ export async function register(uiCtx) {
 |ctx.records、tasks、projects、problems、knowledge、reports、attachments|对应域的 :read 只放行 _READ_ONLY_ALLOWED_METHODS 内方法，如 ctx.tasks.list_today。:write 可获得对应服务，未授权返回 403 E-1003|
 |ctx.search.search、ctx.rag.ask|搜索可用 search:read 或受支持实体的读取权限。RAG 同时需 llm:invoke 和记录或知识的读写权限之一|
 |ctx.llm.chat、ctx.llm.assist|需 llm:invoke。只发送必要上下文，响应按不可信内容处理|
-|ctx.http.get、ctx.http.post、ctx.notify.send|外联用 network:outbound。通知接受 notifications:send 或 network:outbound。检查地址、限时、响应大小和重试幂等|
-|ctx.tags、ctx.db|标签入口可接受知识、记录或标签域权限。数据库读代理接受 :read 或 :write 后缀，直接事务要求 db:write。没有行级隔离，业务写入优先走服务|
+|ctx.http.get、ctx.http.post、ctx.notify.send|外联用 network:outbound。通知另需 notifications:send。流式访问使用 ctx.http.client(timeout=...)，默认不跟随跳转，不继承代理环境。每次实际请求拒绝非公网解析及嵌入身份的 URL。检查地址、限时、响应大小和重试幂等|
+|ctx.tags、ctx.db|标签可见性由知识、记录或标签域授权。合并仅限 knowledge:write 或 tags:write。读代理按实体表限制访问，项目和双链分别声明 projects:read、wikilinks:read。多实体共用的 record_versions 不对数据库代理开放。直接事务要求 db:write。db:read 和 db:write 也不能访问配置、令牌、分享及其他未列入白名单的表。没有行级隔离，业务写入优先走服务|
 |ctx.register_scheduler(300, tick, name="汇总")|需 scheduler:register。无参同步函数，最短 30 秒，同一插件只保留最后一项，最近 50 条日志在内存。手动运行也要防重复|
 |ctx.subscribe_event("record.created", handler)、ctx.emit_event(topic, payload)|handler 接收 topic 和 payload。支持星号订阅，同步派发，最多三层递归，停用跳过，最近 60 条事件。按来源与实体 ID 去重，不能依赖事件持久重放|
+
+检索未指定类型时使用可读实体域，显式跨域请求返回 403。插件 search:read 是跨实体搜索权限。与插件清单不同，外部 API Token 不签发尚无专用接口的 tasks:write、search:read。知识版本通过 GET /api/v1/knowledge/articles/{id}/versions 列出，指定 number 查询单份。POST /api/v1/backup/system-archives/{filename}/verify 成功时 sha256 为密文摘要。GET /api/v1/system/integrity-check?strict=true 包含 error_categories。422 响应的 fields 仅含校验位置。
 
 任务与问题的 HTTP 更新只有从其他状态转到 done 或 resolved 时才发 task.completed 或 problem.resolved，再次保存派发普通 updated 事件。调用服务本身不会自动触发路由事件。不要把多次事件当成多次用户授权。
 

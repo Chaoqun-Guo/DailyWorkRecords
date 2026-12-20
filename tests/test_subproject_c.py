@@ -1124,3 +1124,28 @@ def test_notification_logs_clear(
 
     after = client.get("/api/v1/notifications/logs", headers=auth_headers).json()["data"]["items"]
     assert after == []
+
+
+def test_inactive_cleanup_low_limit_and_rollback():
+    from app.repositories.token_repo import TokenRepo
+    from contextlib import closing
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE api_tokens (id TEXT PRIMARY KEY, expires_at TEXT, revoked_at TEXT)")
+        with conn:
+            conn.executemany("INSERT INTO api_tokens VALUES (?, NULL, 'revoked')", [(str(i),) for i in range(1200)])
+            conn.execute("INSERT INTO api_tokens VALUES ('active', NULL, NULL)")
+            conn.execute("INSERT INTO api_tokens VALUES ('expired', '2000-01-01', NULL)")
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
+        conn.execute("""CREATE TRIGGER reject_delete BEFORE DELETE ON api_tokens
+                        WHEN (SELECT count(*) FROM api_tokens) < 1100
+                        BEGIN SELECT RAISE(ABORT, 'rollback test'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="rollback test"), conn:
+            TokenRepo.delete_inactive_tokens(conn)
+        assert conn.execute("SELECT count(*) FROM api_tokens").fetchone()[0] == 1202
+        conn.execute("DROP TRIGGER reject_delete")
+        with conn:
+            assert TokenRepo.delete_inactive_tokens(conn) == 1201
+            assert TokenRepo.delete_inactive_tokens(conn) == 0
+        assert [r["id"] for r in conn.execute("SELECT id FROM api_tokens")] == ["active"]

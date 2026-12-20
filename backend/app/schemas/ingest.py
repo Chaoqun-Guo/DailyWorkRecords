@@ -14,8 +14,6 @@ VALID_TOKEN_SCOPES: tuple[str, ...] = (
     "mcp:write",
     "clipper:write",
     "bot:chat",
-    "tasks:write",
-    "search:read",
 )
 
 

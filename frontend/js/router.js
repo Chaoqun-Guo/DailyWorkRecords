@@ -1,6 +1,6 @@
 import { isAuthenticated } from "./auth.js";
 
-const routes = {};
+const routes = Object.create(null);
 
 export function registerRoute(name, handler) {
   routes[name] = handler;
@@ -53,7 +53,11 @@ export async function navigate() {
   document.getElementById("sidebar-backdrop")?.classList.add("hidden");
 
   const main = document.getElementById("main-content");
-  const handler = routes[route] || routes.dashboard;
+  const handler = routes[route];
+  if (!handler && main) {
+    main.innerHTML = '<p class="empty-state">页面不存在或应用未启用。<a href="#/dashboard">返回工作台</a></p>';
+    return;
+  }
   if (handler && main) {
     await handler(main, { route, param, query });
   }

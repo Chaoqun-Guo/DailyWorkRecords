@@ -169,10 +169,12 @@ def get_system_config(
 @router.get("/system/integrity-check")
 def integrity_check(
     request: Request,
+    strict: bool = False,
     _user: dict[str, Any] = Depends(require_auth),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(IntegrityService(db, request.app.state.settings).check())
+    service = IntegrityService(db, request.app.state.settings)
+    return ok_response(service.check_strict() if strict else service.check())
 
 
 @router.get("/system/recovery/status")

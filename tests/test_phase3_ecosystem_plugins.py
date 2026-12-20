@@ -251,8 +251,12 @@ def test_issue_tracker_sync_plugin_suite(client: TestClient, auth_headers: dict[
     def _fake_patch(*args, **kwargs):
         return _FakeResp({"number": 42, "state": "closed"})
 
-    monkeypatch.setattr(httpx, "get", _fake_get)
-    monkeypatch.setattr(httpx, "patch", _fake_patch)
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))])
+    def transport(self, request):
+        result = {"GET": _fake_get, "PATCH": _fake_patch}[request.method]()
+        return httpx.Response(result.status_code, json=result.json())
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", transport)
 
     fetched = client.post(
         "/api/v1/plugins/issue-tracker-sync/fetch",

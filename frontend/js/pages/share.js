@@ -77,7 +77,7 @@ function renderPasswordGate(container, share, shareCode, onUnlocked) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (submitBtn.disabled) return;
-    const password = pwInput.value;
+    const password = pwInput.value.trim();
     if (!password) {
       errEl.textContent = "请输入访问密码";
       errEl.classList.remove("hidden");
@@ -180,7 +180,8 @@ export async function renderShare(container, { param } = {}) {
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok || (payload.code !== undefined && payload.code !== 0) || !payload.data) {
-        renderUnavailableCard(container, "分享链接不存在或已失效");
+        renderUnavailableCard(container, resp.status === 404 || resp.status === 410
+          ? "分享链接不存在或已失效" : "分享服务暂不可用，请稍后重试");
         return;
       }
 
@@ -280,8 +281,12 @@ export function openCreateShareModal({ entityType, entityId, title = "" }) {
           }
           payload.expires_days = days;
         }
-        if (password.trim() !== "") {
-          payload.password = password;
+        if (password && !password.trim()) {
+          showToast("分享密码不能全为空白", "warning");
+          return;
+        }
+        if (password) {
+          payload.password = password.trim();
         }
 
         const origText = submitBtn.textContent;

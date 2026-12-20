@@ -9,7 +9,6 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
@@ -173,8 +172,8 @@ def register(ctx: PluginContext) -> None:
             url = f"{base}/api/v4/projects/{encoded}/issues"
             params = {"state": "opened" if body.state == "open" else body.state, "per_page": 30}
 
-        resp = httpx.get(url, headers=headers, params=params, timeout=20.0)
-        if resp.status_code >= 400:
+        resp = ctx.http.get(url, headers=headers, params=params, timeout=20.0)
+        if not 200 <= resp.status_code < 300:
             raise AppError("E-5002", f"远端平台返回错误 ({resp.status_code})", status_code=502, detail=resp.text[:250])
         raw_list = resp.json()
         if not isinstance(raw_list, list):
@@ -337,17 +336,17 @@ def register(ctx: PluginContext) -> None:
 
             if it["provider"] == "github":
                 url = f"{base}/repos/{it['repo']}/issues/{it['number']}"
-                resp = httpx.patch(url, headers=headers, json={"state": body.target_state}, timeout=20.0)
+                resp = ctx.http.request("PATCH", url, headers=headers, json={"state": body.target_state}, timeout=20.0)
             elif it["provider"] == "gitea":
                 url = f"{base}/api/v1/repos/{it['repo']}/issues/{it['number']}"
-                resp = httpx.patch(url, headers=headers, json={"state": body.target_state}, timeout=20.0)
+                resp = ctx.http.request("PATCH", url, headers=headers, json={"state": body.target_state}, timeout=20.0)
             else:
                 encoded = urllib.parse.quote(it["repo"], safe="")
                 url = f"{base}/api/v4/projects/{encoded}/issues/{it['number']}"
                 ev = "close" if body.target_state == "closed" else "reopen"
-                resp = httpx.put(url, headers=headers, json={"state_event": ev}, timeout=20.0)
+                resp = ctx.http.request("PUT", url, headers=headers, json={"state_event": ev}, timeout=20.0)
 
-            if resp.status_code >= 400:
+            if not 200 <= resp.status_code < 300:
                 raise AppError("E-5002", f"回写远端状态失败 ({resp.status_code})", status_code=502, detail=resp.text[:250])
 
             it["remote_state"] = body.target_state

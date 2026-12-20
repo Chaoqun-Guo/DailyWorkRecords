@@ -51,6 +51,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             content={
                 "code": "E-3001",
                 "message": "请求参数校验失败",
+                "fields": [".".join(map(str, item["loc"])) for item in exc.errors()[:5]],
                 "detail": str([{"loc": item["loc"], "type": item["type"]} for item in exc.errors()]),
                 "request_id": request_id_ctx.get(),
             },

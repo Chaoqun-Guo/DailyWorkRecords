@@ -9,6 +9,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.file_batch import mutation
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.project_repo import ProjectRepo
@@ -190,67 +191,75 @@ class ReportService:
         project_id: str | None = None,
         force_new_version: bool = False,
     ) -> dict[str, Any]:
-        if existing and existing["status"] == "edited" and not force_new_version and status != "edited":
-            _, old_content = self.md.read_entity(existing["file_path"])
-            return {
-                **existing,
-                "content": old_content,
-                "confirm_required": True,
-                "message": "当前报告已有人工编辑版本，确认重新生成将创建新版本而不覆盖历史修改。",
-            }
+        with mutation(self, "report.save_report") as batch:
+            with self.db.read_conn() as conn:
+                current = ReportRepo.get_by_path(conn, file_path)
+            if current != existing:
+                raise AppError("E-4007", "报告已变更，请刷新后重试", status_code=409)
+            if not existing and batch.target(file_path).exists():
+                raise AppError("E-4007", "未登记的报告文件已存在", status_code=409)
+            if existing and existing["status"] == "edited" and not force_new_version and status != "edited":
+                _, old_content = self.md.read_entity(existing["file_path"])
+                return {
+                    **existing,
+                    "content": old_content,
+                    "confirm_required": True,
+                    "message": "当前报告已有人工编辑版本，确认重新生成将创建新版本而不覆盖历史修改。",
+                }
 
-        ts = now_iso(self.settings.tz)
-        if existing:
-            old_fm, old_body = self.md.read_entity(existing["file_path"])
-            new_ver = existing["version"] + 1
-            row = {
-                **existing,
-                "version": new_ver,
-                "report_date": report_date,
-                "start_date": start_date if start_date is not None else existing["start_date"],
-                "end_date": end_date if end_date is not None else existing["end_date"],
-                "status": status,
-                "file_path": file_path,
-                "updated_at": ts,
-            }
-            self.md.write_entity(file_path, self._build_fm(row), content)
-            with self.db.transaction() as conn:
-                snap_path = self.md.save_version_snapshot(
-                    existing["id"], existing["version"], old_fm, old_body
-                )
-                RecordRepo.add_version(
-                    conn,
-                    "report",
-                    existing["id"],
-                    existing["version"],
-                    snap_path,
-                    f"第 {existing['version']} 版留存",
-                    "manual-edited" if existing["status"] == "edited" else "auto-generated",
-                    ts,
-                )
-                ReportRepo.update(conn, existing["id"], row)
-                ReportRepo.sync_fts(conn, existing["id"], f"{report_type} {report_date}", content)
-        else:
-            rep_id = str(uuid.uuid4())
-            row = {
-                "id": rep_id,
-                "type": report_type,
-                "report_date": report_date,
-                "start_date": start_date,
-                "end_date": end_date,
-                "project_id": project_id,
-                "version": 1,
-                "status": status,
-                "file_path": file_path,
-                "created_at": ts,
-                "updated_at": ts,
-            }
-            self.md.write_entity(file_path, self._build_fm(row), content)
-            with self.db.transaction() as conn:
-                ReportRepo.insert(conn, row)
-                ReportRepo.sync_fts(conn, rep_id, f"{report_type} {report_date}", content)
+            ts = now_iso(self.settings.tz)
+            if existing:
+                old_fm, old_body = self.md.read_entity(existing["file_path"])
+                new_ver = existing["version"] + 1
+                row = {
+                    **existing,
+                    "version": new_ver,
+                    "report_date": report_date,
+                    "start_date": start_date if start_date is not None else existing["start_date"],
+                    "end_date": end_date if end_date is not None else existing["end_date"],
+                    "status": status,
+                    "file_path": file_path,
+                    "updated_at": ts,
+                }
+                batch.entity(file_path, self._build_fm(row), content)
+                with batch.transaction() as conn:
+                    snap_path = f"versions/{existing['id']}/v{existing['version']}.md"
+                    if batch.target(snap_path).exists():
+                        raise AppError("E-4007", "历史版本文件冲突", status_code=409)
+                    batch.entity(snap_path, old_fm, old_body)
+                    RecordRepo.add_version(
+                        conn,
+                        "report",
+                        existing["id"],
+                        existing["version"],
+                        snap_path,
+                        f"第 {existing['version']} 版留存",
+                        "manual-edited" if existing["status"] == "edited" else "auto-generated",
+                        ts,
+                    )
+                    ReportRepo.update(conn, existing["id"], row)
+                    ReportRepo.sync_fts(conn, existing["id"], f"{report_type} {report_date}", content)
+            else:
+                rep_id = str(uuid.uuid4())
+                row = {
+                    "id": rep_id,
+                    "type": report_type,
+                    "report_date": report_date,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "project_id": project_id,
+                    "version": 1,
+                    "status": status,
+                    "file_path": file_path,
+                    "created_at": ts,
+                    "updated_at": ts,
+                }
+                batch.entity(file_path, self._build_fm(row), content)
+                with batch.transaction() as conn:
+                    ReportRepo.insert(conn, row)
+                    ReportRepo.sync_fts(conn, rep_id, f"{report_type} {report_date}", content)
 
-        return {**row, "content": content, "confirm_required": False}
+            return {**row, "content": content, "confirm_required": False}
 
     def generate_daily(self, date_str: str | None = None, force_new_version: bool = False) -> dict[str, Any]:
         target_date = date_str or today_str(self.settings.tz)
@@ -538,15 +547,27 @@ class ReportService:
 
     def delete_report(self, report_id: str) -> dict[str, Any]:
         """Permanently delete a report, its Markdown file, versions, and share links."""
-        with self.db.read_conn() as conn:
-            row = ReportRepo.get_by_id(conn, report_id)
-        if not row:
-            raise AppError("E-2001", "报告不存在", status_code=404, detail=report_id)
+        with mutation(self, "report.delete_report") as batch:
+            with self.db.read_conn() as conn:
+                row = ReportRepo.get_by_id(conn, report_id)
+            if not row:
+                raise AppError("E-2001", "报告不存在", status_code=404, detail=report_id)
 
-        self.md.delete_permanently(row["file_path"], entity_id=report_id)
-        with self.db.transaction() as conn:
-            ReportRepo.delete_report(conn, report_id)
-        return {"id": report_id, "deleted": True}
+            folder = batch.target(f"versions/{report_id}")
+            batch.put(row["file_path"], None)
+            with batch.transaction() as conn:
+                for version in RecordRepo.list_versions(conn, "report", report_id):
+                    path = version["file_path"]
+                    if batch.target(path).parent != folder:
+                        raise AppError("E-4007", "版本路径不符", status_code=409)
+                    batch.put(path, None)
+                ReportRepo.delete_report(conn, report_id)
+            try:
+                if folder.is_dir():
+                    folder.rmdir()
+            except OSError:
+                logger.warning("报告已删除，保留无法移除的目录")
+            return {"id": report_id, "deleted": True}
 
     def ai_polish(
         self, report_id: str, style: str = "concise", instructions: str = ""

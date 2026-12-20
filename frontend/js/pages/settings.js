@@ -155,6 +155,77 @@ function renderSharesSection(sharesRes) {
     .join("");
 }
 
+const systemArchivesPath = "/backup/system-archives";
+
+function systemArchiveRows(result) {
+  if (result._error) return `无法读取系统包列表。 ${escapeHtml(result._error)}`;
+  if (!result.items?.length) return "还没有加密系统包。";
+  return result.items.map(({ filename, size_bytes }) => `
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0">
+      <span style="flex:1;min-width:180px;overflow-wrap:anywhere">${escapeHtml(filename)}
+        <small> · ${(size_bytes / 1048576).toFixed(2)} MB</small>
+      </span>
+      <button class="btn btn-sm" data-verify-system="${escapeHtml(filename)}">验真</button>
+      <button class="btn btn-sm" data-download-system="${escapeHtml(filename)}">验真并下载</button>
+    </div>`).join("");
+}
+
+function bindSystemArchives(container) {
+  const panel = container.querySelector("#system-archives");
+  const rows = panel.querySelector("[data-system-list]");
+  const status = panel.querySelector("[role=status]");
+  let busy = false;
+
+  async function refresh() {
+    const result = await api.get(systemArchivesPath);
+    if (panel.isConnected) rows.innerHTML = systemArchiveRows(result);
+  }
+
+  panel.onclick = async event => {
+    const btn = event.target.closest("button");
+    if (!btn || busy) return;
+    busy = true;
+    panel.querySelectorAll("button").forEach(b => b.disabled = true);
+    const filename = btn.dataset.verifySystem || btn.dataset.downloadSystem;
+    status.textContent = filename ? "正在解密验真…" : "正在处理…";
+    try {
+      if (!filename) {
+        const created = btn.id === "system-create" ? await api.post(systemArchivesPath) : null;
+        await refresh();
+        status.textContent = created ? `已创建 ${created.filename}，SHA-256 为 ${created.sha256}` : "列表已刷新";
+        return;
+      }
+      const base = systemArchivesPath + "/" + encodeURIComponent(filename);
+      const verified = await api.post(base + "/verify");
+      if (!verified.valid || verified.db_integrity !== "ok" || !verified.sha256) {
+        throw new Error("系统包完整性检查未通过");
+      }
+      if (!panel.isConnected) return;
+      if (btn.dataset.downloadSystem) {
+        if (!globalThis.crypto?.subtle) throw new Error("请通过 HTTPS 或 localhost 访问以校验下载摘要");
+        const { blob } = await api.download(base + "/download");
+        const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+        const hex = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+        if (hex !== verified.sha256) throw new Error("下载摘要不符，已停止保存");
+        if (!panel.isConnected) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      }
+      status.textContent = `${filename} 验真通过，数据库 v${verified.db_user_version}，SHA-256 为 ${verified.sha256}` +
+        (btn.dataset.downloadSystem ? "。已发起下载，请确认文件已保存。" : "");
+    } catch (err) {
+      status.textContent = (btn.id === "system-create" ? "请先刷新列表核实是否已创建，再决定是否重试。" : "") +
+        (err.message || "系统包操作失败");
+    } finally {
+      busy = false;
+      panel.querySelectorAll("button").forEach(b => b.disabled = false);
+    }
+  };
+}
+
 function renderArchivesSection(archivesRes) {
   if (archivesRes._error) {
     return `<div class="settings-row-meta">本地快照列表加载失败: ${escapeHtml(archivesRes._error)}</div>`;
@@ -1000,7 +1071,7 @@ export async function renderSettings(container, { query } = {}) {
   try {
     const reload = () => renderSettings(container, { query });
     if (!await recoveryReady(container, reload)) return;
-    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
+    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, systemArchives, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
       api.get("/system/config"),
       safeGet("/system/llm-config", {
         api_url: "https://api.deepseek.com",
@@ -1031,6 +1102,7 @@ export async function renderSettings(container, { query } = {}) {
         last_auto_backup_date: "",
       }),
       safeGet("/backup/archives", { items: [], total: 0 }),
+      safeGet(systemArchivesPath, { items: [] }),
       safeGet(buildShareFilterQuery(shareFilterState), { items: [], total: 0 }),
       safeGet("/plugins", { items: [], total: 0 }),
       safeGet("/plugins/preferences", { pinned: [], hidden: [], categories: [] }),
@@ -1074,6 +1146,16 @@ export async function renderSettings(container, { query } = {}) {
     `;
 
     const backupBodyHtml = `
+      <section id="system-archives" style="margin-bottom:18px">
+        <h4>加密系统备份</h4>
+        <p class="settings-row-meta">包含 SQLite、正文、附件和插件数据。密钥与环境配置须另行保管。系统包仅在独立空目录恢复，不能用下方 ZIP 导入。</p>
+        <button class="btn btn-primary btn-sm" id="system-create">创建加密系统包</button>
+        <button class="btn btn-sm" id="system-refresh">刷新列表</button>
+        <div role="status" style="overflow-wrap:anywhere;margin:8px 0"></div>
+        <div data-system-list>${systemArchiveRows(systemArchives)}</div>
+      </section>
+      <h4>内容 ZIP 与本地快照</h4>
+      <p class="settings-row-meta">只包含工作区文件，不含原数据库和插件私有数据。</p>
       <p style="font-size:13px;color:var(--color-text-secondary)">
         SQLite 大小: ${(cfg.db_size_bytes / 1024).toFixed(1)} KB · 业务文件数: ${cfg.total_files}
       </p>
@@ -1511,11 +1593,20 @@ export async function renderSettings(container, { query } = {}) {
     };
 
     container.querySelector("#set-integrity").onclick = async () => {
-      const res = await api.get("/system/integrity-check");
+      let res;
+      try {
+        res = await api.get("/system/integrity-check?strict=true");
+      } catch (err) {
+        showToast(err.message || "完整性检查失败", "error");
+        return;
+      }
       openModal({
         title: "数据完整性检查报告",
         bodyHtml: `
           <p>一致性状态：<strong>${res.is_consistent ? "✅ 完全一致" : "⚠️ 发现异常"}</strong></p>
+          <p>SQLite：${escapeHtml(res.sqlite_integrity || "未核验")} · 外键异常：${res.foreign_key_violations.length}</p>
+          <p>附件缺失：${res.missing_attachment_files.length} · 全文索引异常：${res.fts5_mismatches.length}</p>
+          <p>异常分类：${escapeHtml(res.error_categories.join("、") || "无")}</p>
           <p>磁盘 Markdown 文件总数：${res.total_md_files}</p>
           <p>磁盘缺失文件：${res.missing_files_in_disk.length}</p>
           <p>未建索引文件：${res.unindexed_files_in_disk.length}</p>
@@ -1557,6 +1648,7 @@ export async function renderSettings(container, { query } = {}) {
       });
     };
 
+    bindSystemArchives(container);
     const bkArchiveNowBtn = container.querySelector("#bk-archive-now");
     bkArchiveNowBtn.onclick = () =>
       runWithGuard(bkArchiveNowBtn, "生成中…", async () => {

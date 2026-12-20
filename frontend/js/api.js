@@ -38,7 +38,9 @@ async function request(method, path, body = null, opts = {}) {
 
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok || (data.code !== undefined && data.code !== 0)) {
-    const err = new Error(data.message || `请求失败 (${resp.status})`);
+    const fields = resp.status === 422 && Array.isArray(data.fields) ? data.fields.join("、") : "";
+    const message = data.message || `请求失败 (${resp.status})`;
+    const err = new Error(fields ? `${message}（${fields}）` : message);
     err.code = data.code;
     err.detail = data.detail;
     err.status = resp.status;

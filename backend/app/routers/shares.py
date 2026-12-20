@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
 from typing import Any
+
+from app.exceptions import AppError
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 
@@ -28,6 +33,31 @@ public_router = APIRouter(
     prefix="/api/v1/public/shares",
     tags=["PublicShares"],
 )
+
+
+class ShareVerificationWindow:
+    """Bound concurrent verification work per share and direct client in the single worker."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._attempts = OrderedDict()
+
+    def reserve(self, key):
+        now = monotonic()
+        with self._lock:
+            since, count = self._attempts.get(key, (now, 0))
+            if now - since >= 60:
+                since, count = now, 0
+            if count >= 5:
+                raise AppError("E-1003", "验证次数过多，请稍后重试", status_code=429)
+            self._attempts[key] = (since, count + 1)
+            self._attempts.move_to_end(key)
+            if len(self._attempts) > 2048:
+                self._attempts.popitem(last=False)
+
+    def clear(self, key):
+        with self._lock:
+            self._attempts.pop(key, None)
 
 
 def _svc(request: Request, db: Database) -> ShareService:
@@ -116,4 +146,9 @@ def verify_public_share(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     """Verify share password and return a 12h scoped share JWT."""
-    return ok_response(_svc(request, db).verify_public_share(share_code, body.password))
+    window = request.app.state.share_verifications
+    key = (share_code, request.client.host if request.client else "")
+    window.reserve(key)
+    result = _svc(request, db).verify_public_share(share_code, body.password)
+    window.clear(key)
+    return ok_response(result)

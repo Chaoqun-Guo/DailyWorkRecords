@@ -199,7 +199,9 @@ export async function renderSearch(container, { query }) {
     }
   }
 
+  let searchSequence = 0;
   async function runSearch() {
+    const sequence = ++searchSequence;
     const q = container.querySelector("#sr-q").value.trim();
     const out = container.querySelector("#sr-results");
     const pagEl = container.querySelector("#sr-pagination");
@@ -225,6 +227,7 @@ export async function renderSearch(container, { query }) {
 
     try {
       const res = await api.get(`/search?${qs.toString()}`);
+      if (sequence !== searchSequence) return;
       renderPagination(pagEl, {
         page,
         pageSize,
@@ -252,6 +255,7 @@ export async function renderSearch(container, { query }) {
           .join("")}
       `;
     } catch (err) {
+      if (sequence !== searchSequence) return;
       out.innerHTML = `<div class="card">搜索失败: ${escapeHtml(err.message)}</div>`;
     }
   }
@@ -292,6 +296,14 @@ export async function renderSearch(container, { query }) {
   });
 
   renderRagMessages();
+  for (const [id, key] of [["types", "types"], ["proj", "project_id"], ["tag", "tags"],
+                           ["start", "start_date"], ["end", "end_date"]]) {
+    const control = container.querySelector("#sr-" + id);
+    control.value = query.get(key) || "";
+    if (!control.value) control.value = "";
+    const rag = container.querySelector("#rag-" + id);
+    if (rag) rag.value = control.value;
+  }
   container.querySelector("#sr-q")?.focus();
   await runSearch();
 }

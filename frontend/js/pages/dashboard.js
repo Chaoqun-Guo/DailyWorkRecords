@@ -428,12 +428,16 @@ export async function renderDashboard(container, state = { heatmapDays: 90 }) {
     container.querySelectorAll("[data-task-done]").forEach((cb) => {
       cb.onchange = async () => {
         const tid = cb.dataset.taskDone;
+        if (cb.disabled) return;
+        cb.disabled = true;
         const newStatus = cb.checked ? "done" : "todo";
         try {
           await api.patch(`/tasks/${tid}/status`, { status: newStatus });
           showToast(newStatus === "done" ? "任务已完成，已纳入日报素材" : "任务恢复待办", "success");
-          renderDashboard(container, { heatmapDays });
+          if (cb.isConnected) renderDashboard(container, { heatmapDays });
         } catch (err) {
+          cb.checked = newStatus !== "done";
+          cb.disabled = false;
           showToast(err.message, "error");
         }
       };

@@ -116,6 +116,6 @@ class TokenRepo:
         ]
         if not victim_ids:
             return 0
-        placeholders = ",".join("?" for _ in victim_ids)
-        cur = conn.execute(f"DELETE FROM api_tokens WHERE id IN ({placeholders})", victim_ids)
+        # Keep the caller's transaction, independent of SQLite's per-statement parameter limit.
+        cur = conn.executemany("DELETE FROM api_tokens WHERE id = ?", ((key,) for key in victim_ids))
         return int(cur.rowcount)

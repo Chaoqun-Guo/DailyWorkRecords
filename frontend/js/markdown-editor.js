@@ -198,29 +198,43 @@ export function mountMarkdownEditor(
     triggerChange();
   }
 
-  async function doSave() {
-    if (!onSave) return;
+  let saveTimer;
+  let saveQueue = Promise.resolve();
+  let revision = 0;
+
+  function doSave() {
+    clearTimeout(saveTimer);
+    if (!onSave) return Promise.resolve(true);
+    const value = ta.value;
+    const current = ++revision;
     saveLabel.textContent = "保存中…";
     updateSaveStatus("保存中…");
-    try {
-      await onSave(ta.value);
-      saveLabel.textContent = "✓ 已保存";
-      updateSaveStatus("已保存");
-    } catch (err) {
-      saveLabel.textContent = "✕ 保存失败";
-      updateSaveStatus("保存失败");
-      showToast(err.message || "保存失败", "error");
-    }
+    saveQueue = saveQueue.then(async () => {
+      try {
+        await onSave(value);
+        if (current === revision) {
+          saveLabel.textContent = "✓ 已保存";
+          if (container.isConnected) updateSaveStatus("已保存");
+        }
+        return true;
+      } catch (err) {
+        saveLabel.textContent = "✕ 保存失败";
+        if (container.isConnected) updateSaveStatus("保存失败");
+        showToast(err.message || "保存失败", "error");
+        return false;
+      }
+    });
+    return saveQueue;
   }
-
-  const debouncedSave = debounce(doSave, 2000);
 
   function triggerChange() {
     refreshMetaAndPreview();
     if (onSave) {
       saveLabel.textContent = "未保存…";
       updateSaveStatus("编辑中");
-      debouncedSave();
+      ++revision;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(doSave, 2000);
     }
   }
 
@@ -500,8 +514,8 @@ export function mountMarkdownEditor(
         ? `![${att.original_name}](${att.url})`
         : `[📎 ${att.original_name}](${att.url})`;
       ta.setRangeText(`\n${mdSnippet}\n`, ta.selectionStart, ta.selectionEnd, "end");
-      onAttachmentUploaded?.(att);
       triggerChange();
+      if (onAttachmentUploaded && !(await onAttachmentUploaded(att))) return;
       showToast(`附件 ${att.original_name} 上传成功`, "success");
     } catch (err) {
       showToast(err.message || "附件上传失败", "error");

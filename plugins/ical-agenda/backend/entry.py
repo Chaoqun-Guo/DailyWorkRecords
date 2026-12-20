@@ -85,7 +85,7 @@ def validate_public_http_url(raw_url: str) -> str:
     return url
 
 
-def fetch_ics_safely(raw_url: str) -> str:
+def fetch_ics_safely(ctx: PluginContext, raw_url: str) -> str:
     """Fetch remote .ics text with redirect-level SSRF checks and 2MB size cap."""
     current_url = validate_public_http_url(raw_url)
     headers = {
@@ -93,7 +93,7 @@ def fetch_ics_safely(raw_url: str) -> str:
         "Accept": "text/calendar, text/plain;q=0.9, */*;q=0.5",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=FETCH_TIMEOUT) as client:
+    with ctx.http.client(timeout=FETCH_TIMEOUT) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -547,7 +547,7 @@ def register(ctx: PluginContext) -> None:
             source_label = "手动粘贴 ICS"
         elif url is not None and url.strip():
             target_url = url.strip()
-            ics_content = fetch_ics_safely(target_url)
+            ics_content = fetch_ics_safely(ctx, target_url)
             source_label = target_url
         else:
             raise AppError("E-3001", "请上传 .ics 文件、粘贴 ICS 内容或填写外部 ICS 地址", status_code=400)

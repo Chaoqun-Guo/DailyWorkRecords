@@ -85,6 +85,7 @@ def validate_public_http_url(raw_url: str) -> str:
 
 
 def fetch_html_safely(
+    ctx: PluginContext,
     raw_url: str,
     user_agent: str,
     *,
@@ -99,7 +100,7 @@ def fetch_html_safely(
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=max(5.0, float(timeout))) as client:
+    with ctx.http.client(timeout=max(5.0, float(timeout))) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -409,7 +410,7 @@ def register(ctx: PluginContext) -> None:
                 m_bytes = max(1, int(ctx.config.get("max_fetch_mb", 5) or 5)) * 1024 * 1024
             except (TypeError, ValueError):
                 m_bytes = MAX_FETCH_BYTES
-            html_text, resolved_url = fetch_html_safely(clean_url, ua, timeout=t_sec, max_bytes=m_bytes)
+            html_text, resolved_url = fetch_html_safely(ctx, clean_url, ua, timeout=t_sec, max_bytes=m_bytes)
             parsed = extract_markdown_from_html(html_text, base_url=resolved_url)
             extracted_title = extracted_title or parsed["title"]
             meta_desc = parsed["description"]

@@ -74,6 +74,12 @@ curl --noproxy '*' -fsS http://127.0.0.1:8080/api/v1/system/health
 
 仅重置选中资源时也先核对 GET /api/v1/system/initialize/preview，保存并验真独立恢复点。backups 会删除 data/backups 顶层 ZIP 并重置计划，保留 system 子目录。system_prefs 会清除同步状态、拉取清单和日志，下一次比较缺少历史参照。plugins_data 会恢复内置插件、重建运行上下文并清空私有历史与最近访问。预览按有内容的目录和配置项计数，不含内存和浏览器暂存。先关闭其他客户端，核验系统包可解密。重挂失败时磁盘可能已改变，暂停写入，检查恢复点和插件状态，不要直接重复初始化。输入 INIT 和管理员密码是二次确认，操作前仍需明确授权。初始化不能找回密码。忘记密码时保留原库和凭据材料，先核实可用会话和受控恢复点，不能通过改 .env、删库或重建索引重置。
 
+## 候选构建与现用环境切换
+
+Python 与 rclone 基础镜像按清单摘要锁定。Compose、同步镜像和协议门禁使用同一 rclone 摘要。Python 依赖以 requirements.txt 指定兼容范围，镜像另用 [constraints.txt](../backend/constraints.txt) 约束 Linux arm64、Python 3.11 解析结果。更新基础镜像时先在目标平台核实可用性、pip check 与完整回归。系统包、其他平台和重新下载的分发包仍需单独核验，摘要锁定不保证逐字节可重建。
+
+设置中的加密系统包与下方 ZIP 操作互不相通。验真和下载由管理员发起，客户端只比较密文摘要。完整性检查采用严格模式，检查异常项再决定恢复路径。共享链接的验证限流保存在单 Worker 内存，按来源地址和分享码分组，每 60 秒 5 次，成功清除，重启丢失。代理后的多个用户可能共用同一来源。
+
 ## v2.1.0 升级提示
 
 从已升级到库 v1 的 v2.0.0 实例更新，无需再次迁库。核对存储、只读密钥、冻结状态和加密恢复点。预构建候选镜像，保留在用镜像摘要与宿主插件源码提交。直挂 plugins 的实例先停 backend 再快进源码，仅用验过的镜像重建 backend。确认健康接口与 OpenAPI 为 2.1.0，刷新客户端，检查插件、检索、完整性和既有调度。旧客户端未提交 PULL 时会收到 422。现有 copy 调度无需重启或改模式。
@@ -122,7 +128,7 @@ sync-baseline.json 为镜像基线，sync-copy-baseline.json 为上传基线，s
 <a id="dav-isolation"></a>
 ### 隔离验证 WebDAV 协议和同步服务
 
-在仓库根运行 `.venv/bin/python -IB scripts/quality.py webdav`。命令要求本地 Docker Unix 套接字以及缓存的 `rclone/rclone:latest`，解析出镜像 ID 后按该 ID 运行，禁止拉取。容器禁用外部网络，根文件系统只读，仅使用临时内存盘，不挂载宿主目录或发布端口。合成请求经标准输入输出传送到容器内部的回环服务。后端使用质量副本中的全新 SQLite 和 Markdown 目录。
+在仓库根运行 `.venv/bin/python -IB scripts/quality.py webdav`。命令要求本地 Docker Unix 套接字以及缓存的 docker/sync.Dockerfile 指定摘要的 rclone 镜像，解析出镜像 ID 后按该 ID 运行，禁止拉取。容器禁用外部网络，根文件系统只读，仅使用临时内存盘，不挂载宿主目录或发布端口。合成请求经标准输入输出传送到容器内部的回环服务。后端使用质量副本中的全新 SQLite 和 Markdown 目录。
 
 门禁核验同名文件保留、竞争写删被拒、探针清理与路径复用，以及服务层预览、合并、再次合并、文件字节、数据库完整性和全文检索。2026-12-15 在缓存 rclone v1.76.0 上实测，仅传 `If-None-Match` 或 `If-Match` 仍可能覆盖或删除文件。不可仅凭服务器返回 ETag 推断它执行了条件判断。此项不验证生产实例、真实认证、定时推送或实机部署。
 

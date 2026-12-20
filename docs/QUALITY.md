@@ -8,7 +8,7 @@
 |---|---|
 |make doctor / make static|忽略规则、隔离路径、依赖及 Node 版本 / Python 3.11 语法与 JS 模块语法，不含静态类型证明|
 |make trace / make resume|登记、证据、核心链接、技能和规则检查 / 断点与 Git 现场对照|
-|make backend / make integration|unit 或 api 标记 / integration 标记，不涵盖所有未标记用例|
+|make backend / make integration|unit 或 api 标记 / integration 标记，其他层单独运行，完整回归不依赖这两个过滤器|
 |make frontend / make e2e|静态资源与侧栏 / 真实无头浏览器、回环桥与 TestClient 覆盖导入恢复、PDF、六模块和插件路由、初始化与拉取确认。浏览器的 WebDAV 差异与合并使用替身，协议另验|
 |make consistency|跨资源、附件、连接、ZIP、加密备份、插件事务和混合恢复|
 |make collect / make test / make offline|收集全部 / 执行离线 / 收集并执行离线。单项用 Python 入口追加 test tests/test_auth.py 等|
@@ -16,6 +16,10 @@
 |make context / make webdav|单独执行本机合成 BuildKit 过滤 / 无宿主挂载的 rclone 隔离协议与合并，见运维手册|
 
 禁止在源树直接 pytest。门禁只复制允许的工程输入，拒绝路径重叠、链接和敏感路径。临时 HOME、TMPDIR、.env、插件、Markdown、SQLite、附件及测试密钥独立，关闭同步，不继承服务配置。Python sitecustomize 阻止出站 IP 连接和外部解析，浏览器使用独立配置及本机随机端口。此保护不覆盖任意原生程序或子进程，新增外联须使用替身或禁网容器。实机 system/e2e 明确 NOT_RUN。通过只覆盖实际选择范围。空套件、非零、跳过、预期失败均不得充当验证通过。类型、性能、安全、故障注入等按风险追加并记证据。
+
+## 测试分组
+
+收集时先应用 tests/conftest.py 的模块映射，再核对每项至少具有 unit、api、integration、smoke、regression、system、e2e 之一。缺少分组以 UsageError 拒绝收集。分组可重叠，不得相加作为总数。离线套件仍排除 system 和 e2e，实机验证须另行指定隔离目标。
 
 ## Definition of Done
 
@@ -45,6 +49,10 @@
 make trace 核查登记表、手册本地文件链接、原有 F 和 N 编号、内置插件 ID 与名称、静态注册的页面入口、核心路由文件及 Compose 和 Settings 的配置名。所有现有手册进入候选指纹。docs/ 顶层已跟踪的 Markdown 手册和登记项须使用英文大写文件名，单词用下划线分隔。新增手册须登记在 scripts/checkpoint.py 的 DOCS，独立状态表 PROJECT_STATE.md 除外。动态路由、表述准确性、跨页锚点、示例及隐私边界仍需独立审查。清单或代码变动应先更新正文。退役功能保留编号并说明替代路径，不能删号。下线插件的历史 F 行改用普通文字说明，第二列不再使用反引号标记活跃清单 ID。
 
 新工程任务在证据顶层填 implementationCommit（完整实现提交哈希）和 documentation（本任务已修订的权威手册路径数组）。默认比较实现提交与第一父提交。跨多提交时添加 documentationBase，填写任务开始前的完整祖先提交哈希。实现提交必须是关单时的 HEAD，范围内每个提交标题均须包含独立任务编号，例如 docs(T-018)。G15 必须 PASS。列出的手册须有新增或修改且与磁盘一致。FEATURE 必含 docs/REQUIREMENTS.md。README、状态、变更日志、验收记录不能单独满足。只读 AUDIT 和纯 RELEASE 不强制改手册。旧证据保留当时的契约。G15 仍须逐项检查内容与改动相符。
+
+## 同版本联合回归
+
+只有同一个候选、都登记 release 的活动任务可共用一次执行。例 `.venv/bin/python -IB scripts/quality.py release --task T-003 --task T-009`。重复编号、范围不符、候选或任务漂移均拒绝。每项单独记录契约、完整命令和回执。失败时不得以同组其他证据代替。分别复核 G01～G18 并逐项 close。开发提交标题须包含对应任务号。
 
 ## 如何关单
 

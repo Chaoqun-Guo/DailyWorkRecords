@@ -131,7 +131,10 @@ def test_audio_transcriber_plugin_suite(client: TestClient, auth_headers: dict[s
         def text(self) -> str:
             return json.dumps(self.json(), ensure_ascii=False)
 
-    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: _FakeResp())
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))])
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request",
+                        lambda self, request: httpx.Response(200, json=_FakeResp().json()))
     client.put(
         "/api/v1/plugins/audio-transcriber/settings",
         headers=auth_headers,

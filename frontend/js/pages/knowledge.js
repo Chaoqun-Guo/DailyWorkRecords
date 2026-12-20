@@ -151,6 +151,7 @@ export async function renderKnowledge(container, { param, query }) {
         </select>
         <button class="btn btn-sm btn-primary" id="ka-manual-link-btn" title="手动关联其他知识文档、工作记录、问题或项目">🔗 手动关联</button>
         <button class="btn btn-sm" id="ka-ai-sum" title="LLM 自动摘要">🤖 AI 摘要</button>
+        <button class="btn btn-sm" id="ka-versions">版本历史</button>
         <button class="btn btn-sm" id="ka-share" title="创建只读分享链接">🔗 分享</button>
         <span id="ka-plugin-actions" style="display:contents"></span>
         <button class="btn btn-sm btn-danger" id="ka-del">删除</button>
@@ -224,6 +225,45 @@ export async function renderKnowledge(container, { param, query }) {
         refreshLinksUI(saved);
       },
     });
+
+    detContainer.querySelector("#ka-versions").onclick = async event => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      const path = `/knowledge/articles/${id}/versions`;
+      try {
+        const { items } = await api.get(path);
+        if (!btn.isConnected) return;
+        openModal({
+          title: "知识版本历史",
+          bodyHtml: items.length ? `
+            <select class="select" aria-label="编辑前快照">
+              ${items.map(v => `<option value="${Number(v.version)}">v${Number(v.version)} · ${escapeHtml(v.created_at)}</option>`).join("")}
+            </select>
+            <pre role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>`
+            : "<p>尚无编辑前快照。修改标题或正文并保存后，旧版会出现在这里。</p>",
+          onMount(box) {
+            const select = box.querySelector("select");
+            if (!select) return;
+            const preview = box.querySelector("pre");
+            select.onchange = async () => {
+              const number = select.value;
+              preview.textContent = "读取中…";
+              try {
+                const snapshot = await api.get(`${path}?number=${number}`);
+                if (select.value === number) preview.textContent = snapshot.title + "\n\n" + snapshot.content;
+              } catch (err) {
+                if (select.value === number) preview.textContent = err.message || "读取失败";
+              }
+            };
+            select.onchange();
+          },
+        });
+      } catch (err) {
+        showToast(err.message || "读取版本失败", "error");
+      } finally {
+        btn.disabled = false;
+      }
+    };
 
     function refreshLinksUI(updatedArt) {
       const outEl = detContainer.querySelector("#ka-outgoing-list");
@@ -718,9 +758,16 @@ export async function renderKnowledge(container, { param, query }) {
       });
       body.querySelectorAll("[data-del-tag]").forEach((btn) => {
         btn.onclick = async () => {
-          await api.del(`/knowledge/tags/${btn.dataset.delTag}`);
-          await refreshLookups();
-          loadTab();
+          if (!await confirmDialog({
+            title: "删除标签", message: "将移除记录和知识文档中的该标签，确认删除？", confirmText: "删除",
+          })) return;
+          try {
+            await api.del(`/knowledge/tags/${btn.dataset.delTag}`);
+            await refreshLookups();
+            await loadTab();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         };
       });
     } else if (tab === "resolved") {

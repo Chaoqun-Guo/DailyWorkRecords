@@ -125,13 +125,14 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
                 "/api/v1/knowledge/articles", "/api/v1/auth/verify-password", "/api/v1/system/initialize",
                 "/api/v1/sync/pull-merge", "/api/v1/plugins/preferences",
                 "/api/v1/plugins/flashcard-review/quiz", "/api/v1/plugins/note-history/diff",
-                "/api/v1/plugins/plugin-scaffold/preview",
+                "/api/v1/plugins/plugin-scaffold/preview", "/api/v1/backup/system-archives",
+                "/api/v1/attachments/upload",
             )):
                 errors.append(self.path)
                 return self.send_error(403)
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             response = client.request(self.command, self.path, content=body,
-                                      headers={**auth_headers, "content-type": "application/json"})
+                                      headers={**auth_headers, "content-type": self.headers.get("Content-Type", "application/json")})
             if response.status_code >= 400:
                 errors.append((self.path, response.status_code))
             self.reply(response.status_code, response.headers.get("content-type", "text/plain"), response.content)
@@ -148,3 +149,37 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
     run_browser(tmp_path, Handler)
     assert pulls == ["confirmed"]
     assert not errors
+
+
+def test_keyword_page_budget(client, auth_headers, monkeypatch):
+    import time
+    from app.repositories import search_repo
+    from app.repositories.task_repo import TaskRepo
+    from app.services.search_service import SearchService
+    task = client.post("/api/v1/tasks", headers=auth_headers, json={"title": "needle"}).json()["data"]
+    db = client.app.state.db
+    with db.transaction() as conn:
+        for n in range(1500):
+            key = f"seed-{n:04d}"
+            TaskRepo.insert(conn, {**task, "id": key, "title": key, "file_path": f"tasks/{key}.md"})
+            TaskRepo.sync_fts(conn, key, key, "", "needle 测量 " * 50)
+    calls = 0
+    real = search_repo._make_highlight_snippet
+
+    def count(*args):
+        nonlocal calls
+        calls += 1
+        return real(*args)
+
+    monkeypatch.setattr(search_repo, "_make_highlight_snippet", count)
+    start = time.perf_counter()
+    items, total = SearchService(db).search("needle", page=3, page_size=20)
+    elapsed = time.perf_counter() - start
+    print(f"BENCH {elapsed:.4f} s {calls} snippets")
+    assert total == 1501 and len(items) == 20
+    assert calls == 20
+    assert SearchService(db).search("needle", page=200, page_size=20) == ([], 1501)
+    assert SearchService(db).search("%_")[1] == 0
+    from app.services.vector_search_service import VectorSearchService
+    window = VectorSearchService(db)._collect_candidates(types={"task"})
+    assert len(window) == 300 and "seed-0000" not in {item["id"] for item in window}

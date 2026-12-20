@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 
-from app.services.file_batch import mutation
+from app.services.file_batch import mutation, validate_links
 import uuid
 from typing import Any
 
@@ -175,6 +175,7 @@ class RecordService:
         attachments = self._attachment_ids(req.attachments, req.content)
         batch.entity(file_path, self._build_frontmatter(row, tags, attachments), req.content)
         with batch.transaction() as conn:
+            validate_links(conn, row)
             RecordRepo.insert(conn, row)
             synced_tags = TagRepo.sync_record_tags(conn, rec_id, tags, ts)
             AttachmentRepo.bind_to_record(conn, attachments, rec_id)
@@ -289,6 +290,7 @@ class RecordService:
                     "manual-edited",
                     ts,
                 )
+            validate_links(conn, updated_row, existing)
             RecordRepo.update(conn, record_id, updated_row)
             synced_tags = TagRepo.sync_record_tags(conn, record_id, new_tags, ts)
             for removed in set(old_att_ids) - set(new_atts):
@@ -356,21 +358,19 @@ class RecordService:
         return {"record": updated, "removed": True}
 
     def classify_inbox(self, record_id: str, req: RecordClassifyRequest) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
-        if not existing:
-            raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
-
-        update_req = RecordUpdate(
-            title=req.title if req.title is not None else existing["title"],
-            type=req.type,
-            project_id=req.project_id,
-            task_id=req.task_id,
-            problem_id=req.problem_id,
-            tags=req.tags,
-            status="organized",
-        )
-        return self.update_record(record_id, update_req)
+        with mutation(self, "record.classify_inbox") as batch:
+            with self.db.read_conn() as conn:
+                existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
+            if not existing:
+                raise AppError("E-2001", "工作记录不存在", status_code=404)
+            if existing["status"] != "inbox":
+                raise AppError("E-3001", "该记录已不在收件箱，请刷新", status_code=409)
+            fields = req.model_dump(exclude_unset=True)
+            for name in ("project_id", "task_id", "problem_id"):
+                if name in fields and fields[name] is None:
+                    fields[name] = ""
+            fields["type"] = "note" if req.type == "inbox" else req.type
+            return self._update_record(batch, record_id, RecordUpdate(**fields, status="organized"))
 
     def soft_delete(self, record_id: str) -> None:
         with mutation(self, "record.soft_delete") as batch:
@@ -383,9 +383,7 @@ class RecordService:
             raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
 
         ts = now_iso(self.settings.tz)
-        trash_path = f"trash/records/{record_id}.md"
-        batch.put(trash_path, self.md.resolve_rel(existing["file_path"]).read_bytes())
-        batch.put(existing["file_path"], None)
+        trash_path = batch.move_to_trash(existing["file_path"], "records", record_id)
         with batch.transaction() as conn:
             RecordRepo.mark_deleted(conn, record_id, ts, trash_path)
         logger.info("Record moved to trash", extra={"data": {"record_id": record_id}})

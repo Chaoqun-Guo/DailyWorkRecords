@@ -9,7 +9,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
-from app.services.file_batch import mutation
+from app.services.file_batch import mutation, validate_links
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.task_repo import TaskRepo
@@ -60,31 +60,33 @@ class TaskService:
         return data
 
     def create_task(self, req: TaskCreate) -> dict[str, Any]:
-        task_id = str(uuid.uuid4())
-        ts = now_iso(self.settings.tz)
-        completed_at = ts if req.status == "done" else None
-        file_path = f"tasks/{task_id}.md"
-        row = {
-            "id": task_id,
-            "title": req.title.strip(),
-            "description": req.description,
-            "project_id": req.project_id or None,
-            "status": req.status,
-            "priority": req.priority,
-            "due_date": req.due_date,
-            "completed_at": completed_at,
-            "created_at": ts,
-            "updated_at": ts,
-            "file_path": file_path,
-        }
-        body = req.content or f"## 任务详情\n\n{req.description}".strip()
-        self.md.write_entity(file_path, self._frontmatter(row), body)
-        with self.db.transaction() as conn:
-            TaskRepo.insert(conn, row)
-            TaskRepo.sync_fts(conn, task_id, row["title"], row["description"], body)
-            saved = TaskRepo.get_by_id(conn, task_id)
-        logger.info("Task created", extra={"data": {"task_id": task_id}})
-        return self._enrich(saved or row, include_content=True)
+        with mutation(self, "task.create_task") as batch:
+            task_id = str(uuid.uuid4())
+            ts = now_iso(self.settings.tz)
+            completed_at = ts if req.status == "done" else None
+            file_path = f"tasks/{task_id}.md"
+            row = {
+                "id": task_id,
+                "title": req.title.strip(),
+                "description": req.description,
+                "project_id": req.project_id or None,
+                "status": req.status,
+                "priority": req.priority,
+                "due_date": req.due_date,
+                "completed_at": completed_at,
+                "created_at": ts,
+                "updated_at": ts,
+                "file_path": file_path,
+            }
+            body = req.content or f"## 任务详情\n\n{req.description}".strip()
+            batch.entity(file_path, self._frontmatter(row), body)
+            with batch.transaction() as conn:
+                validate_links(conn, row)
+                TaskRepo.insert(conn, row)
+                TaskRepo.sync_fts(conn, task_id, row["title"], row["description"], body)
+                saved = TaskRepo.get_by_id(conn, task_id)
+            logger.info("Task created", extra={"data": {"task_id": task_id}})
+            return self._enrich(saved or row, include_content=True)
 
     def get_task(self, task_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:
@@ -243,6 +245,7 @@ class TaskService:
         new_body = req.content if req.content is not None else old_body
         batch.entity(existing["file_path"], self._frontmatter(updated), new_body)
         with batch.transaction() as conn:
+            validate_links(conn, updated, existing)
             TaskRepo.update(conn, task_id, updated)
             TaskRepo.sync_fts(conn, task_id, updated["title"], updated["description"], new_body)
             saved = TaskRepo.get_by_id(conn, task_id)
@@ -252,11 +255,12 @@ class TaskService:
         return self.update_task(task_id, TaskUpdate(status=status))  # type: ignore[arg-type]
 
     def soft_delete(self, task_id: str) -> None:
-        with self.db.read_conn() as conn:
-            existing = TaskRepo.get_by_id(conn, task_id)
-        if not existing:
-            raise AppError("E-2001", "任务不存在", status_code=404, detail=task_id)
-        ts = now_iso(self.settings.tz)
-        trash_path = self.md.move_to_trash(existing["file_path"], "tasks", task_id)
-        with self.db.transaction() as conn:
-            TaskRepo.mark_deleted(conn, task_id, ts, trash_path)
+        with mutation(self, "task.soft_delete") as batch:
+            with self.db.read_conn() as conn:
+                existing = TaskRepo.get_by_id(conn, task_id)
+            if not existing:
+                raise AppError("E-2001", "任务不存在", status_code=404, detail=task_id)
+            ts = now_iso(self.settings.tz)
+            trash_path = batch.move_to_trash(existing["file_path"], "tasks", task_id)
+            with batch.transaction() as conn:
+                TaskRepo.mark_deleted(conn, task_id, ts, trash_path)

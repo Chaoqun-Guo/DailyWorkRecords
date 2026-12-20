@@ -203,6 +203,14 @@ def get_article(
     return ok_response(_svc(request, db).get_article(article_id))
 
 
+@router.get("/articles/{article_id}/versions")
+def article_versions(
+    article_id: str, request: Request, number: int | None = Query(default=None, ge=1),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).article_versions(article_id, number))
+
+
 @router.put("/articles/{article_id}")
 def update_article(
     article_id: str,

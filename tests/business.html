@@ -1,6 +1,12 @@
 <!doctype html><meta charset="utf-8">
 <main id="main-content"></main><div id="modal-root"></div><div id="toast-container"></div>
+<script src="/vendor/markdown-it.min.js"></script>
+<script src="/vendor/dompurify.min.js"></script>
 <script type="module">
+import { authMediaUrl, renderSafeMarkdown } from "/js/utils.js";
+import { refreshLookups } from "/js/state.js";
+import { renderApps } from "/js/pages/apps.js";
+import { openCreateShareModal } from "/js/pages/share.js";
 import { api } from "/js/api.js";
 import { renderNotes } from "/js/pages/notes.js";
 import { renderProjects } from "/js/pages/projects.js";
@@ -26,12 +32,34 @@ const main = $("main");
 let step = "setup";
 try {
   localStorage.setItem("worklog_access_token", "fixture");
+  step = "attachment credentials";
+  const local = "/api/v1/attachments/abc-123";
+  const external = "https://external.invalid" + local;
+  check(authMediaUrl(local + "?size=1#here") === local + "?size=1&token=fixture#here", "query");
+  const preview = document.createElement("template");
+  preview.innerHTML = renderSafeMarkdown(`[external](${external}) [local](${local}) \`${local}\``);
+  const links = preview.content.querySelectorAll("a");
+  check(links[0].getAttribute("href") === external &&
+        links[1].getAttribute("href") === local + "?token=fixture" &&
+        preview.content.querySelector("code").textContent === local, "attachment URL boundary");
   const project = await api.post("/projects", {name:"Cross"});
   const project_id = project.id;
   const task = await api.post("/tasks", {title:"LoopTask", project_id, due_date:"2026-12-09"});
   const problem = await api.post("/problems", {title:"Problem", project_id});
   const a = await api.post("/records", {title:"First", content:"Original", task_id:task.id, project_id, problem_id:problem.id});
   const b = await api.post("/records", {title:"Other", content:"Second"});
+  step = "blank share password";
+  openCreateShareModal({entityType:"record", entityId:a.id});
+  $("#share-create-pw").value = "   ";
+  await $("#share-create-submit").onclick();
+  check($("#share-create-cancel") && !$("#share-create-submit").disabled &&
+        $("#toast-container").textContent.includes("不能全为空白"), "whitespace share");
+  $("#share-create-cancel").click();
+  step = "records filters";
+  await refreshLookups();
+  await renderNotes(main, {query:new URLSearchParams({project_id})});
+  check($("#nf-proj").value === project_id && $('[data-rec-id="' + a.id + '"]') &&
+        !$('[data-rec-id="' + b.id + '"]'), "filtered records");
   step = "records";
   await renderNotes(main, {param:a.id, query:new URLSearchParams()});
   const input = $("#det-editor-mount textarea");
@@ -45,6 +73,20 @@ try {
         saved.problem_id === problem.id && saved.project_id === project_id, "late save changed fields");
   check((await api.get("/records/" + b.id)).content.trim() === "Second", "unrelated edit");
 
+  step = "attachment while typing";
+  const draft = $("#det-editor-mount textarea");
+  draft.value = "Unsaved draft";
+  draft.dispatchEvent(new Event("input"));
+  const files = new DataTransfer();
+  files.items.add(new File(["hello"], "note.txt", {type:"text/plain"}));
+  const field = $("#det-editor-mount [data-role=file-input]");
+  field.files = files.files;
+  field.dispatchEvent(new Event("change"));
+  await until(() => $("#det-editor-mount textarea").value.includes("note.txt"), "attachment upload");
+  await sleep(2350);
+  const bound = await api.get("/records/" + b.id);
+  check(bound.content.includes("Unsaved draft") && bound.attachments.length === 1 &&
+        draft.isConnected && draft.value.includes("note.txt"), "draft or attachment lost");
   step = "problems";
   await renderProblems(main, {param:problem.id});
   $("#pd-sol").value = "Unique solution";
@@ -59,6 +101,10 @@ try {
   await renderKnowledge(main, {param:tail.id, query:new URLSearchParams()});
   await until(() => $("#ka-ed-mount textarea"), "off-page article");
   check($("#ka-ed-mount textarea").value.trim() === (await api.get("/knowledge/articles/" + tail.id)).content.trim(), "article body");
+  await api.put("/knowledge/articles/" + tail.id, {content:"Version two"});
+  $("#ka-versions").click();
+  await until(() => $("#modal-root pre")?.textContent.includes("Text "), "version preview");
+  $("#modal-close-x").click();
   $('[data-ktab="resolved"]').click();
   await until(() => main.innerText.includes("Unique solution"), "resolved view");
 
@@ -77,7 +123,9 @@ try {
   await renderReports(main, {param:report.id});
   check(main.textContent.includes("LoopTask"), "report integration");
   step = "search";
-  await renderSearch(main, {query:new URLSearchParams({q:"LoopTask"})});
+  await renderSearch(main, {query:new URLSearchParams({q:"LoopTask", project_id, types:"task"})});
+  check($("#sr-types").value === "task" && $("#sr-proj").value === project_id &&
+        $("#rag-proj").value === project_id, "search filters");
   check($('a[href="#/tasks/' + task.id + '"]'), "task link");
   await renderTasks(main, {param:task.id});
   check($("#tm-title").value === "LoopTask", "task details");
@@ -88,6 +136,14 @@ try {
   const updated = await api.get("/tasks/" + task.id);
   check(!updated.project_id && !updated.due_date, "clear task fields");
 
+  step = "input composition";
+  await renderApps(main);
+  const composing = $("#apps-search-q");
+  composing.value = "知识";
+  composing.dispatchEvent(new InputEvent("input", {isComposing:true}));
+  check(composing.isConnected, "interrupted composition");
+  composing.dispatchEvent(new CompositionEvent("compositionend"));
+  check($("#apps-search-q").value === "知识", "composition lost");
   step = "plugins";
   await plugins.loadActivePlugins();
   const ids = (await api.get("/plugins/active")).items.map(p => p.id).sort();
@@ -118,6 +174,40 @@ try {
   step = "pull confirmation";
   location.hash = "#/settings";
   await renderSettings(main);
+  step = "encrypted system backups";
+  const panel = $("#system-archives");
+  const message = () => panel.querySelector("[role=status]").textContent;
+  const count = panel.querySelectorAll("[data-verify-system]").length;
+  $("#system-create").click();
+  $("#system-create").click();
+  await until(() => !$("#system-create").disabled, "creation timeout");
+  check(message().includes("已创建") && panel.querySelectorAll("[data-verify-system]").length === count + 1, message());
+  const archive = $("[data-verify-system]").dataset.verifySystem;
+  await renderSettings(main);
+  const current = $("#system-archives");
+  const verify = $("[data-verify-system]");
+  check(verify.dataset.verifySystem === archive, "archive lost on refresh");
+  verify.click();
+  await until(() => !verify.disabled, "verify timeout");
+  check(current.textContent.includes("验真通过"), current.textContent);
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalDownload = api.download;
+  let savedName;
+  HTMLAnchorElement.prototype.click = function () { savedName = this.download; };
+  try {
+    api.download = async () => ({blob:new Blob(["damaged"])});
+    $("[data-download-system]").click();
+    await until(() => !verify.disabled, "download timeout");
+    check(!savedName && current.textContent.includes("摘要不符"), "accepted corrupted download");
+    api.download = originalDownload;
+    $("[data-download-system]").click();
+    await until(() => !verify.disabled, "download timeout");
+    check(savedName === archive, current.textContent);
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    api.download = originalDownload;
+  }
+  step = "pull confirmation";
   const btn = $("#set-sync-pull");
   const realGet = api.get;
   api.get = async path => {

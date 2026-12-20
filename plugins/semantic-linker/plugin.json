@@ -7,6 +7,7 @@
   "author": "local",
   "default_enabled": true,
   "permissions": [
+    "wikilinks:read",
     "records:read",
     "records:write",
     "knowledge:read",

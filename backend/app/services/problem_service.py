@@ -10,7 +10,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
-from app.services.file_batch import mutation
+from app.services.file_batch import mutation, validate_links
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.record_repo import RecordRepo
@@ -125,32 +125,34 @@ class ProblemService:
         }
 
     def create_problem(self, req: ProblemCreate) -> dict[str, Any]:
-        pid = str(uuid.uuid4())
-        ts = now_iso(self.settings.tz)
-        file_path = f"problems/{pid}.md"
-        resolved_at = ts if req.status == "resolved" else None
-        row = {
-            "id": pid,
-            "title": req.title.strip(),
-            "phenomenon": req.phenomenon,
-            "root_cause": req.root_cause,
-            "solution": req.solution,
-            "status": req.status,
-            "project_id": req.project_id or None,
-            "severity": req.severity,
-            "created_at": ts,
-            "updated_at": ts,
-            "resolved_at": resolved_at,
-            "file_path": file_path,
-        }
-        body = build_problem_body(req.phenomenon, req.root_cause, req.solution)
-        self.md.write_entity(file_path, self._frontmatter(row), body)
-        with self.db.transaction() as conn:
-            ProblemRepo.insert(conn, row)
-            ProblemRepo.sync_fts(conn, pid, row["title"], req.phenomenon, req.root_cause, req.solution)
-            WikilinkRepo.sync_links(conn, "problem", pid, body, ts)
-            saved = ProblemRepo.get_by_id(conn, pid)
-        return {**(saved or row), "is_deleted": False, "content": body}
+        with mutation(self, "problem.create_problem") as batch:
+            pid = str(uuid.uuid4())
+            ts = now_iso(self.settings.tz)
+            file_path = f"problems/{pid}.md"
+            resolved_at = ts if req.status == "resolved" else None
+            row = {
+                "id": pid,
+                "title": req.title.strip(),
+                "phenomenon": req.phenomenon,
+                "root_cause": req.root_cause,
+                "solution": req.solution,
+                "status": req.status,
+                "project_id": req.project_id or None,
+                "severity": req.severity,
+                "created_at": ts,
+                "updated_at": ts,
+                "resolved_at": resolved_at,
+                "file_path": file_path,
+            }
+            body = build_problem_body(req.phenomenon, req.root_cause, req.solution)
+            batch.entity(file_path, self._frontmatter(row), body)
+            with batch.transaction() as conn:
+                validate_links(conn, row)
+                ProblemRepo.insert(conn, row)
+                ProblemRepo.sync_fts(conn, pid, row["title"], req.phenomenon, req.root_cause, req.solution)
+                WikilinkRepo.sync_links(conn, "problem", pid, body, ts)
+                saved = ProblemRepo.get_by_id(conn, pid)
+            return {**(saved or row), "is_deleted": False, "content": body}
 
     def _read_problem_sections(self, row: dict[str, Any]) -> tuple[str, dict[str, str]]:
         try:
@@ -244,6 +246,7 @@ class ProblemService:
         body = build_problem_body(updated["phenomenon"], updated["root_cause"], updated["solution"])
         batch.entity(existing["file_path"], self._frontmatter(updated), body)
         with batch.transaction() as conn:
+            validate_links(conn, updated, existing)
             ProblemRepo.update(conn, problem_id, updated)
             ProblemRepo.sync_fts(
                 conn,
@@ -266,14 +269,15 @@ class ProblemService:
             return RecordRepo.list_records(conn, problem_id=problem_id, page=1, page_size=100)
 
     def soft_delete(self, problem_id: str) -> None:
-        with self.db.read_conn() as conn:
-            existing = ProblemRepo.get_by_id(conn, problem_id)
-        if not existing:
-            raise AppError("E-2001", "问题记录不存在", status_code=404)
-        ts = now_iso(self.settings.tz)
-        trash_path = self.md.move_to_trash(existing["file_path"], "problems", problem_id)
-        with self.db.transaction() as conn:
-            ProblemRepo.mark_deleted(conn, problem_id, ts, trash_path)
+        with mutation(self, "problem.soft_delete") as batch:
+            with self.db.read_conn() as conn:
+                existing = ProblemRepo.get_by_id(conn, problem_id)
+            if not existing:
+                raise AppError("E-2001", "问题记录不存在", status_code=404)
+            ts = now_iso(self.settings.tz)
+            trash_path = batch.move_to_trash(existing["file_path"], "problems", problem_id)
+            with batch.transaction() as conn:
+                ProblemRepo.mark_deleted(conn, problem_id, ts, trash_path)
 
     def ai_suggest(self, problem_id: str) -> dict[str, Any]:
         """Generate root-cause hypotheses and action recommendations for a problem."""

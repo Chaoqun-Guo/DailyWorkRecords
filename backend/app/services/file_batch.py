@@ -40,6 +40,16 @@ def persist(path, data):
         atomic_write_bytes(path, data)
 
 
+def validate_links(conn, row, previous=None):
+    """Check newly selected relations inside the same writer transaction."""
+    for field, table in (("project_id", "projects"), ("problem_id", "problems"), ("task_id", "tasks")):
+        value = row.get(field)
+        if not value or (previous and previous.get(field) == value):
+            continue
+        if not conn.execute(f"SELECT 1 FROM {table} WHERE id=? AND is_deleted=0", (value,)).fetchone():
+            raise AppError("E-3001", f"关联目标不存在或已删除 ({field})", status_code=422)
+
+
 class FileBatch:
     def __init__(self, db, settings):
         self.db = db
@@ -66,6 +76,17 @@ class FileBatch:
 
     def entity(self, rel, meta, body):
         self.put(rel, dump_markdown(meta, body).encode())
+
+    def move_to_trash(self, source, folder, key):
+        target = f"trash/{folder}/{key}.md"
+        if self.target(target).exists():
+            raise AppError("E-4007", "回收站已有同名文件", status_code=409)
+        content = read(self.target(source))
+        if content is None:
+            raise AppError("E-4007", "原始文件不存在，已停止删除", status_code=409)
+        self.put(target, content)
+        self.put(source, None)
+        return target
 
     def _undo(self, tx):
         if not re.fullmatch("[a-f0-9]{32}", tx):

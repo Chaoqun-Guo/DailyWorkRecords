@@ -478,7 +478,8 @@ def test_daily_hotspots_concurrent_fetch_does_not_clobber_sources_or_manual_item
     entry_mod = sys.modules["worklog_plugin_daily_hotspots"]
     created_during_fetch: dict[str, str] = {}
 
-    def fake_fetch(url: str, accept: str, **kwargs):
+    def fake_fetch(ctx, url: str, accept: str, **kwargs):
+        assert "network:outbound" in ctx.permissions
         if "concurrent-guard" not in created_during_fetch:
             created_during_fetch["concurrent-guard"] = "1"
             cs = client.post(
@@ -555,7 +556,8 @@ def test_daily_hotspots_filters_and_sorting(client, auth_headers, monkeypatch):
         },
     )
 
-    def fake_fetch(url: str, accept: str, **kwargs):
+    def fake_fetch(ctx, url: str, accept: str, **kwargs):
+        assert "network:outbound" in ctx.permissions
         return (
             """<?xml version="1.0"?><rss version="2.0"><channel><title>FilterFeed</title>
             <item><title>Alpha 普通资讯</title><link>https://news.example.com/a1</link><description>无关日常简讯</description></item>

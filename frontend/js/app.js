@@ -88,6 +88,9 @@ export function openQuickRecordModal(onCreated) {
           showToast("请输入记录标题或内容", "warning");
           return;
         }
+        const submitBtn = box.querySelector("#qr-submit");
+        if (submitBtn.disabled) return;
+        submitBtn.disabled = true;
         const isInbox = !project_id && !title;
         try {
           const rec = await api.post("/records", {
@@ -96,7 +99,7 @@ export function openQuickRecordModal(onCreated) {
             project_id,
             record_date,
             tags,
-            source: isInbox ? "inbox" : "manual",
+            source: isInbox ? "inbox" : record_date === todayISO() ? "manual" : "backfill",
             status: isInbox ? "inbox" : "active",
           });
           showToast(isInbox ? "已保存到 Inbox 收件箱" : "工作记录已保存", "success");
@@ -104,6 +107,8 @@ export function openQuickRecordModal(onCreated) {
           onCreated?.(rec);
         } catch (err) {
           showToast(err.message, "error");
+        } finally {
+          submitBtn.disabled = false;
         }
       };
       box.querySelector("#qr-cancel").onclick = close;

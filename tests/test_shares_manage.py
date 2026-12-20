@@ -86,3 +86,37 @@ def test_share_filters_and_batch_operations(client: TestClient, auth_headers: di
     assert b_del.status_code == 200
     assert b_del.json()["data"]["affected"] == 3
     assert client.get("/api/v1/shares", headers=auth_headers).json()["data"]["total"] == 0
+
+
+def test_share_verification_window_and_token_scope_boundaries(client, auth_headers, monkeypatch):
+    from app.routers import shares
+    from app.exceptions import AppError
+    import pytest
+
+    clock = [42]
+    monkeypatch.setattr(shares, "monotonic", lambda: clock[0])
+    window = client.app.state.share_verifications
+    for _ in range(5):
+        window.reserve(("fixture", "visitor"))
+    with pytest.raises(AppError) as denied:
+        window.reserve(("fixture", "visitor"))
+    assert denied.value.status_code == 429
+    window.reserve(("other", "visitor"))
+    clock[0] += 60
+    window.reserve(("fixture", "visitor"))
+    window.clear(("fixture", "visitor"))
+    for scope in ("tasks:write", "search:read"):
+        resp = client.post("/api/v1/tokens", headers=auth_headers, json={"name": "fixture", "scopes": [scope]})
+        assert resp.status_code == 400
+
+
+def test_share_password_api_compatibility(client, auth_headers):
+    client.headers.update(auth_headers)
+    record = client.post("/api/v1/records", json={"title": "protected"}).json()["data"]
+    target = {"entity_type": "record", "entity_id": record["id"]}
+    assert client.get("/api/v1/shares").json()["data"]["total"] == 0
+    created = client.post("/api/v1/shares", json={**target, "password": " sample "}).json()["data"]
+    verify = "/api/v1/public/shares/" + created["share_code"] + "/verify"
+    assert created["has_password"] is True
+    assert client.post(verify, json={"password": "wrong"}).status_code == 401
+    assert client.post(verify, json={"password": "sample"}).status_code == 200

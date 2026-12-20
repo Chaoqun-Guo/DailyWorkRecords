@@ -85,17 +85,16 @@ class SearchService:
                 it["score"] = round(float(it.pop("_rrf", 0.0)), 6)
         else:
             with self.db.read_conn() as conn:
-                all_items = SearchRepo.search_all(
-                    conn,
-                    query=q,
-                    types=type_set,
-                    project_id=project_id,
-                    tags=tag_list,
-                    start_date=start_date,
-                    end_date=end_date,
+                # Count and rows observe the same SQLite read snapshot.
+                conn.execute("BEGIN")
+                items, total = SearchRepo.search_page(
+                    conn, q, types=type_set, project_id=project_id, tags=tag_list,
+                    start_date=start_date, end_date=end_date,
+                    offset=(page - 1) * page_size, limit=page_size,
                 )
-            for it in all_items:
-                it.setdefault("match_mode", "fts")
+            for item in items:
+                item["match_mode"] = "fts"
+            return items, total
 
         total = len(all_items)
         start = (page - 1) * page_size

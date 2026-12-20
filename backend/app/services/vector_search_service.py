@@ -94,7 +94,7 @@ class VectorSearchService:
                     FROM records r
                     JOIN records_fts fts ON fts.id = r.id
                     WHERE {' AND '.join(where)}
-                    ORDER BY r.updated_at DESC LIMIT 400
+                    ORDER BY r.updated_at DESC, r.id DESC LIMIT 400
                     """,
                     params,
                 ).fetchall()
@@ -138,7 +138,7 @@ class VectorSearchService:
                     FROM knowledge_articles k
                     JOIN knowledge_fts fts ON fts.id = k.id
                     WHERE {' AND '.join(where)}
-                    ORDER BY k.updated_at DESC LIMIT 400
+                    ORDER BY k.updated_at DESC, k.id DESC LIMIT 400
                     """,
                     params,
                 ).fetchall()
@@ -175,7 +175,7 @@ class VectorSearchService:
                     FROM tasks t
                     JOIN tasks_fts fts ON fts.id = t.id
                     WHERE {' AND '.join(where)}
-                    ORDER BY t.updated_at DESC LIMIT 300
+                    ORDER BY t.updated_at DESC, t.id DESC LIMIT 300
                     """,
                     params,
                 ).fetchall()
@@ -212,7 +212,7 @@ class VectorSearchService:
                     FROM problems pr
                     JOIN problems_fts fts ON fts.id = pr.id
                     WHERE {' AND '.join(where)}
-                    ORDER BY pr.updated_at DESC LIMIT 300
+                    ORDER BY pr.updated_at DESC, pr.id DESC LIMIT 300
                     """,
                     params,
                 ).fetchall()
@@ -249,7 +249,7 @@ class VectorSearchService:
                     FROM report_metadata rm
                     JOIN reports_fts fts ON fts.id = rm.id
                     WHERE {' AND '.join(where)}
-                    ORDER BY rm.report_date DESC LIMIT 200
+                    ORDER BY rm.report_date DESC, rm.id DESC LIMIT 200
                     """,
                     params,
                 ).fetchall()

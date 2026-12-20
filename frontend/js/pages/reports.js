@@ -54,7 +54,6 @@ export async function renderReports(container, { param } = {}) {
         <option value="">全部状态</option>
         <option value="draft">draft</option>
         <option value="edited">edited</option>
-        <option value="final">final</option>
       </select>
       <select id="rep-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
         <option value="">全部项目</option>
@@ -224,7 +223,7 @@ export async function renderReports(container, { param } = {}) {
         initialValue: rep.content,
         onSave: async (val) => {
           const updated = await api.put(`/reports/${rep.id}`, { content: val });
-          currentReport = updated;
+          if (area.isConnected && currentReport?.id === rep.id) currentReport = updated;
           loadList();
         },
       });
@@ -346,7 +345,14 @@ export async function renderReports(container, { param } = {}) {
       }
     };
 
-    detail.querySelector("#rd-toggle-edit").onclick = () => {
+    detail.querySelector("#rd-toggle-edit").onclick = async event => {
+      const button = event.currentTarget;
+      if (editMode && editorInstance && editorInstance.getValue() !== currentReport.content) {
+        button.disabled = true;
+        const ok = await editorInstance.saveNow();
+        button.disabled = false;
+        if (!ok || !button.isConnected) return;
+      }
       editMode = !editMode;
       renderDetail(currentReport);
     };

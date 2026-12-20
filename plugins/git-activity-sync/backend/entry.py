@@ -206,6 +206,7 @@ def _validate_repo_slug(raw_repo: str) -> str:
 
 
 def _fetch_remote_commits(
+    ctx: PluginContext,
     provider: str,
     api_base: str,
     repo: str,
@@ -250,7 +251,7 @@ def _fetch_remote_commits(
     current_url = validate_public_http_url(url)
     current_params: dict[str, Any] | None = params
 
-    with httpx.Client(follow_redirects=False, timeout=FETCH_TIMEOUT) as client:
+    with ctx.http.client(timeout=FETCH_TIMEOUT) as client:
         resp: httpx.Response | None = None
         for _hop in range(MAX_REDIRECTS + 1):
             try:
@@ -266,7 +267,10 @@ def _fetch_remote_commits(
                 loc = resp.headers.get("location", "")
                 if not loc:
                     raise AppError("E-5001", "Git API 重定向目标为空", status_code=502)
-                current_url = validate_public_http_url(urllib.parse.urljoin(current_url, loc))
+                target = validate_public_http_url(urllib.parse.urljoin(current_url, loc))
+                if token and urllib.parse.urlsplit(target)[:2] != urllib.parse.urlsplit(current_url)[:2]:
+                    raise AppError("E-4003", "禁止携带令牌跨源跳转", status_code=403)
+                current_url = target
                 current_params = None
                 continue
             break
@@ -500,7 +504,7 @@ def register(ctx: PluginContext) -> None:
         if since_date > until_date:
             raise AppError("E-3001", "开始日期不能晚于结束日期", status_code=400)
 
-        commits = _fetch_remote_commits(
+        commits = _fetch_remote_commits(ctx,
             provider=provider,
             api_base=api_base,
             repo=repo,

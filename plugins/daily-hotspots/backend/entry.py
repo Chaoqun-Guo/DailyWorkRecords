@@ -360,6 +360,7 @@ def _sniff_xml_encoding(raw_bytes: bytes) -> str | None:
 
 
 def fetch_url_text_safely(
+    ctx: PluginContext,
     raw_url: str,
     accept: str,
     *,
@@ -375,7 +376,7 @@ def fetch_url_text_safely(
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=max(5.0, float(timeout_seconds))) as client:
+    with ctx.http.client(timeout=max(5.0, float(timeout_seconds))) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -878,7 +879,7 @@ def _run_fetch_batch(
 
         try:
             if stype == "rss":
-                txt, _ = fetch_url_text_safely(
+                txt, _ = fetch_url_text_safely(ctx,
                     raw_url,
                     "application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
                     timeout_seconds=fetch_timeout,
@@ -886,7 +887,7 @@ def _run_fetch_batch(
                 )
                 parsed_rows = parse_rss_or_atom(txt, max_items=max_per_source, max_summary_chars=max_summary_chars)
             elif stype == "json_feed":
-                txt, _ = fetch_url_text_safely(
+                txt, _ = fetch_url_text_safely(ctx,
                     raw_url,
                     "application/json,application/feed+json,*/*;q=0.8",
                     timeout_seconds=fetch_timeout,
@@ -902,7 +903,7 @@ def _run_fetch_batch(
                     summary_field=str(src.get("summary_field") or ""),
                 )
             elif stype == "html_links":
-                txt, resolved = fetch_url_text_safely(
+                txt, resolved = fetch_url_text_safely(ctx,
                     raw_url,
                     "text/html,application/xhtml+xml,*/*;q=0.8",
                     timeout_seconds=fetch_timeout,

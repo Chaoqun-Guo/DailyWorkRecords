@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ("backend/app", "frontend", "plugins", "sync", "scripts", "tests",
-         ".dockerignore", "backend/Dockerfile", "backend/requirements.txt", "docker/sync.Dockerfile",
+         ".dockerignore", "backend/Dockerfile", "backend/requirements.txt", "backend/constraints.txt", "docker/sync.Dockerfile",
          "pyproject.toml", "docker-compose.yml", ".env.example")
 FORBIDDEN = {"private", "worklog", "data", "secrets", ".env", ".git", ".venv", "__pycache__"}
 EXT = {".py", ".js", ".css", ".json", ".html", ".svg", ".txt", ".sh", ".template"}
@@ -82,7 +82,7 @@ def verify_build_context(dst, files):
     if context not in {"desktop-linux", "default"} or not host.startswith("unix://"):
         raise SystemExit("A local Docker socket and built-in builder are required")
     required = {name for name in files if name.startswith(("backend/app/", "frontend/", "plugins/"))}
-    required.update({"backend/requirements.txt", "sync/sync.sh", "sync/filter-rules.txt"})
+    required.update({"backend/requirements.txt", "backend/constraints.txt", "sync/sync.sh", "sync/filter-rules.txt"})
     excluded = {
         "data/worklog.db", "worklog/priv.md", "backend/data/worklog.db", "backend/data/foo.json",
         "backend/app/data/example.json", "plugins/a/data/local.json", "plugins/a/secret.key",
@@ -238,40 +238,51 @@ def main():
     parser.add_argument("kind", choices=[*sorted(TEST_GATES), "doctor", "static", "collect", "compose",
                                          "context", "webdav", "dev"])
     parser.add_argument("targets", nargs="*")
-    parser.add_argument("--task")
+    parser.add_argument("--task", action="append", default=[])
     args = parser.parse_args()
+    receipts = {}
     if args.task:
         gate = Path(__file__).open("rb")
         fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        row = ck.tasks()[args.task]
-        if not ck.matches(row, args.kind, args.targets) or row[7] not in (
-                "IN_PROGRESS", "IMPLEMENTED_UNVERIFIED", "VERIFICATION_FAILED"):
-            parser.error("Use the registered test scope of an active task")
-        dest = ck.receipt(args.task)
-        run_info = dict(task=args.task, time=ck.now(), status="UNKNOWN", kind=args.kind, exit=None)
-        ck.publish(dest, json.dumps(run_info))
+        rows = ck.tasks()
+        if len(set(args.task)) != len(args.task) or (len(args.task) > 1 and args.kind != "release"):
+            parser.error("Only distinct release tasks can share one run")
+        for tid in args.task:
+            row = rows.get(tid)
+            if not row or not ck.matches(row, args.kind, args.targets) or row[7] not in (
+                    "IN_PROGRESS", "IMPLEMENTED_UNVERIFIED", "VERIFICATION_FAILED"):
+                parser.error("Use the registered test scope of an active task")
+            receipts[tid] = dict(task=tid, time=ck.now(), status="UNKNOWN", kind=args.kind, exit=None,
+                                 group=args.task, contract=ck.contract(row), command=ck.command(row, args.task))
+        for tid, receipt in receipts.items():
+            ck.publish(ck.receipt(tid), json.dumps(receipt))
     try:
-        if args.kind == "release" or args.task:
+        if args.kind == "release" or receipts:
             ck.trace()
-        if args.task:
+        if receipts:
             before = ck.snapshot(SCOPE, guard)
-            run_info.update(fingerprint=before, environment=ck.environment(), contract=ck.contract(row),
-                            command=ck.command(row))
+            environment = ck.environment()
+            for receipt in receipts.values():
+                receipt.update(fingerprint=before, environment=environment)
         result = run(args.kind, args.targets)
-        if args.task:
-            ck.require(before == ck.snapshot(SCOPE, guard) and run_info["environment"] == ck.environment()
-                       and ck.contract(ck.tasks()[args.task]) == ck.contract(row),
-                       "Candidate or dependencies changed")
-            run_info.update(status="PASS", exit=0, summary=result)
+        if receipts:
+            after = ck.tasks()
+            ck.require(before == ck.snapshot(SCOPE, guard) and environment == ck.environment()
+                       and all(ck.contract(after[tid]) == receipt["contract"] and after[tid][7] == rows[tid][7]
+                               for tid, receipt in receipts.items()),
+                       "Candidate, task or dependencies changed")
+            for receipt in receipts.values():
+                receipt.update(status="PASS", exit=0, summary=result)
     except (SystemExit, Exception) as exc:
         code = exc.returncode if isinstance(exc, subprocess.CalledProcessError) else 1
-        if args.task:
-            run_info.update(status="FAIL", exit=code or 1, summary=type(exc).__name__)
+        for receipt in receipts.values():
+            receipt.update(status="FAIL", exit=code or 1, summary=type(exc).__name__)
         print(f"FAIL {args.kind}: {exc}", file=sys.stderr)
         sys.exit(code or 1)
     finally:
-        if args.task:
-            ck.publish(dest, json.dumps(run_info, ensure_ascii=False, indent=2) + "\n")
+        if receipts:
+            for tid, receipt in receipts.items():
+                ck.publish(ck.receipt(tid), json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
             gate.close()
 
 

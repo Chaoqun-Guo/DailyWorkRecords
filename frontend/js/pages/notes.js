@@ -323,7 +323,9 @@ export async function renderNotes(container, { param, query }) {
     });
   };
 
-  container.querySelector("#note-quick-send").onclick = async () => {
+  const quickSend = container.querySelector("#note-quick-send");
+  quickSend.onclick = async () => {
+    if (quickSend.disabled) return;
     const title = container.querySelector("#note-quick-title").value.trim();
     const content = container.querySelector("#note-quick-body").value;
     const project_id = container.querySelector("#note-quick-proj").value || null;
@@ -331,7 +333,8 @@ export async function renderNotes(container, { param, query }) {
     const problem_id = container.querySelector("#note-quick-prob").value || null;
     const type = container.querySelector("#note-quick-type").value;
     const record_date = container.querySelector("#note-quick-date").value || todayISO();
-    const tags = container.querySelector("#note-quick-tags").value
+    const tagInput = container.querySelector("#note-quick-tags").value;
+    const tags = tagInput
       .split(/[,，]/)
       .map((s) => s.trim())
       .filter(Boolean);
@@ -340,6 +343,7 @@ export async function renderNotes(container, { param, query }) {
       return;
     }
     const isInbox = !title && !project_id && !task_id && !problem_id;
+    quickSend.disabled = true;
     try {
       const created = await api.post("/records", {
         title,
@@ -353,9 +357,13 @@ export async function renderNotes(container, { param, query }) {
         source: isInbox ? "inbox" : record_date !== todayISO() ? "backfill" : "manual",
         status: isInbox ? "inbox" : "active",
       });
-      container.querySelector("#note-quick-title").value = "";
-      container.querySelector("#note-quick-body").value = "";
-      container.querySelector("#note-quick-tags").value = "";
+      if (!quickSend.isConnected) return;
+      const titleField = container.querySelector("#note-quick-title");
+      const bodyField = container.querySelector("#note-quick-body");
+      const tagField = container.querySelector("#note-quick-tags");
+      if (titleField.value.trim() === title && bodyField.value === content && tagField.value === tagInput) {
+        titleField.value = bodyField.value = tagField.value = "";
+      }
       selectedId = created.id;
       await refreshLookups();
       showToast(isInbox ? "已捕获到 Inbox" : "记录已保存", "success");
@@ -364,6 +372,8 @@ export async function renderNotes(container, { param, query }) {
       await loadDetail(created.id);
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      quickSend.disabled = false;
     }
   };
 
@@ -685,6 +695,10 @@ export async function renderNotes(container, { param, query }) {
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <select id="det-type" class="select" aria-label="记录分类" style="width:110px">
+            ${Object.entries({ note:"笔记", log:"日志", snippet:"片段", meeting:"会议", idea:"想法" })
+              .map(([val, label]) => `<option value="${val}" ${rec.type === val ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
           <select id="det-proj" class="select" style="width:140px">
             <option value="">无关联项目</option>
             ${store.projects
@@ -718,25 +732,7 @@ export async function renderNotes(container, { param, query }) {
         <div id="det-editor-mount"></div>
         <div style="margin-top:12px">
           <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:4px">文件: <code>${escapeHtml(rec.file_path)}</code></div>
-          ${
-            rec.attachments?.length
-              ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-                  ${rec.attachments
-                    .map(
-                      (a) => `
-                    <div class="tag-pill" style="gap:6px;padding:4px 8px">
-                      ${
-                        a.mime_type.startsWith("image/")
-                          ? `<a href="${authMediaUrl(a.url)}" target="_blank"><img src="${authMediaUrl(a.url)}" style="height:44px;border-radius:4px" /></a>`
-                          : `<a href="${authMediaUrl(a.url)}" target="_blank">📎 ${escapeHtml(a.original_name)}</a>`
-                      }
-                      <button class="icon-btn" data-del-att="${a.id}" title="删除附件">✕</button>
-                    </div>`
-                    )
-                    .join("")}
-                </div>`
-              : ""
-          }
+          <div id="det-attachments"></div>
           <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--color-border)">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <strong style="font-size:12px">已关联内容 (<span id="det-out-count">${rec.outgoing_links?.length || 0}</span>)</strong>
@@ -781,13 +777,17 @@ export async function renderNotes(container, { param, query }) {
         rec = await api.put(`/records/${id}`, {
           title: detail.querySelector("#det-title").value.trim(),
           content: newContent,
+          type: rec.status === "inbox" ? rec.type : detail.querySelector("#det-type").value,
           project_id: detail.querySelector("#det-proj").value || "",
           task_id: detail.querySelector("#det-task").value || "",
           problem_id: detail.querySelector("#det-prob").value || "",
           record_date: detail.querySelector("#det-date").value,
           tags,
         });
-        if (detail.isConnected) refreshRecLinksUI(rec);
+        if (detail.isConnected) {
+          refreshRecLinksUI(rec);
+          renderAttachments();
+        }
         await refreshLookups();
         loadList();
       };
@@ -796,12 +796,32 @@ export async function renderNotes(container, { param, query }) {
       const ed = mountMarkdownEditor(detail.querySelector("#det-editor-mount"), {
         initialValue: rec.content,
         onSave: saveAll,
-        onAttachmentUploaded: async (att) => {
-          const attIds = [...(rec.attachments || []).map((a) => a.id), att.id];
-          await api.put(`/records/${id}`, { attachments: attIds });
-          loadDetail(id);
-        },
+        // The server derives attachment IDs from the saved Markdown in the same mutation.
+        onAttachmentUploaded: () => ed.saveNow(),
       });
+
+      function renderAttachments() {
+        detail.querySelector("#det-attachments").innerHTML = `${
+            rec.attachments?.length
+              ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                  ${rec.attachments
+                    .map(
+                      (a) => `
+                    <div class="tag-pill" style="gap:6px;padding:4px 8px">
+                      ${
+                        a.mime_type.startsWith("image/")
+                          ? `<a href="${authMediaUrl(a.url)}" target="_blank"><img src="${authMediaUrl(a.url)}" style="height:44px;border-radius:4px" /></a>`
+                          : `<a href="${authMediaUrl(a.url)}" target="_blank">📎 ${escapeHtml(a.original_name)}</a>`
+                      }
+                      <button class="icon-btn" data-del-att="${a.id}" title="删除附件">✕</button>
+                    </div>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }`;
+      }
+      renderAttachments();
 
       function refreshRecLinksUI(updatedRec) {
         const outEl = detail.querySelector("#det-outgoing-list");
@@ -865,6 +885,7 @@ export async function renderNotes(container, { param, query }) {
       detail.querySelector("#det-manual-link-btn").onclick = openRecManualLinkModal;
       detail.querySelector("#det-add-link-inline").onclick = openRecManualLinkModal;
 
+      if (rec.status !== "inbox") detail.querySelector("#det-type").onchange = () => ed.saveNow();
       detail.querySelector("#det-title").onchange = () => ed.saveNow();
       detail.querySelector("#det-proj").onchange = () => ed.saveNow();
       detail.querySelector("#det-task").onchange = () => ed.saveNow();
@@ -896,35 +917,45 @@ export async function renderNotes(container, { param, query }) {
         });
       };
 
-      detail.querySelectorAll("[data-del-att]").forEach((btn) => {
-        btn.onclick = async () => {
+      detail.querySelector("#det-attachments").onclick = async event => {
+        const btn = event.target.closest("[data-del-att]");
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
+        try {
           const ok = await confirmDialog({
             title: "删除附件",
             message: "确认从磁盘永久删除此附件？",
             confirmText: "删除附件",
             dangerLevel: "medium",
           });
-          if (!ok) return;
+          if (!ok || !detail.isConnected || !(await ed.saveNow())) return;
           await api.del(`/attachments/${btn.dataset.delAtt}`);
+          rec.attachments = rec.attachments.filter(a => a.id !== btn.dataset.delAtt);
+          renderAttachments();
           showToast("附件已删除", "success");
-          loadDetail(id);
-        };
-      });
+        } catch (err) {
+          showToast(err.message || "删除附件失败", "error");
+        } finally {
+          btn.disabled = false;
+        }
+      };
 
-      detail.querySelector("#det-classify")?.addEventListener("click", async () => {
-        const tags = detail.querySelector("#det-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-        await api.post(`/records/${id}/classify`, {
-          title: detail.querySelector("#det-title").value.trim(),
-          type: rec.type === "inbox" ? "note" : rec.type,
-          project_id: detail.querySelector("#det-proj").value || null,
-          task_id: detail.querySelector("#det-task").value || null,
-          problem_id: detail.querySelector("#det-prob").value || null,
-          tags,
-        });
-        showToast("Inbox 记录已整理归档", "success");
-        loadList();
-        loadDetail(id);
-      });
+      const classify = detail.querySelector("#det-classify");
+      if (classify) classify.onclick = async () => {
+        if (classify.disabled) return;
+        classify.disabled = true;
+        try {
+          if (!(await ed.saveNow()) || !detail.isConnected) return;
+          await api.post(`/records/${id}/classify`, { type: detail.querySelector("#det-type").value });
+          showToast("Inbox 记录已整理归档", "success");
+          loadList();
+          if (detail.isConnected) loadDetail(id);
+        } catch (err) {
+          showToast(err.message || "整理失败", "error");
+        } finally {
+          classify.disabled = false;
+        }
+      };
 
       detail.querySelector("#det-del").onclick = async () => {
         const ok = await confirmDialog({
@@ -992,6 +1023,15 @@ export async function renderNotes(container, { param, query }) {
       loadList();
     };
   });
+  function initialFilter(selector, value) {
+    const select = container.querySelector(selector);
+    select.value = value || "";
+    if (!select.value) select.value = "";
+    return select.value;
+  }
+  filterProject = initialFilter("#nf-proj", query?.get("project_id"));
+  filterTag = initialFilter("#nf-tag", query?.get("tag"));
+  filterType = initialFilter("#nf-type", query?.get("type"));
   container.querySelector("#nf-proj").onchange = (e) => { filterProject = e.target.value; page = 1; loadList(); };
   container.querySelector("#nf-tag").onchange = (e) => { filterTag = e.target.value; page = 1; loadList(); };
   container.querySelector("#nf-type").onchange = (e) => { filterType = e.target.value; page = 1; loadList(); };

@@ -71,11 +71,12 @@ export function formatTimeShort(isoStr) {
 
 export function authMediaUrl(url) {
   if (!url) return "";
+  if (!/^\/api\/v1\/attachments\/[a-zA-Z0-9_-]+(?:[?#].*)?$/.test(url)) return url;
   const token = getToken();
-  if (url.startsWith("/api/v1/attachments/") && token && !url.includes("token=")) {
-    return `${url}?token=${encodeURIComponent(token)}`;
-  }
-  return url;
+  if (!token) return url;
+  const parsed = new URL(url, "https://local.invalid");
+  parsed.searchParams.set("token", token);
+  return parsed.pathname + parsed.search + parsed.hash;
 }
 
 let mdInstance = null;
@@ -109,19 +110,24 @@ export function renderSafeMarkdown(rawText) {
     return `[${label}](#/search?q=${encodeURIComponent(target)})`;
   });
 
-  // Inject auth token for local attachment images
-  const withAuthImg = withWiki.replace(
-    /(\/api\/v1\/attachments\/[a-f0-9\-]+)/gi,
-    (m) => authMediaUrl(m)
-  );
-
   const md = getMd();
-  const rawHtml = md ? md.render(withAuthImg) : `<pre>${escapeHtml(text)}</pre>`;
+  const rawHtml = md ? md.render(withWiki) : `<pre>${escapeHtml(text)}</pre>`;
   if (window.DOMPurify) {
-    return window.DOMPurify.sanitize(rawHtml, {
+    const content = window.DOMPurify.sanitize(rawHtml, {
       FORBID_TAGS: ["script", "iframe", "object", "embed", "style"],
       FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover"],
+      RETURN_DOM_FRAGMENT: true,
     });
+    // Only attach credentials to a complete local URL, never Markdown text or external links.
+    for (const node of content.querySelectorAll("img[src], a[href]")) {
+      const attr = node.matches("img") ? "src" : "href";
+      const original = node.getAttribute(attr);
+      const target = authMediaUrl(original);
+      if (target !== original) node.setAttribute(attr, target);
+    }
+    const wrapper = document.createElement("template");
+    wrapper.content.append(content);
+    return wrapper.innerHTML;
   }
   return escapeHtml(text).replace(/\n/g, "<br>");
 }

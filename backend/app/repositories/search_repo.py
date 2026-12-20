@@ -27,7 +27,12 @@ def _make_highlight_snippet(text: str, query: str, max_len: int = 160) -> str:
 
 class SearchRepo:
     @staticmethod
-    def search_all(
+    def search_all(conn: sqlite3.Connection, query: str, **filters: Any) -> list[dict[str, Any]]:
+        # Hybrid ranking and RAG need the full matched set before fusion.
+        return SearchRepo.search_page(conn, query, **filters)[0]
+
+    @staticmethod
+    def search_page(
         conn: sqlite3.Connection,
         query: str,
         types: set[str] | None = None,
@@ -35,239 +40,85 @@ class SearchRepo:
         tags: list[str] | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-    ) -> list[dict[str, Any]]:
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
         q = query.strip()
         if not q:
-            return []
-        like_q = f"%{q}%"
-        wanted = types or {"record", "task", "problem", "knowledge", "report"}
-        results: list[dict[str, Any]] = []
-
-        if "record" in wanted:
-            where = [
-                "r.is_deleted = 0",
-                "(r.title LIKE ? OR fts.content LIKE ? OR fts.tags LIKE ?)",
-            ]
-            params: list[Any] = [like_q, like_q, like_q]
+            return [], 0
+        literal = q.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        queries = []
+        params: list[Any] = []
+        for kind, (table, title, date, display_date, tag_values, text, fields) in _SOURCES.items():
+            if types and kind not in types:
+                continue
+            if tags and kind not in ("knowledge", "record"):
+                continue
+            where = [] if kind == "report" else ["e.is_deleted = 0"]
             if project_id:
-                where.append("r.project_id = ?")
+                where.append("e.project_id = ?")
                 params.append(project_id)
             if start_date:
-                where.append("r.record_date >= ?")
+                where.append(f"{date} >= ?")
                 params.append(start_date)
             if end_date:
-                where.append("r.record_date <= ?")
+                where.append(f"{date} <= ?")
                 params.append(end_date)
-            if tags:
-                for t in tags:
-                    where.append(
-                        "EXISTS (SELECT 1 FROM record_tags rt JOIN tags tg ON tg.id = rt.tag_id "
-                        "WHERE rt.record_id = r.id AND tg.name = ?)"
-                    )
-                    params.append(t)
-
-            rows = conn.execute(
-                f"""
-                SELECT r.id, r.title, r.project_id, r.record_date AS date, r.updated_at,
-                       fts.content AS fts_content, fts.tags AS fts_tags
-                FROM records r
-                JOIN records_fts fts ON fts.id = r.id
+            for tag in tags or []:
+                key = "record_id" if kind == "record" else "article_id"
+                where.append(f"EXISTS (SELECT 1 FROM {kind}_tags link JOIN tags tg ON tg.id = link.tag_id "
+                             f"WHERE link.{key} = e.id AND tg.name = ?)")
+                params.append(tag)
+            where.append("(" + " OR ".join(f"{field} LIKE ? ESCAPE '!'" for field in fields) + ")")
+            params.extend([f"%{literal}%"] * len(fields))
+            # Identifiers and projections come exclusively from the static catalog.
+            index = "reports" if kind == "report" else table
+            if kind == "knowledge":
+                index = "knowledge"
+            queries.append(f"""
+                SELECT '{kind}' AS entity_type, e.id AS id, e.project_id AS project_id,
+                       e.updated_at AS updated_at, {title} AS title, {display_date} AS date,
+                       {tag_values} AS tags, {text} AS body
+                FROM {table} e JOIN {index}_fts f ON f.id = e.id
                 WHERE {' AND '.join(where)}
-                ORDER BY r.record_date DESC, r.updated_at DESC
-                """,
-                params,
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "entity_type": "record",
-                        "id": r["id"],
-                        "title": r["title"] or f"工作记录 ({r['date']})",
-                        "snippet": _make_highlight_snippet(
-                            f"{r['title']} {r['fts_content']}", q
-                        ),
-                        "project_id": r["project_id"],
-                        "tags": [t for t in (r["fts_tags"] or "").split(" ") if t],
-                        "date": r["date"],
-                        "updated_at": r["updated_at"],
-                    }
-                )
+            """)
+        if not queries:
+            return [], 0
+        union = " UNION ALL ".join(queries)
+        sql = f"SELECT * FROM ({union}) ORDER BY updated_at DESC, entity_type DESC, id DESC"
+        total = None
+        if limit is not None:
+            total = conn.execute(f"SELECT count(*) FROM ({union})", params).fetchone()[0]
+            if offset >= total:
+                return [], total
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((limit, offset))
+        results = []
+        for row in conn.execute(sql, params):
+            item = dict(row)
+            item["snippet"] = _make_highlight_snippet(item.pop("body"), q)
+            item["tags"] = (item["tags"] or "").split()
+            results.append(item)
+        return results, len(results) if total is None else total
 
-        if "task" in wanted and not tags:
-            where = [
-                "t.is_deleted = 0",
-                "(t.title LIKE ? OR t.description LIKE ? OR fts.content LIKE ?)",
-            ]
-            params = [like_q, like_q, like_q]
-            if project_id:
-                where.append("t.project_id = ?")
-                params.append(project_id)
-            if start_date:
-                where.append("substr(t.created_at, 1, 10) >= ?")
-                params.append(start_date)
-            if end_date:
-                where.append("substr(t.created_at, 1, 10) <= ?")
-                params.append(end_date)
 
-            rows = conn.execute(
-                f"""
-                SELECT t.id, t.title, t.project_id, t.status, t.priority, t.due_date, t.updated_at,
-                       fts.description AS fts_desc, fts.content AS fts_content
-                FROM tasks t
-                JOIN tasks_fts fts ON fts.id = t.id
-                WHERE {' AND '.join(where)}
-                ORDER BY t.updated_at DESC
-                """,
-                params,
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "entity_type": "task",
-                        "id": r["id"],
-                        "title": r["title"],
-                        "snippet": _make_highlight_snippet(
-                            f"{r['title']} {r['fts_desc']} {r['fts_content']}", q
-                        ),
-                        "project_id": r["project_id"],
-                        "tags": [r["priority"], r["status"]],
-                        "date": r["due_date"] or r["updated_at"][:10],
-                        "updated_at": r["updated_at"],
-                    }
-                )
-
-        if "problem" in wanted and not tags:
-            where = [
-                "pr.is_deleted = 0",
-                "(pr.title LIKE ? OR fts.phenomenon LIKE ? OR fts.root_cause LIKE ? OR fts.solution LIKE ?)",
-            ]
-            params = [like_q, like_q, like_q, like_q]
-            if project_id:
-                where.append("pr.project_id = ?")
-                params.append(project_id)
-            if start_date:
-                where.append("substr(pr.created_at, 1, 10) >= ?")
-                params.append(start_date)
-            if end_date:
-                where.append("substr(pr.created_at, 1, 10) <= ?")
-                params.append(end_date)
-
-            rows = conn.execute(
-                f"""
-                SELECT pr.id, pr.title, pr.project_id, pr.status, pr.updated_at,
-                       fts.phenomenon, fts.root_cause, fts.solution
-                FROM problems pr
-                JOIN problems_fts fts ON fts.id = pr.id
-                WHERE {' AND '.join(where)}
-                ORDER BY pr.updated_at DESC
-                """,
-                params,
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "entity_type": "problem",
-                        "id": r["id"],
-                        "title": r["title"],
-                        "snippet": _make_highlight_snippet(
-                            f"{r['phenomenon']} {r['root_cause']} {r['solution']}", q
-                        ),
-                        "project_id": r["project_id"],
-                        "tags": [r["status"]],
-                        "date": r["updated_at"][:10],
-                        "updated_at": r["updated_at"],
-                    }
-                )
-
-        if "knowledge" in wanted:
-            where = [
-                "ka.is_deleted = 0",
-                "(ka.title LIKE ? OR fts.content LIKE ? OR fts.tags LIKE ?)",
-            ]
-            params = [like_q, like_q, like_q]
-            if project_id:
-                where.append("ka.project_id = ?")
-                params.append(project_id)
-            if start_date:
-                where.append("substr(ka.created_at, 1, 10) >= ?")
-                params.append(start_date)
-            if end_date:
-                where.append("substr(ka.created_at, 1, 10) <= ?")
-                params.append(end_date)
-            if tags:
-                for t in tags:
-                    where.append(
-                        "EXISTS (SELECT 1 FROM knowledge_tags kt JOIN tags tg ON tg.id = kt.tag_id "
-                        "WHERE kt.article_id = ka.id AND tg.name = ?)"
-                    )
-                    params.append(t)
-
-            rows = conn.execute(
-                f"""
-                SELECT ka.id, ka.title, ka.type, ka.project_id, ka.updated_at,
-                       fts.content AS fts_content, fts.tags AS fts_tags
-                FROM knowledge_articles ka
-                JOIN knowledge_fts fts ON fts.id = ka.id
-                WHERE {' AND '.join(where)}
-                ORDER BY ka.updated_at DESC
-                """,
-                params,
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "entity_type": "knowledge",
-                        "id": r["id"],
-                        "title": r["title"],
-                        "snippet": _make_highlight_snippet(
-                            f"{r['title']} {r['fts_content']}", q
-                        ),
-                        "project_id": r["project_id"],
-                        "tags": [t for t in (r["fts_tags"] or "").split(" ") if t],
-                        "date": r["updated_at"][:10],
-                        "updated_at": r["updated_at"],
-                    }
-                )
-
-        if "report" in wanted and not tags:
-            where = ["(fts.title LIKE ? OR fts.content LIKE ?)"]
-            params = [like_q, like_q]
-            if project_id:
-                where.append("rm.project_id = ?")
-                params.append(project_id)
-            if start_date:
-                where.append("rm.report_date >= ?")
-                params.append(start_date)
-            if end_date:
-                where.append("rm.report_date <= ?")
-                params.append(end_date)
-
-            rows = conn.execute(
-                f"""
-                SELECT rm.id, rm.type, rm.report_date, rm.project_id, rm.updated_at,
-                       fts.title AS fts_title, fts.content AS fts_content
-                FROM report_metadata rm
-                JOIN reports_fts fts ON fts.id = rm.id
-                WHERE {' AND '.join(where)}
-                ORDER BY rm.report_date DESC
-                """,
-                params,
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "entity_type": "report",
-                        "id": r["id"],
-                        "title": f"{r['type'].upper()} · {r['report_date']}",
-                        "snippet": _make_highlight_snippet(
-                            f"{r['fts_title']} {r['fts_content']}", q
-                        ),
-                        "project_id": r["project_id"],
-                        "tags": [r["type"]],
-                        "date": r["report_date"],
-                        "updated_at": r["updated_at"],
-                    }
-                )
-
-        results.sort(key=lambda x: (x["updated_at"], x["entity_type"], x["id"]), reverse=True)
-        return results
+# Table, display title, filter date, display date, tags, snippet source, literal match fields.
+_UPDATED = "substr(e.updated_at, 1, 10)"
+_CREATED = "substr(e.created_at, 1, 10)"
+_SOURCES = {
+    "record": ("records", "coalesce(nullif(e.title, ''), '工作记录 (' || e.record_date || ')')",
+               "e.record_date", "e.record_date", "f.tags", "e.title || ' ' || coalesce(f.content,'')",
+               ("e.title", "f.content", "f.tags")),
+    "task": ("tasks", "e.title", _CREATED, f"coalesce(nullif(e.due_date, ''), {_UPDATED})",
+             "e.priority || ' ' || e.status",
+             "e.title || ' ' || coalesce(f.description,'') || ' ' || coalesce(f.content,'')",
+             ("e.title", "e.description", "f.content")),
+    "problem": ("problems", "e.title", _CREATED, _UPDATED, "e.status",
+                "coalesce(f.phenomenon,'') || ' ' || coalesce(f.root_cause,'') || ' ' || coalesce(f.solution,'')",
+                ("e.title", "f.phenomenon", "f.root_cause", "f.solution")),
+    "knowledge": ("knowledge_articles", "e.title", _CREATED, _UPDATED, "f.tags",
+                  "e.title || ' ' || coalesce(f.content,'')", ("e.title", "f.content", "f.tags")),
+    "report": ("report_metadata", "upper(e.type) || ' · ' || e.report_date", "e.report_date", "e.report_date",
+               "e.type", "coalesce(f.title,'') || ' ' || coalesce(f.content,'')", ("f.title", "f.content")),
+}

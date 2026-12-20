@@ -433,3 +433,4 @@ def test_system_backup_api_and_existing_content_zip_non_regression(
     )
     assert dl_resp.status_code == 200
     assert len(dl_resp.content) == created["size_bytes"]
+    assert verify_resp.json()["data"]["sha256"] == created["sha256"] == hashlib.sha256(dl_resp.content).hexdigest()

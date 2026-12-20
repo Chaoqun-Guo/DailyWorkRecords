@@ -12,7 +12,6 @@ import shutil
 import socket
 import sys
 import time
-import urllib.parse
 import threading
 from functools import wraps
 from contextlib import contextmanager
@@ -85,7 +84,8 @@ class _ReadOnlyServiceProxy:
 class _PluginSearchSDK:
     """Read-only search SDK wrapper (FTS5 + Semantic + Hybrid)."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, allowed: set[str]) -> None:
+        self._allowed = allowed
         self._svc = SearchService(db)
 
     def search(
@@ -102,9 +102,12 @@ class _PluginSearchSDK:
         page_size: int = 20,
     ) -> dict[str, Any]:
         norm_types = ",".join(str(t).strip() for t in types if str(t).strip()) if isinstance(types, list) else types
+        requested = {t.strip() for t in (norm_types or "").split(",") if t.strip()} or self._allowed
+        if not requested or not requested <= self._allowed:
+            raise AppError("E-1003", "插件缺少所选检索域的权限", status_code=403)
         items, total = self._svc.search(
             q=q,
-            types=norm_types,
+            types=",".join(sorted(requested)),
             project_id=project_id,
             tags=tags,
             start_date=start_date,
@@ -119,13 +122,14 @@ class _PluginSearchSDK:
 class _PluginRagSDK:
     """Read-only Knowledge Base RAG SDK wrapper."""
 
-    def __init__(self, db: Database, settings: Settings) -> None:
+    def __init__(self, db: Database, settings: Settings, allowed: set[str]) -> None:
+        self._types = ",".join(sorted(allowed))
         self._svc = RagService(db, settings)
 
     def ask(self, question: str, *, top_k: int = 6) -> dict[str, Any]:
         from app.schemas.knowledge import RagAskRequest
 
-        return self._svc.ask(RagAskRequest(question=question, top_k=top_k))
+        return self._svc.ask(RagAskRequest(question=question, top_k=top_k, types=self._types))
 
 
 class _PluginNotifySDK:
@@ -381,13 +385,31 @@ class _SafeWriteConnectionProxy:
         raise AttributeError(f"_SafeWriteConnectionProxy 禁止访问未授权属性: {name}")
 
 
+_PLUGIN_TABLES = {
+    "records": {"records", "record_tags", "tags"},
+    "tasks": {"tasks"}, "problems": {"problems"}, "projects": {"projects", "milestones"},
+    "reports": {"report_metadata"}, "attachments": {"attachments"},
+    "knowledge": {"knowledge_articles", "knowledge_tags", "tags"},
+    "tags": {"tags"}, "wikilinks": {"wikilinks"},
+}
+_SEARCH_DOMAINS = {"records": "record", "tasks": "task", "knowledge": "knowledge",
+                   "problems": "problem", "reports": "report"}
+
+
+def _readable(permissions: frozenset[str], domain: str) -> bool:
+    return bool(permissions & {domain + ":read", domain + ":write"})
+
+
 class _PluginDatabaseProxy:
     """Permission-scoped database proxy preventing unprivileged raw writes."""
 
-    def __init__(self, db: Database, plugin_id: str, permissions: set[str]) -> None:
+    def __init__(self, db: Database, plugin_id: str, permissions: set[str] | frozenset[str]) -> None:
         self._db = db
         self._plugin_id = plugin_id
-        self._permissions = permissions
+        self._permissions = frozenset(permissions)
+        self._tables = frozenset(table for domain, tables in _PLUGIN_TABLES.items()
+                                 if _readable(self._permissions, domain) or _readable(self._permissions, "db")
+                                 for table in tables)
 
     @property
     def maintenance_gate(self) -> Any:
@@ -412,7 +434,7 @@ class _PluginDatabaseProxy:
         )
         if not has_read:
             raise AppError("E-1003", f"插件 {self._plugin_id} 未声明数据库读取权限", status_code=403)
-        with self._db.read_conn() as conn:
+        with self._db.read_conn(plugin_tables=self._tables) as conn:
             yield _ReadOnlyConnectionProxy(conn, self._plugin_id)
 
     @contextmanager
@@ -423,25 +445,55 @@ class _PluginDatabaseProxy:
                 f"插件 {self._plugin_id} 缺少 db:write 权限，禁止直接开启数据库写事务",
                 status_code=403,
             )
-        with self._db.transaction() as conn:
+        with self._db.transaction(plugin_tables=self._tables) as conn:
             yield _SafeWriteConnectionProxy(conn, self._plugin_id)
 
 
 class _PluginTagSDK:
     """Safe tag listing and merging SDK wrapper."""
 
-    def __init__(self, db: Database, settings: Settings) -> None:
+    def __init__(self, db: Database, settings: Settings, writable: bool) -> None:
         self._db = db
         self._settings = settings
+        self._writable = writable
 
     def list_tags(self) -> list[dict[str, Any]]:
         with self._db.read_conn() as conn:
             return TagRepo.list_tags(conn)
 
     def merge_tags(self, source_tag_id: int, target_tag_id: int) -> dict[str, Any]:
+        if not self._writable:
+            raise AppError("E-1003", "合并标签需要 tags:write 或 knowledge:write", status_code=403)
         from app.services.tag_service import TagService
         return TagService(self._db, self._settings).change(
             int(source_tag_id), delete=True, merge_into=int(target_tag_id))
+
+
+class _PublicTransport(httpx.HTTPTransport):
+    """Check the final URL on each hop. Never resolve a checked name again."""
+
+    def __init__(self) -> None:
+        # An IP can serve multiple TLS origins. Do not pool across host names.
+        super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        _PluginHttpSDK.check_origin(url)
+        try:
+            addresses = [info[4][0] for info in socket.getaddrinfo(
+                url.host, url.port or (443 if url.scheme == "https" else 80), type=socket.SOCK_STREAM
+            )]
+        except OSError as exc:
+            raise AppError("E-5002", "插件请求无法解析主机", status_code=502) from exc
+        if not addresses or any(_PluginHttpSDK._is_forbidden_ip(ip) for ip in addresses):
+            raise AppError("E-4003", "插件请求需要可验证的公网地址", status_code=403)
+        headers = request.headers.copy()
+        headers["Host"] = url.netloc.decode("ascii")
+        pinned = httpx.Request(
+            request.method, url.copy_with(host=addresses[0]), headers=headers, stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": url.raw_host.decode("ascii")},
+        )
+        return super().handle_request(pinned)
 
 
 class _PluginHttpSDK:
@@ -457,43 +509,37 @@ class _PluginHttpSDK:
         try:
             addr = ipaddress.ip_address(raw_ip.split("%")[0])
         except ValueError:
-            return False
-        return (
-            addr.is_loopback
-            or addr.is_private
-            or addr.is_link_local
-            or addr.is_multicast
-            or addr.is_reserved
-            or addr.is_unspecified
-        )
+            return True
+        return not addr.is_global or addr.is_multicast or addr.is_reserved or "%" in raw_ip
+
+    @classmethod
+    def check_origin(cls, url: httpx.URL) -> None:
+        host = url.host.lower().rstrip(".")
+        if url.scheme not in {"http", "https"} or not host or url.userinfo:
+            raise AppError("E-3001", "仅支持无内嵌凭据的 HTTP(S) 地址", status_code=400)
+        if host in cls._BLOCKED_HOSTS or host.endswith((".local", ".internal", ".localhost")):
+            raise AppError("E-4003", "出网安全策略禁止访问受限主机", status_code=403)
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return
+        if cls._is_forbidden_ip(host):
+            raise AppError("E-4003", "出网安全策略禁止访问非公网地址", status_code=403)
 
     def validate_url(self, url: str) -> str:
         clean = str(url or "").strip()
-        parsed = urllib.parse.urlparse(clean)
-        scheme = (parsed.scheme or "").lower()
-        host = (parsed.hostname or "").strip().lower()
-        if scheme not in {"http", "https"} or not host:
-            raise AppError("E-3001", "仅支持合法的 http/https 外网地址", status_code=400)
-        if host in self._BLOCKED_HOSTS or host.endswith((".local", ".internal", ".localhost")):
-            raise AppError("E-4003", f"出网安全策略禁止访问受限主机: {host}", status_code=403)
-        if self._is_forbidden_ip(host):
-            raise AppError("E-4003", f"出网安全策略禁止访问内网/保留地址: {host}", status_code=403)
         try:
-            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-            for info in infos:
-                ip_str = str(info[4][0])
-                if self._is_forbidden_ip(ip_str):
-                    raise AppError("E-4003", f"出网安全策略禁止解析到内网地址: {host}", status_code=403)
-        except AppError:
-            raise
-        except OSError:
-            # Offline/sandbox DNS failure is handled by caller HTTP attempt if reachable
-            pass
+            self.check_origin(httpx.URL(clean))
+        except httpx.InvalidURL as exc:
+            raise AppError("E-3001", "无效请求地址", status_code=400) from exc
         return clean
+
+    def client(self, *, timeout: float = 15.0) -> httpx.Client:
+        return httpx.Client(timeout=timeout, transport=_PublicTransport(), trust_env=False, follow_redirects=False)
 
     def request(self, method: str, url: str, *, timeout: float = 15.0, **kwargs: Any) -> httpx.Response:
         safe_url = self.validate_url(url)
-        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        with self.client(timeout=timeout) as client:
             return client.request(method.upper(), safe_url, **kwargs)
 
     def get(self, url: str, *, timeout: float = 15.0, **kwargs: Any) -> httpx.Response:
@@ -696,7 +742,7 @@ class PluginContext:
         self._manager = manager
         self._raw_db = manager.db
         self.settings = manager.settings
-        self.permissions: set[str] = {str(p) for p in (manifest.get("permissions") or [])}
+        self._permissions = frozenset(str(p) for p in manifest.get("permissions") or [])
         self.config = PluginConfigStore(
             manager.db,
             manager.settings,
@@ -711,6 +757,14 @@ class PluginContext:
         target = self.settings.data_path / "plugins" / self.plugin_id
         target.mkdir(parents=True, exist_ok=True)
         return target
+
+    @property
+    def permissions(self) -> frozenset[str]:
+        return self._permissions
+
+    def _search_types(self) -> set[str]:
+        return {kind for domain, kind in _SEARCH_DOMAINS.items()
+                if "search:read" in self.permissions or _readable(self.permissions, domain)}
 
     def _require_any_perm(self, allowed: set[str], domain: str) -> None:
         if not (allowed & self.permissions):
@@ -768,17 +822,17 @@ class PluginContext:
             {"search:read", "records:read", "knowledge:read", "tasks:read", "problems:read", "reports:read"},
             "search/read",
         )
-        return _PluginSearchSDK(self._raw_db)
+        return _PluginSearchSDK(self._raw_db, self._search_types())
 
     @property
     def rag(self) -> _PluginRagSDK:
         self._require_any_perm({"llm:invoke"}, "llm:invoke")
         self._require_any_perm({"knowledge:read", "records:read", "knowledge:write", "records:write"}, "knowledge/records:read")
-        return _PluginRagSDK(self._raw_db, self.settings)
+        return _PluginRagSDK(self._raw_db, self.settings, self._search_types())
 
     @property
     def notify(self) -> _PluginNotifySDK:
-        self._require_any_perm({"notifications:send", "network:outbound"}, "notifications:send")
+        self._require_any_perm({"notifications:send"}, "notifications:send")
         return _PluginNotifySDK(self._raw_db, self.settings)
 
     @property
@@ -787,7 +841,7 @@ class PluginContext:
             {"knowledge:read", "knowledge:write", "records:read", "records:write", "tags:read", "tags:write"},
             "tags",
         )
-        return _PluginTagSDK(self._raw_db, self.settings)
+        return _PluginTagSDK(self._raw_db, self.settings, bool(self.permissions & {"tags:write", "knowledge:write"}))
 
     @property
     def http(self) -> _PluginHttpSDK:

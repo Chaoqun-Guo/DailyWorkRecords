@@ -191,8 +191,10 @@ export async function renderApps(container) {
 
     const searchInp = container.querySelector("#apps-search-q");
     if (searchInp) {
-      searchInp.oninput = () => {
-        const pos = searchInp.selectionStart || searchInp.value.length;
+      searchInp.oncompositionend = () => searchInp.oninput();
+      searchInp.oninput = (event) => {
+        if (event?.isComposing || !searchInp.isConnected) return;
+        const pos = searchInp.selectionStart ?? searchInp.value.length;
         searchQ = searchInp.value.trim();
         draw();
         const nextInp = container.querySelector("#apps-search-q");

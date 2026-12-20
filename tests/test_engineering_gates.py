@@ -250,3 +250,49 @@ def test_project_manual_filenames():
     for name in ("手册", "user-guide", "User_Guide", "DOC__NAME"):
         with pytest.raises(ValueError, match="manual filename"):
             check([f"docs/{name}.md"])
+
+
+def test_release_images_and_constraints_match():
+    root = Path(__file__).resolve().parents[1]
+    backend = (root / "backend/Dockerfile").read_text()
+    sync = (root / "docker/sync.Dockerfile").read_text().splitlines()[0].split()[1]
+    assert "@sha256:" in sync and "@sha256:" in backend.splitlines()[0]
+    assert sync in (root / "docker-compose.yml").read_text()
+    assert sync in (root / "scripts/check_webdav.py").read_text()
+    assert "-c constraints.txt" in backend
+    from packaging.requirements import Requirement
+    pins = {}
+    for line in (root / "backend/constraints.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, version = line.split("==")
+            assert name.lower() not in pins
+            pins[name.lower()] = version
+    for line in (root / "backend/requirements.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            req = Requirement(line)
+            assert pins[req.name.lower()] in req.specifier
+
+
+def test_release_group_requires_membership_and_exact_scope():
+    ck = load("checkpoint")
+    row = ["T-3"] + [""] * 14 + ["release"]
+    assert ck["command"](row, ["T-2", "T-3"]).endswith("release --task T-2 --task T-3")
+    for invalid in ([], ["T-2"], ["T-3", "T-3"], ["T-3", "bad"]):
+        with pytest.raises(ValueError):
+            ck["command"](row, invalid)
+    row[15] = "test"
+    with pytest.raises(ValueError):
+        ck["command"](row, ["T-2", "T-3"])
+
+
+def test_collection_requires_known_layers(request):
+    from types import SimpleNamespace
+    from tests.conftest import TEST_LAYERS, pytest_collection_modifyitems
+
+    assert all(any(m.name in TEST_LAYERS for m in item.iter_markers()) for item in request.session.items)
+    new = SimpleNamespace(fspath="test_unassigned.py", nodeid="unassigned",
+                          iter_markers=lambda: iter([pytest.mark.asyncio.mark]))
+    with pytest.raises(pytest.UsageError, match="Missing DWR test layer"):
+        pytest_collection_modifyitems([new])
+    new.iter_markers = lambda: iter([pytest.mark.unit.mark])
+    pytest_collection_modifyitems([new])

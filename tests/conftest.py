@@ -62,6 +62,10 @@ def auth_headers(client: TestClient) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+TEST_LAYERS = {"unit", "api", "integration", "smoke", "regression", "system", "e2e"}
+
+
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Assign pyramid layer markers across existing test modules without altering signatures."""
     file_markers = {
@@ -95,8 +99,37 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         "test_new_plugins_suite.py": ("unit", "api", "integration", "smoke"),
         "test_phase1_last_mile.py": ("unit", "api", "integration", "smoke"),
         "test_phase2_ecosystem_plugins.py": ("unit", "api", "integration", "smoke"),
+        "test_attachment_tx.py": ("integration", "regression"),
+        "test_backlog_integrity.py": ("api", "integration", "regression"),
+        "test_batch5_plugins.py": ("api", "integration", "regression"),
+        "test_business_loops.py": ("integration", "regression"),
+        "test_consistency_and_init_trash.py": ("integration", "regression"),
+        "test_cross_process_maintenance_gate.py": ("integration", "regression"),
+        "test_daily_hotspots.py": ("api", "integration", "regression"),
+        "test_engineering_gates.py": ("unit", "regression"),
+        "test_import_recovery_browser.py": ("integration", "regression"),
+        "test_job_tracker_and_plugin_order.py": ("api", "integration", "regression"),
+        "test_live_safety.py": ("unit", "regression"),
+        "test_mixed_recovery.py": ("integration", "regression"),
+        "test_notifications_reliability.py": ("integration", "regression"),
+        "test_pdf_and_image_plugins.py": ("api", "integration", "regression"),
+        "test_pdf_toolkit_browser.py": ("integration", "regression"),
+        "test_phase1_multimodal_plugins.py": ("api", "integration", "regression"),
+        "test_phase2_workflow_plugins.py": ("api", "integration", "regression"),
+        "test_phase3_ecosystem_plugins.py": ("api", "integration", "regression"),
+        "test_phase4_platform_upgrades.py": ("api", "integration", "regression"),
+        "test_plugin_crud_batch_filter_upgrades.py": ("integration", "regression"),
+        "test_plugin_sdk_integration.py": ("integration", "regression"),
+        "test_plugin_zip_tx.py": ("integration", "regression"),
+        "test_shares_manage.py": ("api", "integration", "regression"),
+        "test_sidebar_plugin_management.py": ("integration", "regression"),
+        "test_sqlite_connection_lifecycle.py": ("integration", "regression"),
+        "test_system_init.py": ("api", "integration", "regression"),
+        "test_zip_import_tx_and_recovery.py": ("integration", "regression"),
     }
     for item in items:
         filename = Path(str(item.fspath)).name
         for mark_name in file_markers.get(filename, ()):
             item.add_marker(getattr(pytest.mark, mark_name))
+        if not any(mark.name in TEST_LAYERS for mark in item.iter_markers()):
+            raise pytest.UsageError(f"Missing DWR test layer: {item.nodeid}")

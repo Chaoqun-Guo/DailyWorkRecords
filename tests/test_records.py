@@ -187,3 +187,22 @@ def test_record_manual_link_and_unlink(
     rec_after = client.get(f"/api/v1/records/{rec_id}", headers=auth_headers).json()["data"]
     assert rec_after["outgoing_links"] == []
     assert "[[记录关联目标知识]]" not in rec_after["content"]
+
+
+def test_inbox_classification_preserves_omissions_and_rejects_replay(client, auth_headers):
+    client.headers.update(auth_headers)
+    project = client.post("/api/v1/projects", json={"name": "Inbox project"}).json()["data"]
+    row = client.post("/api/v1/records", json={
+        "title": "Draft", "status": "inbox", "tags": ["retained"], "project_id": project["id"]
+    }).json()["data"]
+    url = "/api/v1/records/" + row["id"]
+    client.post("/api/v1/records/batch", json={
+        "action": "add_tags", "ids": [row["id"]], "payload": {"tags": ["extra"]}
+    }).raise_for_status()
+    assert client.get(url).json()["data"]["status"] == "inbox"
+    client.post(url + "/classify", json={"project_id": None, "type": "meeting"}).raise_for_status()
+    saved = client.get(url).json()["data"]
+    assert not saved["project_id"] and set(saved["tags"]) == {"retained", "extra"}
+    assert saved["type"] == "meeting" and saved["status"] == "organized"
+    assert client.post(url + "/classify", json={"title": "late"}).status_code == 409
+    assert client.get(url).json()["data"]["title"] == "Draft"

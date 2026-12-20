@@ -10,6 +10,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.file_batch import mutation
 from app.repositories.knowledge_repo import KnowledgeRepo
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
@@ -24,7 +25,6 @@ from app.schemas.project import (
     ProjectSummaryCreate,
     ProjectUpdate,
 )
-from app.utils.file_utils import atomic_write_text, safe_join
 from app.utils.time_utils import now_iso
 
 # Internal aggregate queries use SQLite LIMIT -1 to include every page.
@@ -58,7 +58,7 @@ class ProjectService:
             "archived_at": row.get("archived_at") or "",
         }
 
-    def _write_milestones_file(self, slug: str, milestones: list[dict[str, Any]]) -> None:
+    def _write_milestones_file(self, batch, slug: str, milestones: list[dict[str, Any]]) -> None:
         lines = ["# 项目里程碑\n"]
         for m in milestones:
             mark = "x" if m["status"] == "completed" else " "
@@ -71,38 +71,40 @@ class ProjectService:
             )
             if m.get("description"):
                 lines.append(f"  - {m['description']}")
-        target = safe_join(self.settings.root_path, "projects", slug, "milestones.md")
-        atomic_write_text(target, "\n".join(lines) + "\n")
+        batch.put(f"projects/{slug}/milestones.md", ("\n".join(lines) + "\n").encode())
 
     def create_project(self, req: ProjectCreate) -> dict[str, Any]:
-        proj_id = str(uuid.uuid4())
-        slug = (req.slug or _slugify(req.name)).strip().lower()
-        if not re.match(r"^[a-z0-9][a-z0-9\-_]*$", slug):
-            slug = _slugify(slug)
+        with mutation(self, "project.create_project") as batch:
+            proj_id = str(uuid.uuid4())
+            slug = (req.slug or _slugify(req.name)).strip().lower()
+            if not re.match(r"^[a-z0-9][a-z0-9\-_]*$", slug):
+                slug = _slugify(slug)
 
-        with self.db.read_conn() as conn:
-            if ProjectRepo.get_by_slug(conn, slug):
-                raise AppError("E-2002", f"项目 slug '{slug}' 已存在", status_code=409)
+            with self.db.read_conn() as conn:
+                if ProjectRepo.get_by_slug(conn, slug):
+                    raise AppError("E-2002", f"项目 slug '{slug}' 已存在", status_code=409)
 
-        ts = now_iso(self.settings.tz)
-        file_path = f"projects/{slug}/README.md"
-        row = {
-            "id": proj_id,
-            "name": req.name.strip(),
-            "slug": slug,
-            "description": req.description,
-            "status": req.status,
-            "created_at": ts,
-            "updated_at": ts,
-            "archived_at": ts if req.status == "archived" else None,
-            "file_path": file_path,
-        }
-        body = req.content or f"## 项目背景与目标\n\n{req.description}".strip()
-        self.md.write_entity(file_path, self._frontmatter(row), body)
-        with self.db.transaction() as conn:
-            ProjectRepo.insert(conn, row)
-        logger.info("Project created", extra={"data": {"project_id": proj_id, "slug": slug}})
-        return self.get_project(proj_id)
+            ts = now_iso(self.settings.tz)
+            file_path = f"projects/{slug}/README.md"
+            row = {
+                "id": proj_id,
+                "name": req.name.strip(),
+                "slug": slug,
+                "description": req.description,
+                "status": req.status,
+                "created_at": ts,
+                "updated_at": ts,
+                "archived_at": ts if req.status == "archived" else None,
+                "file_path": file_path,
+            }
+            body = req.content or f"## 项目背景与目标\n\n{req.description}".strip()
+            if batch.target(file_path).exists():
+                raise AppError("E-4007", "项目文件已存在，请改用其他标识", status_code=409)
+            batch.entity(file_path, self._frontmatter(row), body)
+            with batch.transaction() as conn:
+                ProjectRepo.insert(conn, row)
+            logger.info("Project created", extra={"data": {"project_id": proj_id, "slug": slug}})
+            return self.get_project(proj_id)
 
     def list_projects(self, status: str | None = None, sort: str = "-updated_at") -> list[dict[str, Any]]:
         with self.db.read_conn() as conn:
@@ -132,33 +134,34 @@ class ProjectService:
         }
 
     def update_project(self, project_id: str, req: ProjectUpdate) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            existing = ProjectRepo.get_by_id(conn, project_id)
-        if not existing:
-            raise AppError("E-2001", "项目不存在", status_code=404, detail=project_id)
-        _, old_body = self.md.read_entity(existing["file_path"])
-        ts = now_iso(self.settings.tz)
+        with mutation(self, "project.update_project") as batch:
+            with self.db.read_conn() as conn:
+                existing = ProjectRepo.get_by_id(conn, project_id)
+            if not existing:
+                raise AppError("E-2001", "项目不存在", status_code=404, detail=project_id)
+            _, old_body = self.md.read_entity(existing["file_path"])
+            ts = now_iso(self.settings.tz)
 
-        new_status = req.status if req.status is not None else existing["status"]
-        archived_at = existing.get("archived_at")
-        if new_status == "archived" and existing["status"] != "archived":
-            archived_at = ts
-        elif new_status != "archived":
-            archived_at = None
+            new_status = req.status if req.status is not None else existing["status"]
+            archived_at = existing.get("archived_at")
+            if new_status == "archived" and existing["status"] != "archived":
+                archived_at = ts
+            elif new_status != "archived":
+                archived_at = None
 
-        updated = {
-            **existing,
-            "name": req.name.strip() if req.name is not None else existing["name"],
-            "description": req.description if req.description is not None else existing["description"],
-            "status": new_status,
-            "updated_at": ts,
-            "archived_at": archived_at,
-        }
-        new_body = req.content if req.content is not None else old_body
-        self.md.write_entity(existing["file_path"], self._frontmatter(updated), new_body)
-        with self.db.transaction() as conn:
-            ProjectRepo.update(conn, project_id, updated)
-        return self.get_project(project_id)
+            updated = {
+                **existing,
+                "name": req.name.strip() if req.name is not None else existing["name"],
+                "description": req.description if req.description is not None else existing["description"],
+                "status": new_status,
+                "updated_at": ts,
+                "archived_at": archived_at,
+            }
+            new_body = req.content if req.content is not None else old_body
+            batch.entity(existing["file_path"], self._frontmatter(updated), new_body)
+            with batch.transaction() as conn:
+                ProjectRepo.update(conn, project_id, updated)
+            return self.get_project(project_id)
 
     def archive_project(self, project_id: str) -> dict[str, Any]:
         return self.update_project(project_id, ProjectUpdate(status="archived"))
@@ -266,81 +269,84 @@ class ProjectService:
         }
 
     def add_milestone(self, project_id: str, req: MilestoneCreate) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            proj = ProjectRepo.get_by_id(conn, project_id)
-            if not proj:
-                raise AppError("E-2001", "项目不存在", status_code=404)
-            resolved = self._resolve_milestone_source(conn, project_id, proj, req)
-        ts = now_iso(self.settings.tz)
-        mid = str(uuid.uuid4())
-        row = {
-            "id": mid,
-            "project_id": project_id,
-            **resolved,
-            "completed_at": ts if resolved["status"] == "completed" else None,
-            "created_at": ts,
-            "updated_at": ts,
-        }
-        with self.db.transaction() as conn:
-            ProjectRepo.insert_milestone(conn, row)
-            all_ms = ProjectRepo.list_milestones(conn, project_id)
-        self._write_milestones_file(proj["slug"], all_ms)
-        return row
+        with mutation(self, "project.add_milestone") as batch:
+            with self.db.read_conn() as conn:
+                proj = ProjectRepo.get_by_id(conn, project_id)
+                if not proj:
+                    raise AppError("E-2001", "项目不存在", status_code=404)
+                resolved = self._resolve_milestone_source(conn, project_id, proj, req)
+            ts = now_iso(self.settings.tz)
+            mid = str(uuid.uuid4())
+            row = {
+                "id": mid,
+                "project_id": project_id,
+                **resolved,
+                "completed_at": ts if resolved["status"] == "completed" else None,
+                "created_at": ts,
+                "updated_at": ts,
+            }
+            with batch.transaction() as conn:
+                ProjectRepo.insert_milestone(conn, row)
+                all_ms = ProjectRepo.list_milestones(conn, project_id)
+                self._write_milestones_file(batch, proj["slug"], all_ms)
+            return row
 
     def update_milestone(self, project_id: str, milestone_id: str, req: MilestoneUpdate) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            proj = ProjectRepo.get_by_id(conn, project_id)
-            if not proj:
-                raise AppError("E-2001", "项目不存在", status_code=404)
-            ms_row = conn.execute(
-                "SELECT * FROM milestones WHERE id = ? AND project_id = ?",
-                (milestone_id, project_id),
-            ).fetchone()
-        if not ms_row:
-            raise AppError("E-2001", "里程碑不存在", status_code=404)
+        with mutation(self, "project.update_milestone") as batch:
+            with self.db.read_conn() as conn:
+                proj = ProjectRepo.get_by_id(conn, project_id)
+                if not proj:
+                    raise AppError("E-2001", "项目不存在", status_code=404)
+                ms_row = conn.execute(
+                    "SELECT * FROM milestones WHERE id = ? AND project_id = ?",
+                    (milestone_id, project_id),
+                ).fetchone()
+            if not ms_row:
+                raise AppError("E-2001", "里程碑不存在", status_code=404)
 
-        existing = dict(ms_row)
-        ts = now_iso(self.settings.tz)
-        new_status = req.status if req.status is not None else existing["status"]
-        completed_at = existing["completed_at"]
-        if new_status == "completed" and existing["status"] != "completed":
-            completed_at = ts
-        elif new_status != "completed":
-            completed_at = None
+            existing = dict(ms_row)
+            ts = now_iso(self.settings.tz)
+            new_status = req.status if req.status is not None else existing["status"]
+            completed_at = existing["completed_at"]
+            if new_status == "completed" and existing["status"] != "completed":
+                completed_at = ts
+            elif new_status != "completed":
+                completed_at = None
 
-        updated = {
-            **existing,
-            "title": req.title.strip() if req.title is not None else existing["title"],
-            "description": req.description if req.description is not None else existing["description"],
-            "target_date": req.target_date if req.target_date is not None else existing["target_date"],
-            "status": new_status,
-            "completed_at": completed_at,
-            "updated_at": ts,
-        }
-        with self.db.transaction() as conn:
-            ProjectRepo.update_milestone(conn, milestone_id, updated)
-            all_ms = ProjectRepo.list_milestones(conn, project_id)
-        self._write_milestones_file(proj["slug"], all_ms)
-        return updated
+            updated = {
+                **existing,
+                "title": req.title.strip() if req.title is not None else existing["title"],
+                "description": req.description if req.description is not None else existing["description"],
+                "target_date": req.target_date if req.target_date is not None else existing["target_date"],
+                "status": new_status,
+                "completed_at": completed_at,
+                "updated_at": ts,
+            }
+            with batch.transaction() as conn:
+                ProjectRepo.update_milestone(conn, milestone_id, updated)
+                all_ms = ProjectRepo.list_milestones(conn, project_id)
+                self._write_milestones_file(batch, proj["slug"], all_ms)
+            return updated
 
     def delete_milestone(self, project_id: str, milestone_id: str) -> dict[str, Any]:
         """Delete a milestone from SQLite and rewrite the project milestones.md file."""
-        with self.db.read_conn() as conn:
-            proj = ProjectRepo.get_by_id(conn, project_id)
-            if not proj:
-                raise AppError("E-2001", "项目不存在", status_code=404)
-            ms_row = conn.execute(
-                "SELECT id FROM milestones WHERE id = ? AND project_id = ?",
-                (milestone_id, project_id),
-            ).fetchone()
-        if not ms_row:
-            raise AppError("E-2001", "里程碑不存在", status_code=404)
+        with mutation(self, "project.delete_milestone") as batch:
+            with self.db.read_conn() as conn:
+                proj = ProjectRepo.get_by_id(conn, project_id)
+                if not proj:
+                    raise AppError("E-2001", "项目不存在", status_code=404)
+                ms_row = conn.execute(
+                    "SELECT id FROM milestones WHERE id = ? AND project_id = ?",
+                    (milestone_id, project_id),
+                ).fetchone()
+            if not ms_row:
+                raise AppError("E-2001", "里程碑不存在", status_code=404)
 
-        with self.db.transaction() as conn:
-            ProjectRepo.delete_milestone(conn, project_id, milestone_id)
-            all_ms = ProjectRepo.list_milestones(conn, project_id)
-        self._write_milestones_file(proj["slug"], all_ms)
-        return {"id": milestone_id, "deleted": True}
+            with batch.transaction() as conn:
+                ProjectRepo.delete_milestone(conn, project_id, milestone_id)
+                all_ms = ProjectRepo.list_milestones(conn, project_id)
+                self._write_milestones_file(batch, proj["slug"], all_ms)
+            return {"id": milestone_id, "deleted": True}
 
     def get_timeline(self, project_id: str) -> list[dict[str, Any]]:
         with self.db.read_conn() as conn:

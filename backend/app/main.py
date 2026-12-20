@@ -264,6 +264,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.maintenance_gate = db.maintenance_gate
     app.state.plugin_manager = plugin_manager
+    app.state.share_verifications = shares.ShareVerificationWindow()
     app.add_middleware(PluginRuntimeGuard, manager=plugin_manager)
     app.state.started_at = time.monotonic()
 

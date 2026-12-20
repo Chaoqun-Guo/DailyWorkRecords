@@ -7,6 +7,8 @@
   "author": "local",
   "default_enabled": true,
   "permissions": [
+    "projects:read",
+    "wikilinks:read",
     "knowledge:read",
     "knowledge:write",
     "records:read",

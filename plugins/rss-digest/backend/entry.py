@@ -136,6 +136,7 @@ def validate_public_http_url(raw_url: str) -> str:
 
 
 def fetch_feed_xml_safely(
+    ctx: PluginContext,
     raw_url: str,
     *,
     timeout: float = FETCH_TIMEOUT,
@@ -150,7 +151,7 @@ def fetch_feed_xml_safely(
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    with httpx.Client(follow_redirects=False, timeout=max(5.0, float(timeout))) as client:
+    with ctx.http.client(timeout=max(5.0, float(timeout))) as client:
         for _hop in range(MAX_REDIRECTS + 1):
             try:
                 with client.stream("GET", current_url, headers=headers) as resp:
@@ -450,7 +451,7 @@ def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> d
         feed_url = str(feed["url"])
         feed["last_fetched_at"] = ts
         try:
-            xml_text, final_url = fetch_feed_xml_safely(
+            xml_text, final_url = fetch_feed_xml_safely(ctx,
                 feed_url,
                 timeout=timeout_sec,
                 max_bytes=max_fetch_bytes,

@@ -132,7 +132,7 @@ def _call_vision_ocr(
         payload["max_tokens"] = ocr_vis_tok
 
     try:
-        with httpx.Client(follow_redirects=False, timeout=VISION_TIMEOUT) as client:
+        with ctx.http.client(timeout=VISION_TIMEOUT) as client:
             resp = client.post(
                 endpoint,
                 headers={

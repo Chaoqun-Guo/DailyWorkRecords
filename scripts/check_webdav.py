@@ -122,7 +122,7 @@ def main(host):
     if not host.startswith("unix://") or os.getenv("WORKLOG_ENV") != "test" or not __debug__:
         raise SystemExit("Run quality.py webdav with local Docker and assertions enabled")
     docker = ["docker", "--host", host]
-    image = subprocess.check_output([*docker, "image", "inspect", "rclone/rclone:latest",
+    image = subprocess.check_output([*docker, "image", "inspect", "rclone/rclone@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466",
                                      "--format", "{{.Id}}"], text=True).strip()
     command = [*docker, "run", "--pull=never", "--rm", "-i", "--network=none", "--read-only",
                "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",

@@ -12,7 +12,6 @@ import wave
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 from fastapi import File, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -333,6 +332,7 @@ def _llm_or_local_refine(ctx: PluginContext, title: str, transcript: str) -> dic
 
 
 def _call_whisper_api(
+    ctx: PluginContext,
     url_base: str,
     api_key: str,
     model: str,
@@ -349,14 +349,14 @@ def _call_whisper_api(
     if language and language != "auto":
         form_data["language"] = language
 
-    resp = httpx.post(
+    resp = ctx.http.post(
         endpoint,
         headers=headers,
         data=form_data,
         files={"file": (filename, audio_bytes, mime)},
         timeout=60.0,
     )
-    if resp.status_code >= 400:
+    if not 200 <= resp.status_code < 300:
         raise AppError("E-5002", f"语音识别接口返回错误 ({resp.status_code})", status_code=502, detail=resp.text[:300])
 
     try:
@@ -565,7 +565,7 @@ def register(ctx: PluginContext) -> None:
         duration_sec = float(wav_info["duration_seconds"] or 0.0)
 
         if validated_stt_url:
-            whisper_res = _call_whisper_api(
+            whisper_res = _call_whisper_api(ctx,
                 validated_stt_url,
                 stt_key,
                 stt_model,

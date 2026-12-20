@@ -992,7 +992,7 @@ class Database(metaclass=_DatabaseRegistry):
         self.assert_drained()
         return {"drained": True, **stats}
 
-    def connect(self, *, purpose: str = "general") -> _ManagedConnectionProxy:
+    def connect(self, *, purpose: str = "general", plugin_tables: frozenset[str] | None = None) -> _ManagedConnectionProxy:
         with self._registry_cond:
             self._assert_barrier_locked(f"新建数据库连接 ({purpose})")
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1021,6 +1021,21 @@ class Database(metaclass=_DatabaseRegistry):
                 raw_conn.row_factory = sqlite3.Row
                 raw_conn.execute("PRAGMA foreign_keys = ON;")
                 raw_conn.execute("PRAGMA busy_timeout = 5000;")
+                if plugin_tables is not None:
+                    # Install before exposing the handle, including cursors and nested queries.
+                    def authorize(action, table, column, schema, source):
+                        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
+                            return sqlite3.SQLITE_OK
+                        if action == sqlite3.SQLITE_TRANSACTION and not read_only:
+                            return sqlite3.SQLITE_OK
+                        if action == sqlite3.SQLITE_READ or (not read_only and action in (
+                            sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_UPDATE
+                        )):
+                            if table in plugin_tables and schema in (None, "main"):
+                                return sqlite3.SQLITE_OK
+                        return sqlite3.SQLITE_DENY
+
+                    raw_conn.set_authorizer(authorize)
             except Exception:
                 raw_conn.close()
                 if lock:
@@ -1098,18 +1113,18 @@ class Database(metaclass=_DatabaseRegistry):
                 conn.executescript(SCHEMA_SQL)
 
     @contextmanager
-    def read_conn(self) -> Iterator[_ManagedConnectionProxy]:
-        conn = self.connect(purpose="read_conn")
+    def read_conn(self, *, plugin_tables: frozenset[str] | None = None) -> Iterator[_ManagedConnectionProxy]:
+        conn = self.connect(purpose="read_conn", plugin_tables=plugin_tables)
         try:
             yield conn
         finally:
             conn.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[_ManagedConnectionProxy]:
+    def transaction(self, *, plugin_tables: frozenset[str] | None = None) -> Iterator[_ManagedConnectionProxy]:
         with self.maintenance_gate.writer_guard("db.transaction"):
             with self.write_lock:
-                conn = self.connect(purpose="transaction")
+                conn = self.connect(purpose="transaction", plugin_tables=plugin_tables)
                 try:
                     conn.execute("BEGIN IMMEDIATE")
                     yield conn

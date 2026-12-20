@@ -56,6 +56,10 @@ sequenceDiagram
 
 [RecordService](../backend/app/services/record_service.py) 生成 UUID，将业务日期与创建时间分开。显式 status 优先，否则按 source 或 type 判断收件箱。标题、归属、时间等元数据与正文一同序列化，正文中的标签、附件引用和双链参与索引。更新时同时核对路径迁移、版本与旧引用释放。
 
+项目、任务、问题和知识写入、里程碑文本、报告及历史版本沿用文件撤销日志。新关联在 SQLite 写事务内校验，保留未变的历史关联。回收站恢复记录、问题和知识时重算正文双链。任务不属于 wikilinks 表支持的来源类型。知识标题或正文改变会把旧值存到 versions 下，由 record_versions 按 knowledge 关联。
+
+清理失效 API 令牌时，TokenRepo 只选取已撤销或已过期的 ID，在路由开启的同一写事务内用 executemany 复用单参数删除语句，失败整批回滚。操作不会自动触发。
+
 [FileBatch](../backend/app/services/file_batch.py) 记录修改前后摘要和事务号。恢复时对照 `data/logs/files-pending.json`、`data/file_undo` 与 app_config 的提交凭据，决定核验提交结果或撤销。文件已被并发修改时拒绝覆盖，无法证明一致时冻结。附件、内容导入、插件安装各有不同日志与补偿逻辑，不能期待 SQL 回滚自动撤销任意磁盘写入。
 
 ## 数据模型与权威来源
@@ -95,7 +99,7 @@ erDiagram
 
 ### 从搜索词到结果列表
 
-[SearchService](../backend/app/services/search_service.py) 按 types、tags、项目与时间组织过滤。fts 模式由 SQL 在标题与索引列上做 LIKE，按更新时间、类型和 ID 稳定排序后分页。记录按业务日，报告按报告日，任务、问题和知识按创建日筛选。[本地向量服务](../backend/app/services/vector_search_service.py) 将内容分词，对记录和知识各取最近 400 项、任务和问题各 300 项、报告 200 项，按 TF-IDF 相似度选取前 100 项。全文低分时对包含全部查询词的段落按相同 IDF 复核。hybrid 按实体类型与 ID 合并两个序列，使用加权倒数排名融合，再按分值、更新时间排序和分页。总数反映候选集，不能用于整库盘点。索引重建期间服务拒绝查询。问答入口另在 knowledge/rag-ask，需要区分检索材料和模型生成内容。
+[SearchService](../backend/app/services/search_service.py) 按 types、tags、项目与时间组织过滤。fts 模式由 SQL 在标题与索引列上做 LIKE，转义通配符后在同一读快照内计数，UNION ALL 按更新时间、类型和 ID 倒序分页，仅为当前页构造摘要。混合排序和 RAG 仍取完整的关键词候选。记录按业务日，报告按报告日，任务、问题和知识按创建日筛选。[本地向量服务](../backend/app/services/vector_search_service.py) 将内容分词，对记录和知识各取最近 400 项、任务和问题各 300 项、报告 200 项，按 TF-IDF 相似度选取前 100 项。全文低分时对包含全部查询词的段落按相同 IDF 复核。hybrid 按实体类型与 ID 合并两个序列，使用加权倒数排名融合，再按分值、更新时间排序和分页。总数反映候选集，不能用于整库盘点。索引重建期间服务拒绝查询。问答入口另在 knowledge/rag-ask，需要区分检索材料和模型生成内容。
 
 ### 跨模块写入和回读
 
@@ -136,6 +140,7 @@ erDiagram
 ## 身份、同步与故障边界
 
 - [auth.py](../backend/app/auth.py) 初始化管理员验证信息，JWT 使用 HS256 和版本检查，有效期七天。改密后检查旧会话失效。外部 Token 按摘要、有效期和作用域检查，受限入口也可接受管理员 JWT 的完整权限，采集令牌不能反向访问管理员接口。分享口令仅适用于指定分享。
+- 插件连接在交付代理前安装 SQLite authorizer，按业务表白名单限制查询及写入。检索与 RAG 限定声明域。插件外呼经 SDK 在传输时核验所有解析地址，连接已核验 IP 并保留主机名及 TLS SNI。插件仍在同进程内运行，只安装可信代码。
 - [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](PLUGIN_SDK.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
 - [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。手动拉取先 GET remote-preview，再由用户输入 PULL。POST pull-merge 必须带 confirm_text，确认仅表示同意本次操作，不锁定预览快照。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
 - 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](OPERATIONS.md)。

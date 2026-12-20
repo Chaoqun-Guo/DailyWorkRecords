@@ -9,14 +9,28 @@ export const store = {
   syncStatus: null,
 };
 
+async function allChoices(path) {
+  const first = await api.get(`${path}?page_size=100`);
+  const items = first.items || [];
+  for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
+    const next = await api.get(`${path}?page_size=100&page=${page}`);
+    items.push(...next.items);
+  }
+  return { items };
+}
+
+let lookupGeneration = 0;
+
 export async function refreshLookups() {
+  const generation = ++lookupGeneration;
   try {
     const [projRes, tagRes, taskRes, probRes] = await Promise.all([
       api.get("/projects"),
       api.get("/knowledge/tags"),
-      api.get("/tasks?page_size=100"),
-      api.get("/problems?page_size=100"),
+      allChoices("/tasks"),
+      allChoices("/problems"),
     ]);
+    if (generation !== lookupGeneration) return;
     store.projects = projRes.items || [];
     store.tags = tagRes.items || [];
     store.tasks = taskRes.items || [];

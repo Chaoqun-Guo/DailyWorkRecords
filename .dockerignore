@@ -1,6 +1,7 @@
 # Both builds use the repository root. Only expose the COPY inputs.
 **
 !backend/requirements.txt
+!backend/constraints.txt
 !backend/app/**/*.py
 !frontend/**/*.css
 !frontend/**/*.js

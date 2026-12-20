@@ -277,3 +277,60 @@ def test_plugin_db_proxy_tags_sdk_and_http_ssrf_guard(tmp_path: Path, client: Te
         with pytest.raises(AppError) as exc_ssrf:
             net_ctx.http.validate_url(blocked)
         assert exc_ssrf.value.status_code in (400, 403)
+
+
+def test_plugin_domain_boundaries(tmp_path, client):
+    import sqlite3
+
+    def context(*permissions):
+        return PluginContext("limited", tmp_path, {"id": "limited", "permissions": permissions},
+                             client.app.state.plugin_manager)
+
+    reader = context("records:read")
+    with reader.db.read_conn() as conn:
+        assert conn.execute("SELECT count(*) FROM records").fetchone()[0] == 0
+        for table in ("app_config", "api_tokens", "share_links", "tasks", "record_versions"):
+            with pytest.raises(sqlite3.DatabaseError) as denied:
+                conn.cursor().execute(f"SELECT COUNT(*) FROM {table}")
+            assert denied.value.sqlite_errorcode == sqlite3.SQLITE_AUTH
+    with context("db:write").db.transaction() as conn:
+        with pytest.raises(sqlite3.DatabaseError) as denied:
+            conn.execute("SELECT count(*) FROM app_config")
+        assert denied.value.sqlite_errorcode == sqlite3.SQLITE_AUTH
+    with pytest.raises(AppError) as denied:
+        reader.tags.merge_tags(1, 2)
+    assert denied.value.status_code == 403
+    with pytest.raises(AppError) as denied:
+        reader.search.search("test", types=["task"])
+    assert denied.value.status_code == 403
+    with pytest.raises(AppError):
+        _ = context("network:outbound").notify
+
+
+def test_plugin_network_policy(tmp_path, client, monkeypatch):
+    import socket
+    import httpx
+
+    ctx = PluginContext("net", tmp_path, {"permissions": ["network:outbound"]},
+                        client.app.state.plugin_manager)
+    answers = ["93.184.216.34", "127.0.0.1"]
+    def lookup(*args, **kw):
+        return [(2, 1, 6, "", (ip, 443)) for ip in answers]
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    sent = []
+    def transport(self, request):
+        sent.append((request.url.host, request.headers["host"], request.extensions["sni_hostname"]))
+        return httpx.Response(302, headers={"location": "https://other.invalid/"})
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", transport)
+    for url in ["https://mixed.invalid/", "https://user:pw@mixed.invalid/"]:
+        with pytest.raises(AppError):
+            ctx.http.get(url)
+    answers.clear()
+    with pytest.raises(AppError):
+        ctx.http.get("https://missing.invalid")
+    assert not sent
+    answers.append("93.184.216.34")
+    response = ctx.http.get("https://demo.invalid:8443/info")
+    assert response.status_code == 302
+    assert sent == [("93.184.216.34", "demo.invalid:8443", "demo.invalid")]
+    assert response.request.url.host == "demo.invalid"

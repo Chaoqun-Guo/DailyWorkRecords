@@ -25,7 +25,7 @@ DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md", "Makefile", ".gitignore",
                                              "PLUGIN_SDK", "USER_GUIDE")),
         *(".agents/skills/dwr-" + name + "/SKILL.md" for name in SKILLS)]
 RELEASE_FILES = {"Makefile", ".gitignore", ".dockerignore", "backend/Dockerfile",
-                 "docker/sync.Dockerfile", "backend/requirements.txt", "pyproject.toml",
+                 "docker/sync.Dockerfile", "backend/requirements.txt", "backend/constraints.txt", "pyproject.toml",
                  "sync/filter-rules.txt", "frontend/manifest.json", "frontend/icon.svg"}
 
 
@@ -156,9 +156,16 @@ def matches(row, kind, targets):
             and targets == ([row[11]] if kind == "test" else []))
 
 
-def command(row):
+def command(row, group=None):
+    if group is None:
+        group = [row[0]]
+    require(isinstance(group, list) and row[0] in group
+            and all(isinstance(t, str) and re.fullmatch(r"T-[0-9]+", t) for t in group)
+            and len(set(group)) == len(group) and (len(group) == 1 or row[15] == "release"),
+            "Invalid release group")
+    flags = " ".join("--task " + tid for tid in group)
     target = " " + row[11] if row[15] == "test" else ""
-    return f".venv/bin/python -IB scripts/quality.py {row[15]}{target} --task {row[0]}"
+    return f".venv/bin/python -IB scripts/quality.py {row[15]}{target} {flags}"
 
 
 def contract(row):
@@ -175,7 +182,7 @@ def validate(row, evidence):
     run = evidence["run"]
     require(run["task"] == tid and run["status"] == "PASS" and type(run["exit"]) is int
             and run["exit"] == 0 and run["kind"] == row[15]
-            and run["contract"] == contract(row) and run["command"] == command(row) and run["environment"] and run["summary"]
+            and run["contract"] == contract(row) and run["command"] == command(row, run.get("group")) and run["environment"] and run["summary"]
             and re.fullmatch("[0-9a-f]{64}", run["fingerprint"])
             and datetime.fromisoformat(run["time"]).tzinfo, "Missing or failed test receipt")
     require(evidence["boundary"].strip() and evidence["review"].strip(), "Review and boundary required")

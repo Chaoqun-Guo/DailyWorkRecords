@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import mimetypes
@@ -773,4 +774,5 @@ class BackupService:
         svc = SystemBackupService(self.db, self.settings)
         _, blob = svc.read_system_backup(filename)
         report = svc.inspect_system_backup(blob, backup_key)
+        report["sha256"] = hashlib.sha256(blob).hexdigest()
         return {k: v for k, v in report.items() if k not in ("worklog_manifest", "logical_sha256")}

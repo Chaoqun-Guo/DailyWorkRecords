@@ -18,6 +18,7 @@ from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.project_repo import ProjectRepo
 from app.repositories.record_repo import RecordRepo
+from app.repositories.wikilink_repo import WikilinkRepo
 from app.repositories.task_repo import TaskRepo
 from app.services.record_service import RecordService, _compute_record_path
 from app.utils.markdown_utils import extract_problem_sections
@@ -99,6 +100,8 @@ class TrashService:
             batch.put(row["file_path"], None)
             conn.execute(f"UPDATE {table} SET is_deleted=0,deleted_at=NULL,file_path=?,updated_at=? WHERE id=?",
                          (target, now_iso(self.settings.tz), entity_id))
+            if entity_type in ("record", "knowledge", "problem"):
+                WikilinkRepo.sync_links(conn, entity_type, entity_id, body, now_iso(self.settings.tz))
             if entity_type == "record":
                 RecordRepo.sync_fts(conn, entity_id, row["title"], body, TagRepo.get_record_tag_names(conn, entity_id))
             elif entity_type == "knowledge":
