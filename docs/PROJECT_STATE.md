@@ -1,6 +1,6 @@
 # 项目状态与任务池
 
-本机 main 在公开版 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18）上增加同步修复 c0134a5（T-017，未推送）。接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。API 声明 2.0.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。原始需求和增量附录已按编号并入[统一需求](REQUIREMENTS.md)，后续变更按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+本机 main 在公开版 [v2.0.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.0.0)（b96eadb，2026-12-18）上增加同步修复 c0134a5（T-017，未推送）。接手基线 e98638b（2026-12-15，接手时领先本地 origin/main 11 次提交，未 fetch）。候选 API 声明 2.1.0。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机原子检查点、活动行和现场差异。用户确认的 62 项历史 Markdown 删除已随 834eb47 推送（T-016），旧文件可从 eb762f3 追溯。现行入口见 AGENTS.md。原始需求和增量附录已按编号并入[统一需求](REQUIREMENTS.md)，后续变更按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
 本机于 2026-12-18 20:40（北京时间）更新 backend e7e9fa741f69 / 镜像 48c8ff4d171f 与 sync 9b6ae2d1da7d / 镜像 7609a685f331。内置 WebDAV 保持原容器，明确使用 copy 每 300 秒上传，不传播删除、不自动拉取。库 v1 未迁移，密钥只读，加密恢复点已验真。后端回退目标为 dailyworkrecords-backend:v2.0.0（600c513f3d06），旧同步镜像不识别 copy，禁止直接回启。回退须核兼容性并另获授权。历史发布见 T-015，后续实机验证见 T-016。保留空工作区和后续启用无删除上传的决定见 D03、D06。工程验收见 T-001，不推定历史业务已签收。
 
@@ -31,5 +31,6 @@
 |T-019|R-01|MAINTENANCE|P2|合并后仍留三个重复入口，手册文件名中英混用|文档索引、技能和验收脚本|删除指定跳转页，英文命名、引用和门禁通过，保留正文与历史证据|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|docs/DEVELOPMENT.md|tests/test_engineering_gates.py|T-019.json|站外旧书签需改用新入口|本项停止，等待新授权|test|
 |T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|T-020.json|外部服务及历史行为按实际证据限定|本项停止，等待新授权|release|
 |T-021|R-09|BUG|P1|整改插件审计发现的真实触发、重复执行、剪藏漏事件、调试授权和历史写入问题|T-020 与独立 codex/T021-plugin-integration 工作树|确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_phase4_platform_upgrades.py|T-021.json|源码直挂，合入当前工作区前须单独授权|本项停止，等待新授权|release|
+|T-022|R-01|RELEASE|P0|合并、发布 v2.1.0 并部署到本机|T-020、T-021、GitHub、Docker 和验真恢复点|完整回归、版本发布、同版部署和关键读取通过|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/main.py|tests/test_health.py|NONE|插件直挂，回退需同版源码|候选构建与隔离验证|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

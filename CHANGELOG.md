@@ -2,7 +2,9 @@
 
 按交付记录，发布后补版本、日期、提交和回退目标。历史变更见 `git log --oneline e98638b`，原记录可用 `git show e98638b:CHANGELOG.md` 查阅。
 
-## 未发布
+## [v2.1.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.1.0) · 2026-12-20
+
+- T-022 统一 API、健康检查、MCP 与新系统包的应用版本。库结构维持 v1，升级与回退须配套切换插件，见[运维手册](docs/OPERATIONS.md)。提交与部署记录见[项目状态](docs/PROJECT_STATE.md)。
 
 - 2026-12-20 · T-021 站内剪藏接入事件，流水线失败不自动重放，手动广播与机器人指令执行前确认。插件调试改走授权域，扩展包移除预填令牌。演示历史串行原子更新并保护损坏原件。
 

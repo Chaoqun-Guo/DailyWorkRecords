@@ -69,7 +69,7 @@ def health_check(request: Request, db: Database = Depends(get_db)) -> Any:
     healthy = sqlite_status == "ok" and fts5_status == "ok" and writable
     payload = {
         "status": "healthy" if healthy else "degraded",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "sqlite": sqlite_status,
         "fts5": fts5_status,
         "worklog_writable": writable,
@@ -149,7 +149,7 @@ def get_system_config(
 
     return ok_response(
         {
-            "version": "2.0.0",
+            "version": "2.1.0",
             "tz": settings.tz,
             "server_time": now_iso(settings.tz),
             "log_level": settings.log_level,

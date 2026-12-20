@@ -257,7 +257,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Personal Worklog & Knowledge Management System",
-        version="2.0.0",
+        version="2.1.0",
         lifespan=lifespan,
     )
     app.state.settings = settings
