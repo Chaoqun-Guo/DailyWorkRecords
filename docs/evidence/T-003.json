@@ -1,0 +1,76 @@
+{
+  "task": "T-003",
+  "requirement": "R-09",
+  "criterion": "未授权操作被拒且正常授权可用",
+  "implementation": "plugins/agent-companion/backend/entry.py",
+  "test": "tests/test_plugin_sdk_integration.py",
+  "run": {
+    "task": "T-003",
+    "time": "2026-12-21T06:49:24+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-003",
+      "T-009",
+      "T-005",
+      "T-006",
+      "T-007",
+      "T-010",
+      "T-011",
+      "T-008",
+      "T-012",
+      "T-023",
+      "T-024",
+      "T-025"
+    ],
+    "contract": "0da0c7b9f84a7b9cdea4f7c1c210e18626103da52c405187ae4ce95afa2475b5",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023 --task T-024 --task T-025",
+    "fingerprint": "9acaa43e382c007c38071040f398e1de7f1be21cb880de8b95c70ca589332e7b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "可信进程内插件，外呼用替身，未接入真实第三方",
+  "review": "核查主机名、地址固定与禁代理。复审移除混合版本表",
+  "gates": {
+    "G01": "PASS 复核 TD-001～003，读写及外呼正反用例明确",
+    "G02": "PASS SDK 权限使用只读集合并按实体表映射",
+    "G03": "PASS 代理与 SQLite 授权均在交付连接前生效",
+    "G04": "PASS 插件清单与检索、通知、标签调用相符",
+    "G05": "PASS 38 个路由加载，调试操作取消不提交",
+    "G06": "PASS 测试库正常查询可用，配置、跨域和共享版本表拒绝",
+    "G07": "PASS 空解析、混合解析和内嵌凭据被拒绝",
+    "G08": "PASS 检索与 RAG 显式限定域，游标不绕开授权",
+    "G09": "PASS 限制表、检索域和通知权限，未解析及混合地址拒绝，离线问答实测不泄漏文章",
+    "G10": "PASS 维护门控、事务与失败恢复套件通过，未对生产写入",
+    "G11": "PASS 绑定 release 全部离线通过，数量与范围见 run",
+    "G12": "PASS 隔离服务、SQLite 和文件真实联动，外部提供商用替身",
+    "G13": "PASS 联合全量回归未见阻断回归",
+    "G14": "PASS 核查主机名、地址固定与禁代理。复审移除混合版本表",
+    "G15": "PASS 核对 PLUGIN_SDK ARCHITECTURE 正文和提交，trace 通过",
+    "G16": "PASS 任务契约、回执指纹、运行环境和实现提交可查",
+    "G17": "PASS 独立工作树，明细见 implementationCommit，可从 Git 恢复",
+    "G18": "PASS 仅技术复验，不代表用户签收或新部署"
+  },
+  "implementationCommit": "a8141d1c5c6e496bf53d3fb7e4f74604b7e64e9c",
+  "documentation": [
+    "docs/PLUGIN_SDK.md",
+    "docs/ARCHITECTURE.md"
+  ],
+  "probe": {
+    "time": "2026-12-21 06:51 +08:00",
+    "command": "docker run --rm -i --read-only --tmpfs /tmp --network=none --cap-drop=ALL 838dac01ef74 python -B -（合成配置）",
+    "results": "TestClient 添加同一关键词的记录、文章、任务。records:read 和 llm:invoke 插件的 fts、semantic、hybrid 均仅命中记录，离线 RAG 引用含记录 ID，不含文章 ID 或正文。窗口预占 5 次后有效分享验证返回 429，清除合成窗口后返回 200。",
+    "exit": 0
+  },
+  "findings": {
+    "TD-001": "T-021 收敛 agent-companion 调试身份，复核 execute_entity_tool 与 tests/test_phase4_platform_upgrades.py。未赋管理员通配符。",
+    "TD-002": "manager.py、database.py 对插件通道按业务表授权，阻止跨表、配置、凭据、分享和混合版本表查询。test_plugin_domain_boundaries 覆盖游标、事务、标签、通知和检索。可信进程内依旧不是沙箱。",
+    "TD-003": "八个内置外呼调用点迁移到 ctx.http。test_plugin_network_policy 使用 DNS 和 HTTP 替身，核验非公网及空解析拒绝、Host 与 SNI 保持。真实外部网络未接入。"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "task": "T-008",
+  "requirement": "R-05",
+  "criterion": "验证排序、翻页与召回边界",
+  "implementation": "backend/app/repositories/search_repo.py",
+  "test": "tests/test_knowledge_search_dashboard.py",
+  "run": {
+    "task": "T-008",
+    "time": "2026-12-21T06:49:24+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-003",
+      "T-009",
+      "T-005",
+      "T-006",
+      "T-007",
+      "T-010",
+      "T-011",
+      "T-008",
+      "T-012",
+      "T-023",
+      "T-024",
+      "T-025"
+    ],
+    "contract": "b06d8122b157bd89b44d6c32f34a1ec6d3817672ae68e456eece7f9eb5432bbb",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023 --task T-024 --task T-025",
+    "fingerprint": "9acaa43e382c007c38071040f398e1de7f1be21cb880de8b95c70ca589332e7b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "合成样本，混合排序仍需完整关键词集，无生产延时保证",
+  "review": "复核绑定参数、类型白名单、稳定排序与快照",
+  "gates": {
+    "G01": "PASS 核验跨页排序、字面检索和语义候选上限",
+    "G02": "PASS SQL 计数、分页后构造摘要",
+    "G03": "PASS 关键词及混合排序区分候选路径",
+    "G04": "PASS 链接筛选项与 API 查询一致",
+    "G05": "PASS 六页 501 个唯一 ID，1501 命中仅生成当页 20 个摘要",
+    "G06": "PASS 同库全文索引和实体读取匹配",
+    "G07": "PASS 越界页仍给总数，百分号和下划线按字面",
+    "G08": "PASS 三模式日期筛选，语义任务窗口固定 300",
+    "G09": "PASS 隔离密钥、合成数据和离线护栏，核对读写权限及敏感路径",
+    "G10": "PASS 分页与总数在同一 SQLite 读事务内",
+    "G11": "PASS 绑定 release 全部离线通过，数量与范围见 run",
+    "G12": "PASS 隔离服务、SQLite 和文件真实联动，外部提供商用替身",
+    "G13": "PASS 联合全量回归未见阻断回归",
+    "G14": "PASS 复核绑定参数、类型白名单、稳定排序与快照",
+    "G15": "PASS 核对 ARCHITECTURE USER_GUIDE 正文和提交，trace 通过",
+    "G16": "PASS 任务契约、回执指纹、运行环境和实现提交可查",
+    "G17": "PASS 独立工作树，明细见 implementationCommit，可从 Git 恢复",
+    "G18": "PASS 仅技术复验，不代表用户签收或新部署"
+  },
+  "implementationCommit": "a8141d1c5c6e496bf53d3fb7e4f74604b7e64e9c",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "findings": {
+    "TD-014": "test_keyword_page_budget 使用 1501 条匹配，第三页 20 条仅生成 20 次摘要，越界仍返回总数，语义任务窗口 300。test_weekly_rebuild_date_and_semantic_filters 复核日期。LIKE 仍需扫描，不承诺全量向量召回。"
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "task": "T-023",
+  "requirement": "R-09",
+  "criterion": "逐项复核，修复可复现主链，执行完整回归，隔离阻塞项",
+  "implementation": "backend/app/plugins/manager.py",
+  "test": "tests/test_plugin_sdk_integration.py",
+  "run": {
+    "task": "T-023",
+    "time": "2026-12-21T06:49:24+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-003",
+      "T-009",
+      "T-005",
+      "T-006",
+      "T-007",
+      "T-010",
+      "T-011",
+      "T-008",
+      "T-012",
+      "T-023",
+      "T-024",
+      "T-025"
+    ],
+    "contract": "2b336fee7d12f07dcdc71f2cf2873038e7a639e6e5ba35fe6e081ed5ae2cf860",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023 --task T-024 --task T-025",
+    "fingerprint": "9acaa43e382c007c38071040f398e1de7f1be21cb880de8b95c70ca589332e7b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "开发分支。T-004、013 无法补证，T-002 由后续发布覆盖。后续发现按 T-024～027 跟踪",
+  "review": "复审发现混合版本表、外链凭据和热点替身不匹配，已修正并重验",
+  "gates": {
+    "G01": "PASS T-002～013 逐项复核，阻塞与新增发现分别登记",
+    "G02": "PASS 权限、归档、搜索与跨实体持久化实施及实测",
+    "G03": "PASS 单 Worker、文件事务与挂载边界保留",
+    "G04": "PASS 页面、API、插件与服务联动核对",
+    "G05": "PASS 浏览器六模块和 38 插件页面，隔离容器跨服务验证",
+    "G06": "PASS 失败补偿、备份恢复、状态读回",
+    "G07": "PASS 缺权限、损坏包、错误关联和未确认拉取均拒绝",
+    "G08": "PASS 核对恢复后的索引、附件、链接、插件及核心实体",
+    "G09": "PASS 隔离密钥、合成数据和离线护栏，核对读写权限及敏感路径",
+    "G10": "PASS 维护门控、事务与失败恢复套件通过，未对生产写入",
+    "G11": "PASS 绑定 release 全部离线通过，数量与范围见 run",
+    "G12": "PASS 隔离服务、SQLite 和文件真实联动，外部提供商用替身",
+    "G13": "PASS 联合全量回归未见阻断回归",
+    "G14": "PASS 复审发现混合版本表、外链凭据和热点替身不匹配，已修正并重验",
+    "G15": "PASS 核对 REQUIREMENTS ARCHITECTURE PLUGIN_SDK USER_GUIDE OPERATIONS QUALITY 正文和提交，trace 通过",
+    "G16": "PASS 任务契约、回执指纹、运行环境和实现提交可查",
+    "G17": "PASS 独立工作树，明细见 implementationCommit，可从 Git 恢复",
+    "G18": "PASS 仅技术复验，不代表用户签收或新部署"
+  },
+  "implementationCommit": "a8141d1c5c6e496bf53d3fb7e4f74604b7e64e9c",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/QUALITY.md"
+  ],
+  "additional": {
+    "time": "2026-12-21 06:49–06:51 +08:00",
+    "commands": [
+      "scripts/quality.py test tests/test_subproject_d.py::test_share_links_create_all_types_validation_and_auth tests/test_shares_manage.py tests/test_business_loops.py::test_business_browser",
+      "scripts/quality.py webdav",
+      "scripts/quality.py context"
+    ],
+    "exit": 0,
+    "results": [
+      "5 passed",
+      "隔离 rclone v1.76.0，预览、合并、重复执行、竞争写入、锁及清理通过",
+      "315 required，37 excluded"
+    ],
+    "container": "见同指纹 T-012.json runtime。未接入现用服务。",
+    "regression": "2026-12-21 06:49–06:55 +08:00，466 collected，455 passed、11 deselected、0 skipped，253 warnings（含弃用警告与重复条目测试）。排除项在隔离镜像执行。"
+  },
+  "failedBeforeFix": [
+    {
+      "command": "scripts/quality.py test tests/test_backlog_integrity.py",
+      "exit": 1,
+      "reason": "开发中四类无效外键、里程碑及报告 6 处失败，修正后覆盖回归"
+    },
+    {
+      "command": "scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023",
+      "exit": 1,
+      "reason": "首轮 450 passed、2 failed、11 deselected。今日热点两处 fake_fetch 缺新 ctx 入参，未触发预期回调。替身补签名并断言 network:outbound，保留并发与排序断言。"
+    },
+    {
+      "command": "scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023",
+      "exit": 1,
+      "reason": "第二轮 452 passed、1 failed、11 deselected。test_share_links_create_all_types_validation_and_auth 明确 API 纯空白按公开处理。保留已有 API 及既有断言，网页新增拦截与浏览器回归。直接调用 API 仍须避免空白口令。"
+    }
+  ]
+}

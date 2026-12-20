@@ -1,0 +1,68 @@
+{
+  "task": "T-006",
+  "requirement": "R-04",
+  "criterion": "提示与知识查询结果一致",
+  "implementation": "frontend/js/pages/problems.js",
+  "test": "tests/test_problems.py",
+  "run": {
+    "task": "T-006",
+    "time": "2026-12-21T06:49:24+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-003",
+      "T-009",
+      "T-005",
+      "T-006",
+      "T-007",
+      "T-010",
+      "T-011",
+      "T-008",
+      "T-012",
+      "T-023",
+      "T-024",
+      "T-025"
+    ],
+    "contract": "971421ac9e9642865ae2ad8c462c8095f43984e454f1da68c0b6ebcf35a66ddd",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-003 --task T-009 --task T-005 --task T-006 --task T-007 --task T-010 --task T-011 --task T-008 --task T-012 --task T-023 --task T-024 --task T-025",
+    "fingerprint": "9acaa43e382c007c38071040f398e1de7f1be21cb880de8b95c70ca589332e7b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "解决方案展示，独立文章不自动创建",
+  "review": "检查状态变更顺序与浏览器回读断言",
+  "gates": {
+    "G01": "PASS 已解决提示与知识查询一致",
+    "G02": "PASS 方案保存后读取实际 solution",
+    "G03": "PASS 沿用问题数据源与已解决视图",
+    "G04": "PASS 问题状态和知识筛选按 resolved 联动",
+    "G05": "PASS 浏览器解决问题后切知识库查到同一方案",
+    "G06": "PASS 问题详情可重读保存方案",
+    "G07": "PASS 同一完成状态不重复触发事件",
+    "G08": "PASS 未额外创建影子知识文章",
+    "G09": "PASS 隔离密钥、合成数据和离线护栏，核对读写权限及敏感路径",
+    "G10": "PASS 维护门控、事务与失败恢复套件通过，未对生产写入",
+    "G11": "PASS 绑定 release 全部离线通过，数量与范围见 run",
+    "G12": "PASS 隔离服务、SQLite 和文件真实联动，外部提供商用替身",
+    "G13": "PASS 联合全量回归未见阻断回归",
+    "G14": "PASS 检查状态变更顺序与浏览器回读断言",
+    "G15": "PASS 核对 REQUIREMENTS USER_GUIDE 正文和提交，trace 通过",
+    "G16": "PASS 任务契约、回执指纹、运行环境和实现提交可查",
+    "G17": "PASS 独立工作树，明细见 implementationCommit，可从 Git 恢复",
+    "G18": "PASS 仅技术复验，不代表用户签收或新部署"
+  },
+  "implementationCommit": "a8141d1c5c6e496bf53d3fb7e4f74604b7e64e9c",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "findings": {
+    "TD-007": "T-020 已修复。tests/business.html 解决问题后读取 solution 再查知识库「已解决」视图。没有自动创建独立知识文章。"
+  }
+}
