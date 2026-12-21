@@ -1,0 +1,82 @@
+{
+  "task": "T-028",
+  "requirement": "R-06",
+  "criterion": "拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写",
+  "implementation": "backend/app/services/share_service.py",
+  "test": "tests/test_shares_manage.py",
+  "run": {
+    "task": "T-028",
+    "time": "2026-12-21T07:03:05+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-028"
+    ],
+    "contract": "554431d6c11ee9502b71da04a9a5aff676ca39c4707ab30eefc541f05efd1e13",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-028",
+    "fingerprint": "2539b7dc904e675a28e27cbe1b5f6ae4b5f9f721876dfd5acd02a3523a288fdd",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "真实浏览器和合成服务，未访问现用数据。原有公开链接仍公开。沿用缓存依赖层，不含联网冷构建或外部服务。",
+  "review": "新增反例先证实原 API 会返回 201。用户确认 D08 后保留原空串公开断言并增加空白拒绝断言。复查浏览器转发逻辑，仅对分享请求核对原始口令。",
+  "gates": {
+    "G01": "PASS R-06、F-99 和 D08 新建口令正反例，保留旧链接",
+    "G02": "PASS 创建前判断整串空白，只有未传或空串可无口令",
+    "G03": "PASS 沿用 ShareService、ShareRepo、原哈希和校验路径，无库迁移",
+    "G04": "PASS 网页创建和解锁不 trim，浏览器桥核验两次实际请求体",
+    "G05": "PASS 浏览器由记录创建链接，锁定态不见正文，原样输入解锁并回读",
+    "G06": "PASS 新建与回读验证，旧服务创建的两种分享在新服务中仍可访问",
+    "G07": "PASS 全空格、制表换行、全角和不换行空格、BOM 均拒绝，截短口令验证失败",
+    "G08": "PASS 拒绝返回 422 且链接数不变，旧 ID、分享码、密码哈希、撤销与过期字段保持",
+    "G09": "PASS 匿名访问不转发管理员身份，已保护分享必须按原值解锁",
+    "G10": "PASS 拒绝发生在新增事务之前，继续由原写事务单次插入，不改动历史行",
+    "G11": "PASS 完整离线 455 通过，0 跳过，实机单独核验",
+    "G12": "PASS Linux 3.11 容器 50 项定向通过，另有禁网系统套件 11 项通过",
+    "G13": "PASS 历史无密码访问、访问隔离、撤销过期和备份验真回归通过",
+    "G14": "PASS 复核前后端空白字符集合、原值传输、未改历史链接以及测试路径限定",
+    "G15": "PASS 按用户裁决更新需求、D08、使用说明和变更记录",
+    "G16": "PASS 实现提交、回执、复验范围和旧版对照可追溯",
+    "G17": "PASS 本地独立分支可查实现与父提交，未推送",
+    "G18": "PASS 仅隔离验证，不推定用户签收或已部署"
+  },
+  "implementationCommit": "83d5f250a771c18ec33e30db18dfd701f9841d7c",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/DECISIONS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "runtime": {
+    "time": "2026-12-21 07:03 +08:00 隔离系统测试，12:31–12:32 +08:00 复核文件与定向回归",
+    "python": "3.11.18 Linux aarch64",
+    "build": "docker build --pull=false --network=none。在质量副本内 FROM dailyworkrecords-backend:v2.1.0 (65de1e97e65a)，覆盖 constraints.txt、app、static、plugins。非冷构建。另按 docker/sync.Dockerfile 构建同步服务。",
+    "app": "sha256:a03ec55117b6675fe6b6f090b24a55e18b8b463cdee2a7cff72b6f602bbcf29a",
+    "sync": "sha256:7609a685f3314f9b1cd907c078dbd6095c43b85e87783f68a368e207b511b1be",
+    "source": "029034e4a565e5ad5829e7f75cf9d3f8d832af436eb54ecbfe9c4c45c3c444f2",
+    "verification": "质量副本 392 项与工作树相符，docker run --pull=never --rm --read-only --network=none，313 项构建输入 SHA-256 及 40 项依赖核对一致，pip check 通过。",
+    "command": "python -B -m pytest -q -p no:cacheprovider --disable-warnings --tb=short /suite/tests/test_backlog_integrity.py /suite/tests/test_system_backup.py /suite/tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore /suite/tests/test_notifications_reliability.py::test_migration_fault_rollback /suite/tests/test_health.py /suite/tests/test_records.py /suite/tests/test_problems.py /suite/tests/test_projects.py /suite/tests/test_knowledge_search_dashboard.py /suite/tests/test_shares_manage.py /suite/tests/test_plugin_sdk_integration.py /suite/tests/test_daily_hotspots.py /suite/tests/test_business_loops.py /suite/tests/test_subproject_c.py::test_inactive_cleanup_low_limit_and_rollback /suite/tests/test_subproject_c.py::test_token_permanent_delete_and_inactive_cleanup /suite/tests/test_subproject_d.py::test_share_links_create_all_types_validation_and_auth -k 'not test_business_browser'",
+    "results": "50 passed, 1 deselected（浏览器另在宿主离线回归执行），10 warnings。隔离镜像结果不替代宿主回执。",
+    "live": "docker compose --env-file live.env up -d --wait --no-build --pull never，禁网仅 lo、tmpfs、临时凭据、rclone 和模型替身。exec -T app python -B /suite/run.py 执行 tests/test_system_e2e_live.py，11 passed、0 skipped、22 warnings。另执行 /suite/check.py，拒绝未确认合并，剪藏生成一项任务，选择性清理后重挂 38 插件，核心记录和任务保留。down -t 5 回收，项目容器为空。",
+    "exit": 0
+  },
+  "details": "466 collected，455 passed、11 deselected、253 warnings。排除项在隔离系统实测覆盖，50 项为交叉复验。",
+  "compatibility": {
+    "time": "2026-12-21 12:32 +08:00",
+    "command": "git show b1a8928:backend/app/services/share_service.py，校对 blob 后只读挂载。docker run --pull=never --rm --read-only --network=none --tmpfs /tmp，python -B -，TestClient 与原版 ShareService 共用临时库。",
+    "result": "旧版生成公开与受保护链接。新版拒绝纯空白后核对未新增记录，另建保留空格口令的链接，分别验证三种访问结果和旧行关键字段不变。",
+    "exit": 0
+  },
+  "targeted": {
+    "command": "scripts/quality.py test tests/test_shares_manage.py tests/test_subproject_d.py::test_share_links_create_all_types_validation_and_auth tests/test_business_loops.py::test_business_browser",
+    "time": "2026-12-21 07:02 +08:00",
+    "before": "旧实现两个 API 反例失败，退出 1。首轮定向 4 通过、1 失败，测试桥误把备份验真当分享校验，退出 1。修正匹配条件后原断言保留。",
+    "result": "5 passed",
+    "exit": 0
+  }
+}

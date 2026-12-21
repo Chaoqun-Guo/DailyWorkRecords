@@ -39,6 +39,6 @@
 |T-025|R-06|BUG|P2|TD-029，清理失效令牌一次绑定全部 ID 会超 SQLite 参数上限|TokenRepo 与事务|低参数限额下正确计数、保留活跃令牌、失败整批回滚|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/token_repo.py|tests/test_subproject_c.py|T-025.json|受控 SQLite 验证，未清理现用令牌|本项停止，等待新授权|release|
 |T-026|R-02|AUDIT|P2|TD-011、012、024 的转化、历史、里程碑联动和定时补跑会改变业务或保留策略，见 T-010|产品规则与独立授权|明确是否复制实体、跨状态联动、延时执行与轮换后再验|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/backup_service.py|tests/test_subproject_d.py|NONE|错过定时分钟不执行，未授权修改保留策略|保留现状，待明确规则|release|
 |T-027|R-09|TECH_DEBT|P2|TD-026、029、032、033、036，直接读取 Markdown、整包内存、旧表、跨页竞态及依赖弃用，详见 T-010 分项|扩展 SDK、兼容矩阵与历史数据策略|兼容性、内存与导航基准和迁移证据齐备再拆分变更|DEFERRED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|NONE|不承诺插件进程隔离，旧表不清退|单独规划跨模块改造，禁止自动改库|release|
-|T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|NONE|已公开的旧分享不自动加密|更新契约、验证回读和兼容|release|
+|T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|T-028.json|已公开的旧分享不自动加密|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
