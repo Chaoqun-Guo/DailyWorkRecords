@@ -134,7 +134,7 @@ erDiagram
 |shares|/shares 管理分享和批处理，/public/shares 按码访问、验证口令|
 |notifications|渠道、测试、计划、手动触发及日志|
 |plugins|清单、排序及偏好、启停、配置、ZIP 安装、调度和动态扩展|
-|sync|状态、请求上行、连接检测、日志、差异、拉取与冲突处理|
+|sync|概览 overview 和完整诊断 status 共用 SyncService.get_status。配置页先核实恢复状态，再读取配置，单独加载概览与冲突列表。另有请求上行、连接检测、日志、差异与拉取。|
 |backup|内容导入导出、快照计划、索引维护及系统包创建、验真、下载|
 
 ## 身份、同步与故障边界

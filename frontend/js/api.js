@@ -49,6 +49,22 @@ async function request(method, path, body = null, opts = {}) {
   return data.data;
 }
 
+export async function getSyncOverview() {
+  const opts = { signal: AbortSignal.timeout?.(10000) };
+  let data;
+  try {
+    data = await api.get("/sync/overview", opts);
+  } catch (err) {
+    // A cached client may still be paired with a pre-overview backend.
+    if (err.status !== 404) throw err;
+    data = await api.get("/sync/status", opts);
+  }
+  if (typeof data?.sync_enabled !== "boolean" || typeof data.status !== "string") {
+    throw new Error("同步状态响应不完整");
+  }
+  return data;
+}
+
 export const api = {
   get: (path, opts) => request("GET", path, null, opts),
   post: (path, body, opts) => request("POST", path, body, opts),

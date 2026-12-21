@@ -26,6 +26,16 @@ def sync_status(request: Request, db: Database = Depends(get_db)) -> dict[str, A
     return ok_response(_svc(request, db).get_status())
 
 
+@router.get("/overview")
+def sync_overview(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+    """Read-only UI projection. Keep command and diagnostic details in /status."""
+    state = _svc(request, db).get_status()
+    return ok_response({key: state[key] for key in (
+        "sync_enabled", "status", "last_sync_at", "error_code",
+        "error_message", "files_synced", "files_failed",
+    )})
+
+
 @router.post("/trigger")
 def sync_trigger(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
     return ok_response(_svc(request, db).trigger_sync())

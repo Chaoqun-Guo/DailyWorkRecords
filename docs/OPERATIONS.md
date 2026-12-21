@@ -104,7 +104,7 @@ Python 与 rclone 基础镜像按清单摘要锁定。Compose、同步镜像和�
 
 ## WebDAV 与排障
 
-先在本机查看 `docker compose ps`、`docker compose logs --tail 80 backend sync` 和 data/logs。日志可能含路径、错误正文或凭据，转发前只保留脱敏错误码、时间和必要请求标识。切勿分享完整 inspect 或展开配置。同步状态见 `GET /api/v1/sync/status`、sync-state.json、sync.log 与 rclone.log。手动请求只发信号，连接测试只证明 PROPFIND 能访问。
+先在本机查看 `docker compose ps`、`docker compose logs --tail 80 backend sync` 和 data/logs。日志可能含路径、错误正文或凭据，转发前只保留脱敏错误码、时间和必要请求标识。切勿分享完整 inspect 或展开配置。系统配置局部读取失败时，分别核对浏览器网络面板和后端对 `GET /api/v1/sync/overview`、`GET /api/v1/sync/conflicts` 的访问记录。若请求未送达，检查浏览器请求拦截、代理及网络。不要为此重置同步基线。核心配置失败时核对 `GET /api/v1/system/config` 与恢复状态。同步状态见 `GET /api/v1/sync/status`、sync-state.json、sync.log 与 rclone.log。手动请求只发信号，连接测试只证明 PROPFIND 能访问。
 
 |症状|核查与处理|
 |---|---|

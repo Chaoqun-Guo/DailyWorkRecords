@@ -41,5 +41,6 @@
 |T-027|R-09|TECH_DEBT|P2|TD-026、029、032、033、036，直接读取 Markdown、整包内存、旧表、跨页竞态及依赖弃用，详见 T-010 分项|扩展 SDK、兼容矩阵与历史数据策略|兼容性、内存与导航基准和迁移证据齐备再拆分变更|DEFERRED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|NONE|不承诺插件进程隔离，旧表不清退|单独规划跨模块改造，禁止自动改库|release|
 |T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|T-028.json|已公开的旧分享不自动加密|本项停止，等待新授权|release|
 |T-029|R-01|RELEASE|P0|把任务池和分享口令修复合入主分支、发布 v2.2.0 并本地部署|b7ee502、GitHub、隔离门禁和加密恢复点|版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-029.json|插件随版本配套回退，实际上传与异地恢复未验|本项停止，等待新授权|release|
+|T-030|R-08|BUG|P1|系统配置整页 Failed to fetch，同步状态请求未到达时并行加载整体失败|系统配置、恢复门控和同步状态|独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/settings.js|tests/test_business_loops.py|NONE|客户端未送达原因待核|完整回归、镜像验证与本机部署|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

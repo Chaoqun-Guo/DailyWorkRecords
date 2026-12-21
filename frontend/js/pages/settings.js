@@ -1,5 +1,5 @@
 import { bindImports, recoveryReady } from "../import-recovery.js";
-import { api } from "../api.js";
+import { api, getSyncOverview } from "../api.js";
 import { clearToken } from "../auth.js";
 import { bindDualVerify, confirmDialog, dualVerifyHtml, openModal } from "../components/modal.js";
 import { skeletonLines } from "../components/skeleton.js";
@@ -1066,13 +1066,125 @@ function openPluginSettingsModal(plugin, onSaved) {
   });
 }
 
+// These reads do not authorize writes. A failed or slow request must not replace the page.
+function bindSyncReads(container, cfg) {
+  const label = container.querySelector("#sync-state-label");
+  const detail = container.querySelector("#sync-state-detail");
+  const syncBadge = container.querySelector('[data-settings-module="sync"] summary .badge');
+  const prefix = cfg.sync_enabled ? "已启用" : "未启用";
+  const area = container.querySelector("#conflicts-area");
+  const count = container.querySelector('[data-settings-module="conflicts"] summary .badge');
+
+  async function readStatus() {
+    detail.textContent = "正在读取同步状态…";
+    try {
+      const syncSt = await getSyncOverview();
+      if (!detail.isConnected) return;
+      label.textContent = syncStatusLabel(syncSt);
+      detail.innerHTML = `最近同步: ${escapeHtml(syncSt.last_sync_at || "尚未同步")} · 已同步 ${escapeHtml(syncSt.files_synced ?? "未知")} 文件 · 失败 ${escapeHtml(syncSt.files_failed ?? "未知")}
+        ${syncSt.error_message ? `<br/>提示: ${escapeHtml(syncSt.error_message)}` : ""}
+        ${syncSt.error_code === "SOURCE_ANOMALOUS_SHRINK" ? "<br/>请先检查本地挂载和远端差异。清空后重新使用时，可配置无删除上传模式，保留远端独有文件。" : ""}`;
+    } catch {
+      label.textContent = "状态未知";
+      detail.innerHTML = '无法读取同步状态，请检查连接。 <button id="retry-sync-status" class="btn btn-sm">重试</button>';
+      detail.querySelector("button").onclick = readStatus;
+    }
+    syncBadge.textContent = `${prefix} · ${label.textContent}`;
+  }
+
+  async function readConflicts() {
+    area.textContent = "正在读取冲突列表…";
+    count.textContent = "读取中…";
+    let conflicts;
+    try {
+      conflicts = await api.get("/sync/conflicts", { signal: AbortSignal.timeout?.(15000) });
+      if (!Array.isArray(conflicts?.items) || conflicts.total !== conflicts.items.length) {
+        throw new Error("冲突列表响应不完整");
+      }
+    } catch {
+      count.textContent = "未读取";
+      area.innerHTML = '无法读取同步冲突列表。 <button id="retry-conflicts" class="btn btn-sm">重试</button>';
+      area.querySelector("button").onclick = readConflicts;
+      return;
+    }
+    if (!area.isConnected) return;
+    count.textContent = conflicts.total ? `${conflicts.total} 待处理` : "无冲突";
+    area.innerHTML = conflicts.items.length
+      ? conflicts.items
+          .map(
+            (c) => `
+          <div style="padding:10px 0;border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <strong>${escapeHtml(c.conflict_path)}</strong>
+              <div style="font-size:12px;color:var(--color-text-muted)">原文件: ${escapeHtml(c.original_path)}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" data-diff-conf="${escapeHtml(c.conflict_path)}">对比 Diff</button>
+              <button class="btn btn-sm" data-res-orig="${escapeHtml(c.conflict_path)}">保留本地原版</button>
+              <button class="btn btn-sm btn-primary" data-res-conf="${escapeHtml(c.conflict_path)}">采用冲突副本</button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<div style="color:var(--color-text-muted);font-size:13px">暂无冲突文件</div>`;
+    area.querySelectorAll("[data-diff-conf]").forEach((btn) => {
+      btn.onclick = () =>
+        runWithGuard(btn, "加载中…", async () => {
+          try {
+            const res = await api.get(`/sync/conflicts/diff?conflict_path=${encodeURIComponent(btn.dataset.diffConf)}`);
+            openConflictDiffModal(res);
+          } catch (err) {
+            showToast(err.message || "获取 Diff 失败", "error");
+          }
+        });
+    });
+    area.querySelectorAll("[data-res-orig]").forEach((btn) => {
+      btn.onclick = () =>
+        runWithGuard(btn, "处理中…", async () => {
+          try {
+            await api.post("/sync/conflicts/resolve", { conflict_path: btn.dataset.resOrig, keep: "original" });
+            if (!btn.isConnected) return;
+            showToast("已保留本地原版并清理冲突副本", "success");
+            renderSettings(container);
+          } catch (err) {
+            if (btn.isConnected) {
+              showToast(err.message || "处理冲突失败", "error");
+            }
+          }
+        });
+    });
+    area.querySelectorAll("[data-res-conf]").forEach((btn) => {
+      btn.onclick = () =>
+        runWithGuard(btn, "处理中…", async () => {
+          try {
+            await api.post("/sync/conflicts/resolve", { conflict_path: btn.dataset.resConf, keep: "conflict" });
+            if (!btn.isConnected) return;
+            await refreshLookups();
+            if (!btn.isConnected) return;
+            showToast("已采用冲突副本并已同步重建索引", "success");
+            renderSettings(container);
+          } catch (err) {
+            if (btn.isConnected) {
+              showToast(err.message || "处理冲突失败", "error");
+            }
+          }
+        });
+    });
+  }
+
+  readStatus();
+  readConflicts();
+}
+
 export async function renderSettings(container, { query } = {}) {
   container.innerHTML = skeletonLines(6);
+  const marker = container.firstElementChild;
+  let settingsHeader = null;
+  const reload = () => renderSettings(container, { query });
   try {
-    const reload = () => renderSettings(container, { query });
     if (!await recoveryReady(container, reload)) return;
-    const [cfg, llmCfg, syncSt, conflicts, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, systemArchives, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
-      api.get("/system/config"),
+    const [cfg, llmCfg, tokensRes, channelsRes, schedule, bkSchedule, archivesRes, systemArchives, sharesRes, pluginsRes, pluginPrefsRes, uninstalledRes, initPreviewRes] = await Promise.all([
+      api.get("/system/config", { signal: AbortSignal.timeout?.(15000) }),
       safeGet("/system/llm-config", {
         api_url: "https://api.deepseek.com",
         raw_api_url: "",
@@ -1083,8 +1195,6 @@ export async function renderSettings(container, { query } = {}) {
         key_source: "none",
         has_db_key: false,
       }),
-      api.get("/sync/status"),
-      api.get("/sync/conflicts"),
       safeGet("/tokens", { items: [], total: 0 }),
       safeGet("/notifications/channels", { items: [], total: 0 }),
       safeGet("/notifications/schedule", {
@@ -1110,6 +1220,8 @@ export async function renderSettings(container, { query } = {}) {
       safeGet("/system/initialize/preview", { resources: [] }),
     ]);
 
+    if (marker !== container.firstElementChild) return;
+    if (!cfg?.version || typeof cfg.sync_enabled !== "boolean") throw new Error("系统配置响应不完整");
     const channelsMap = new Map((channelsRes.items || []).map((c) => [c.id, c]));
     const pluginsMap = new Map((pluginsRes.items || []).map((p) => [p.id, p]));
     const initResourceMap = new Map((initPreviewRes.resources || []).map((r) => [r.id, r]));
@@ -1126,16 +1238,12 @@ export async function renderSettings(container, { query } = {}) {
       <p style="font-size:13px;color:var(--color-text-secondary)">
         同步开关: <strong>${cfg.sync_enabled ? "已启用" : "未启用"}</strong> ·
         间隔: ${cfg.sync_interval}s ·
-        状态: <span class="badge">${escapeHtml(syncStatusLabel(syncSt))}</span>
+        状态: <span class="badge" id="sync-state-label">读取中…</span>
       </p>
       <p style="font-size:12px;color:var(--color-text-muted)">
         WebDAV: ${escapeHtml(cfg.webdav_url || "未配置")} · 用户: ${escapeHtml(cfg.webdav_user || "-")} · 密码: ${escapeHtml(cfg.webdav_pass_masked || "-")}
       </p>
-      <p style="font-size:12px;color:var(--color-text-muted)">
-        最近同步: ${escapeHtml(syncSt.last_sync_at || "尚未同步")} · 已同步 ${syncSt.files_synced || 0} 文件 · 失败 ${syncSt.files_failed || 0}
-        ${syncSt.error_message ? `<br/>提示: ${escapeHtml(syncSt.error_message)}` : ""}
-        ${syncSt.error_code === "SOURCE_ANOMALOUS_SHRINK" ? "<br/>请先检查本地挂载和远端差异。清空后重新使用时，可配置无删除上传模式，保留远端独有文件。" : ""}
-      </p>
+      <p id="sync-state-detail" role="status" class="settings-row-meta"></p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-primary btn-sm" id="set-sync-trigger">手动同步</button>
         <button class="btn btn-sm" id="set-sync-test">测试连接</button>
@@ -1270,31 +1378,6 @@ export async function renderSettings(container, { query } = {}) {
         <button class="btn btn-sm" id="set-push-logs">查看推送日志</button>
       </div>
       <div id="channels-area">${renderChannelsSection(channelsRes)}</div>
-    `;
-
-    const conflictsBodyHtml = `
-      <div id="conflicts-area">
-        ${
-          conflicts.items.length
-            ? conflicts.items
-                .map(
-                  (c) => `
-                <div style="padding:10px 0;border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                  <div>
-                    <strong>${escapeHtml(c.conflict_path)}</strong>
-                    <div style="font-size:12px;color:var(--color-text-muted)">原文件: ${escapeHtml(c.original_path)}</div>
-                  </div>
-                  <div style="display:flex;gap:6px">
-                    <button class="btn btn-sm" data-diff-conf="${escapeHtml(c.conflict_path)}">对比 Diff</button>
-                    <button class="btn btn-sm" data-res-orig="${escapeHtml(c.conflict_path)}">保留本地原版</button>
-                    <button class="btn btn-sm btn-primary" data-res-conf="${escapeHtml(c.conflict_path)}">采用冲突副本</button>
-                  </div>
-                </div>`
-                )
-                .join("")
-            : `<div style="color:var(--color-text-muted);font-size:13px">暂无冲突文件</div>`
-        }
-      </div>
     `;
 
     const sharesBodyHtml = `
@@ -1454,11 +1537,11 @@ export async function renderSettings(container, { query } = {}) {
 
       <button class="btn btn-sm" id="btn-recovery-refresh">刷新恢复状态</button>
 
-      ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · ${syncStatusLabel(syncSt)}`, syncBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · 读取中…`, syncBodyHtml, { openSet: openModules })}
       ${renderModuleCard("backup", "💾 数据备份与恢复", `${cfg.total_files} 文件 · ${(archivesRes.items || []).length} 快照`, backupBodyHtml, { openSet: openModules })}
       ${renderModuleCard("tokens", "📥 外部采集 (API Token & Webhook)", `${(tokensRes.items || []).length} 个 Token`, tokensBodyHtml, { openSet: openModules })}
       ${renderModuleCard("notifications", "📣 消息推送与定时提醒", `${(channelsRes.items || []).length} 个渠道`, notificationsBodyHtml, { openSet: openModules })}
-      ${renderModuleCard("conflicts", `⚠️ 同步冲突文件 (${conflicts.total})`, conflicts.total > 0 ? `${conflicts.total} 待处理` : "无冲突", conflictsBodyHtml, { openSet: openModules })}
+      ${renderModuleCard("conflicts", "⚠️ 同步冲突文件", "读取中…", '<div id="conflicts-area" role="status"></div>', { openSet: openModules })}
       ${renderModuleCard("shares", "🔗 只读分享链接管理", `${(sharesRes.items || []).length} 条分享`, sharesBodyHtml, { cardId: "shares-module-card", openSet: openModules })}
       ${renderModuleCard("llm", "🤖 AI 大模型与推理服务配置", llmCfg.configured ? "已启用" : "未配置", llmBodyHtml, { cardId: "llm-config-card", openSet: openModules })}
       ${renderModuleCard("plugins", `🧩 插件扩展管理 (${(pluginsRes.items || []).length})`, `${(pluginsRes.items || []).length} 个插件`, pluginsBodyHtml, { openSet: openModules })}
@@ -1466,6 +1549,7 @@ export async function renderSettings(container, { query } = {}) {
       ${renderModuleCard("security", "🔐 账户安全与系统信息", `v${cfg.version} · ${cfg.tz}`, securityBodyHtml, { openSet: openModules })}
     `;
 
+    settingsHeader = container.firstElementChild;
     const allModuleEls = Array.from(container.querySelectorAll("details[data-settings-module]"));
     allModuleEls.forEach((det) => {
       det.addEventListener("toggle", () => {
@@ -1904,51 +1988,9 @@ export async function renderSettings(container, { query } = {}) {
       };
     });
 
-    // Conflicts, Shares & Auth handlers
-    container.querySelectorAll("[data-diff-conf]").forEach((btn) => {
-      btn.onclick = () =>
-        runWithGuard(btn, "加载中…", async () => {
-          try {
-            const res = await api.get(`/sync/conflicts/diff?conflict_path=${encodeURIComponent(btn.dataset.diffConf)}`);
-            openConflictDiffModal(res);
-          } catch (err) {
-            showToast(err.message || "获取 Diff 失败", "error");
-          }
-        });
-    });
-    container.querySelectorAll("[data-res-orig]").forEach((btn) => {
-      btn.onclick = () =>
-        runWithGuard(btn, "处理中…", async () => {
-          try {
-            await api.post("/sync/conflicts/resolve", { conflict_path: btn.dataset.resOrig, keep: "original" });
-            if (!btn.isConnected) return;
-            showToast("已保留本地原版并清理冲突副本", "success");
-            renderSettings(container);
-          } catch (err) {
-            if (btn.isConnected) {
-              showToast(err.message || "处理冲突失败", "error");
-            }
-          }
-        });
-    });
-    container.querySelectorAll("[data-res-conf]").forEach((btn) => {
-      btn.onclick = () =>
-        runWithGuard(btn, "处理中…", async () => {
-          try {
-            await api.post("/sync/conflicts/resolve", { conflict_path: btn.dataset.resConf, keep: "conflict" });
-            if (!btn.isConnected) return;
-            await refreshLookups();
-            if (!btn.isConnected) return;
-            showToast("已采用冲突副本并已同步重建索引", "success");
-            renderSettings(container);
-          } catch (err) {
-            if (btn.isConnected) {
-              showToast(err.message || "处理冲突失败", "error");
-            }
-          }
-        });
-    });
+    bindSyncReads(container, cfg);
 
+    // Shares & Auth handlers
     let shareSearchTimer = null;
     let shareReloadSeq = 0;
 
@@ -2757,6 +2799,11 @@ export async function renderSettings(container, { query } = {}) {
       }
     }
   } catch (err) {
-    container.innerHTML = `<div class="card">加载配置失败: ${escapeHtml(err.message)}</div>`;
+    if (marker !== container.firstElementChild && !container.contains(settingsHeader)) return;
+    const message = err instanceof TypeError || err.name === "TimeoutError"
+      ? "未能读取系统配置，请检查服务和网络连接。" : err.message;
+    container.innerHTML = `<div class="card" role="alert">加载配置失败 · ${escapeHtml(message)}
+      <button id="retry-settings" class="btn btn-sm">重新加载</button></div>`;
+    container.querySelector("#retry-settings").onclick = reload;
   }
 }

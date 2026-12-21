@@ -2,6 +2,10 @@
 
 目标是从一个隔离工作区完成一次可验证的改动。工程流程和交付范围见[开发流程](DEVELOPMENT.md)，存储与鉴权见[架构](ARCHITECTURE.md)。以下示例使用合成数据。当前工作树中的 plugins 可能正被后端直接挂载，**先在独立源码检出中开发**。不要把示例写到现用目录或在项目根直接启动 pytest、Uvicorn 或 Compose。
 
+## 同步状态读取
+
+登录后用 `GET /api/v1/sync/overview` 读取界面摘要。返回信封的 data 包含 sync_enabled、status、last_sync_at、error_code、error_message、files_synced 和 files_failed。原 `GET /api/v1/sync/status` 保留完整诊断字段。客户端只在概览返回 HTTP 404 时兼容旧端点。未认证、网络错误或超时不得解释为本地模式或触发同步。插件仍按 SDK 授权边界访问数据。
+
 ## 建立开发副本
 
 在纯源码检出中准备 Python 3.11、系统 Git、Make、Node 和 Chrome/Chromium。容器检查另需本机 Docker 和 Compose。依赖按 [requirements.txt](../backend/requirements.txt) 安装。仅在没有虚拟环境的新检出中执行前两行。

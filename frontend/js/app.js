@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, getSyncOverview } from "./api.js";
 import { clearToken, isAuthenticated } from "./auth.js";
 import { closeCommandPalette, isCommandPaletteOpen, openCommandPalette } from "./components/command-palette.js";
 import { closeModal, openModal } from "./components/modal.js";
@@ -207,11 +207,11 @@ export function openQuickProblemModal(onCreated) {
 
 async function refreshSyncIndicator() {
   if (!isAuthenticated() || window.location.hash.startsWith("#/share")) return;
+  const badge = document.getElementById("sync-badge");
+  const text = document.getElementById("sync-badge-text");
+  const footerSync = document.getElementById("status-sync");
   try {
-    const st = await api.get("/sync/status");
-    const badge = document.getElementById("sync-badge");
-    const text = document.getElementById("sync-badge-text");
-    const footerSync = document.getElementById("status-sync");
+    const st = await getSyncOverview();
     const label = syncStatusLabel(st);
     if (badge && text) {
       const failed = st.sync_enabled && st.status === "failed";
@@ -225,7 +225,14 @@ async function refreshSyncIndicator() {
         ? `${label} (${st.last_sync_at.slice(0, 16)})`
         : label;
     }
-  } catch (_) {}
+  } catch (_) {
+    if (text) text.textContent = "同步状态未知";
+    if (footerSync) footerSync.textContent = "同步状态未知";
+    if (badge) {
+      badge.classList.remove("failed");
+      badge.title = "未能读取状态，请在系统配置中重试";
+    }
+  }
 }
 
 const THEME_STORAGE_KEY = "worklog_theme";

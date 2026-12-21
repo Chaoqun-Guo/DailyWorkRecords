@@ -2,6 +2,10 @@
 
 按交付记录，发布后补版本、日期、提交和回退目标。历史变更见 `git log --oneline e98638b`，原记录可用 `git show e98638b:CHANGELOG.md` 查阅。
 
+## 未发布
+
+- T-030 修复同步状态请求未送达导致系统配置整页加载失败。提供只读同步概览，状态与冲突列表可单独重试，核心配置读取失败时保留重新加载入口。
+
 ## [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0) · 2026-12-21
 
 - T-029 统一服务、MCP 与新系统包版本。库结构保持 v1，升级及回退见[运维手册](docs/OPERATIONS.md)，提交与验收见[项目状态](docs/PROJECT_STATE.md)。

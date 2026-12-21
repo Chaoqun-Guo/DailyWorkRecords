@@ -182,8 +182,58 @@ try {
       check(!$(selector).disabled, "button stuck after cancel");
     }
   }
-  step = "pull confirmation";
+  step = "settings network failure";
   location.hash = "#/settings";
+  const originalFetch = window.fetch;
+  const blocked = new Set(["/sync/status"]);
+  window.fetch = async (url, opts) => {
+    if ([...blocked].some(path => url === "/api/v1" + path)) throw new TypeError("Failed to fetch");
+    return originalFetch(url, opts);
+  };
+  try {
+    await renderSettings(main);
+    check($("#system-archives"), "blocked status took down settings: " + main.textContent.slice(0,80));
+    await until(() => $("[data-settings-module=sync] summary").textContent.includes("本地模式"), "missing status");
+    blocked.add("/sync/overview");
+    blocked.add("/sync/conflicts");
+    await renderSettings(main);
+    await until(() => $("#retry-sync-status") && $("#retry-conflicts"), "no module retry");
+    check($("#system-create") && $("#sys-init-card"), "unrelated modules unavailable");
+    check($("[data-settings-module=sync] summary").textContent.includes("状态未知") &&
+          !$("[data-settings-module=sync]").textContent.includes("尚未同步"), "fake sync result");
+    check($("[data-settings-module=conflicts] summary").textContent.includes("未读取") &&
+          !$("#conflicts-area").textContent.includes("暂无冲突"), "fake conflict count");
+    const draft = $("#share-filter-q");
+    draft.value = "unsaved";
+    blocked.clear();
+    $("#retry-sync-status").click();
+    $("#retry-conflicts").click();
+    await until(() => $("[data-settings-module=sync] summary").textContent.includes("本地模式") &&
+          $("#conflicts-area").textContent.includes("暂无冲突"), "inline retry");
+    check(draft.isConnected && draft.value === "unsaved", "lost draft on retry");
+    const priorGet = api.get;
+    let legacyReads = 0;
+    try {
+      api.get = async (path, opts) => {
+        if (path === "/sync/overview") throw Object.assign(new Error("old server"), {status:404});
+        if (path === "/sync/status") legacyReads++;
+        return priorGet(path, opts);
+      };
+      await renderSettings(main);
+      await until(() => $("#sync-state-label")?.textContent === "本地模式", "old server fallback");
+      check(legacyReads === 1, "legacy request count");
+    } finally {
+      api.get = priorGet;
+    }
+    blocked.add("/system/config");
+    await renderSettings(main);
+    check($("#retry-settings") && !$("#system-create") && !main.textContent.includes("Failed to fetch"), "config must fail closed");
+    blocked.clear();
+    $("#retry-settings").click();
+    await until(() => $("#system-archives"), "config retry");
+  } finally {
+    window.fetch = originalFetch;
+  }
   await renderSettings(main);
   step = "encrypted system backups";
   const panel = $("#system-archives");

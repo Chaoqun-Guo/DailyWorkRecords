@@ -27,6 +27,14 @@ def test_sync_state_file_integration_and_connection_test(
     d = st.json()["data"]
     assert d["status"] == "success"
     assert d["files_synced"] == 42
+    assert client.get("/api/v1/sync/overview").status_code == 401
+    overview = client.get("/api/v1/sync/overview", headers=auth_headers)
+    assert overview.status_code == 200
+    assert overview.json()["data"] == {key: d[key] for key in (
+        "sync_enabled", "status", "last_sync_at", "error_code",
+        "error_message", "files_synced", "files_failed",
+    )}
+    assert not (state_file.parent / "sync.trigger").exists()
     assert d["last_sync_at"] == "2026-11-30T14:00:00+08:00"
 
     tc = client.post("/api/v1/sync/test-connection", headers=auth_headers)
