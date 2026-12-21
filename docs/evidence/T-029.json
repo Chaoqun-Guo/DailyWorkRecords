@@ -1,0 +1,82 @@
+{
+  "task": "T-029",
+  "requirement": "R-01",
+  "criterion": "版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过",
+  "implementation": "backend/app/main.py",
+  "test": "tests/test_health.py",
+  "run": {
+    "task": "T-029",
+    "time": "2026-12-21T12:37:51+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-029"
+    ],
+    "contract": "4c17a6e11ebab19ffbda545df6a8384adcab66f47456490e824815f65300f1e9",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-029",
+    "fingerprint": "4b207f2fcb79d204c5dfe0c143b70d21177dd7d4e97e63abf066cc199d75c09e",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "本项验收合并、正式发布及本机同版部署。业务写入、恢复、迁移、初始化和拉取仅在隔离资源测试。真实 WebDAV 上传、异地灾备、真实外部模型和联网冷构建未验。历史业务验收独立。",
+  "review": "独立复核 8 个待推送提交的路径与新增敏感模式，唯一 URL 口令命中为 .invalid 测试夹具。检查快进祖先、版本、挂载、依赖及回退组合。旧版不支持 strict 参数，改用只读连接调用严格服务。首次在线文件核对误改插件内 frontend 路径，改为仅映射仓库根目录 frontend 后重验全部通过。未改生产文件来适配检查。",
+  "gates": {
+    "G01": "PASS 任务池成果与分享口令修复已合并，版本、公开标签、发布页及本机服务一致。",
+    "G02": "PASS FastAPI、健康、配置、MCP 和新系统包版本更新为 2.2.0。",
+    "G03": "PASS 沿用单 Worker 与库 v1，先停后端再配套切换只读宿主插件。",
+    "G04": "PASS 核对 OpenAPI、服务配置与 8 份前端响应。隔离回归覆盖网页和 API 口令规则。",
+    "G05": "PASS 隔离实机联动，剪藏转任务、选择性初始化、重挂与回读正常。",
+    "G06": "PASS 隔离验证知识版本读写与降级，加密包恢复，现用升级前恢复点双版本验真。",
+    "G07": "PASS 隔离缺失或错误 PULL 返回 422，清单未变。纯空白分享被拒。",
+    "G08": "PASS 切换前后严格一致性均通过，原库 v1、无恢复冻结和活动事务。",
+    "G09": "PASS 禁网合成测试，密钥及插件只读，配置和敏感文件未随版本发布。",
+    "G10": "PASS 隔离验证迁移故障回滚、同步互斥及跨资源补偿。",
+    "G11": "PASS release 回执有效，完整离线与另跑的实机系统测试无跳过。",
+    "G12": "PASS 独立后端与 rclone、模型替身联测，另验插件状态与协议。",
+    "G13": "PASS 455 项离线和另跑的 11 项实机均通过，镜像内定向回归另列。",
+    "G14": "PASS 独立复审合并范围和部署结果，复验路径差异，未遗留本次发布阻断项。",
+    "G15": "PASS 运维手册及 CHANGELOG 同步升级、分享、令牌与回退边界，发布页链接 SDK。",
+    "G16": "PASS 回执、环境、命令、镜像、实现提交及实机边界见本文件。",
+    "G17": "PASS 原子推送 main 与注释标签，保留旧镜像、插件提交和验真恢复点。",
+    "G18": "PASS 离线、实机、生产与用户签收分记。未迁生产库、拉取或更改调度。"
+  },
+  "implementationCommit": "3b948396b29a9ae495b3bc9c87e5ca2e02662d82",
+  "documentation": [
+    "docs/OPERATIONS.md"
+  ],
+  "release": {
+    "tag": "v2.2.0",
+    "url": "https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0",
+    "publishedAt": "2026-12-21T04:47:20Z",
+    "integration": "main 从 b210313 快进至实现提交。git push --atomic 后 git ls-remote 核对 main 与标签解引用，gh release view 核对正式版，均退出 0。后续仅补验收记录。"
+  },
+  "images": {
+    "backend": "sha256:6d01ca28540ff6a03285f9895191b0d4745b6edfc33d6ad5c73205b9f043fe7a",
+    "sync": "sha256:7609a685f3314f9b1cd907c078dbd6095c43b85e87783f68a368e207b511b1be",
+    "base": "sha256:65de1e97e65ae48ae7755280212a519ad8771246273257069b494e445f7cd2bc",
+    "build": "后端 Dockerfile 检查，隔离副本 docker build --network=none --pull=false，沿用 v2.1.0 依赖层，按清单复核 40 个依赖和 313 个文件，pip check 通过。同步镜像按 Dockerfile 重建，摘要与现用一致。"
+  },
+  "isolated": {
+    "window": "2026-12-21 12:37–12:44 +08:00，运行环境见回执。镜像内 Linux arm64 Python 3.11.18。",
+    "release": "466 收集，455 通过，11 实机另跑，0 跳过，253 warnings，354.35 秒。Node 26.15.1。主树重验指纹与环境匹配。",
+    "context": "make context webdav，退出 0。构建上下文检查及 rclone 1.76.0 隔离验证通过。",
+    "live": "docker compose --env-file live.env exec -T app python -B /suite/run.py，tests/test_system_e2e_live.py 11 通过，0 跳过，22 warnings，退出 0。独立 tmpfs 与回环，模型替身。另跑 check.py 核对 PULL、剪藏、任务和重挂 38 个插件，退出 0。",
+    "command": "python -B -m pytest -q -p no:cacheprovider --disable-warnings --tb=short /suite/tests/test_backlog_integrity.py /suite/tests/test_system_backup.py /suite/tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore /suite/tests/test_notifications_reliability.py::test_migration_fault_rollback /suite/tests/test_health.py /suite/tests/test_records.py /suite/tests/test_problems.py /suite/tests/test_projects.py /suite/tests/test_knowledge_search_dashboard.py /suite/tests/test_shares_manage.py /suite/tests/test_plugin_sdk_integration.py /suite/tests/test_daily_hotspots.py /suite/tests/test_business_loops.py /suite/tests/test_subproject_c.py::test_inactive_cleanup_low_limit_and_rollback /suite/tests/test_subproject_c.py::test_token_permanent_delete_and_inactive_cleanup /suite/tests/test_subproject_d.py::test_share_links_create_all_types_validation_and_auth -k 'not test_business_browser'",
+    "imageTests": "50 通过，1 个浏览器用例在离线运行，10 warnings，退出 0。含加密备份恢复、旧库迁移与回滚。与其他套件存在重叠。",
+    "rollback": "12:42 禁网环境共享一次性数据，2.1.0 创建知识，2.2.0 编辑并读历史，回到 2.1.0 保留当前正文及 v1.md，严格检查通过。"
+  },
+  "production": {
+    "window": "2026-12-21 +08:00。12:44 创建升级前加密包，新旧版本均校验清单、SQLite 和密文 SHA-256。12:46:18 至 12:46:25 仅停止和重建 backend。",
+    "command": "docker compose stop -t 30 backend，快进 main 和标记已验镜像，docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend，退出 0。",
+    "reads": "回环健康、登录、配置、OpenAPI、严格一致性、记录、项目、任务、问题、报告、知识、检索、分享、插件调度和备份回读通过。38/38 插件启用。运行目录对比 313 个文件无差异。",
+    "rollback": "未触发。另授权后使用 dailyworkrecords-backend:pre-v2.2.0 与 b210313 的插件，按运维手册复核兼容性。",
+    "monitor": "12:50:17 后端 healthy，切换后 docker logs ERROR、Traceback 和 WARNING 均 0 行。三个服务均在运行，重启计数 0，sync 与 WebDAV 的容器 ID 和启动时间未变。",
+    "sync": "切换前 12:45:15 和切换后 12:50:16 定时任务均 failed / SOURCE_EMPTY / exit 5。后一次源文件 0、上传 0，在传输前阻断。保留保护阈值、不触发手动上传或远端拉取。本项不认定真实同步通过。"
+  }
+}

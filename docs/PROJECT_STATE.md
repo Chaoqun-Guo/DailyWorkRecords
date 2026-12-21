@@ -1,10 +1,10 @@
 # 项目状态与任务池
 
-当前公开版本和本机运行版本为 [v2.1.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.1.0)（b1a8928，2026-12-20）。含 T-017 至 T-021 的同步、手册、工作台与插件更新。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 对照本机检查点与 Git 现场。接手基线 e98638b，用户确认的历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+当前公开版本和本机运行版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机于 2026-12-20 12:42（北京时间）仅重建 backend 407ce6ed3231 / 镜像 65de1e97e65a。原 sync 9b6ae2d1da7d / 镜像 7609a685f331 与内置 WebDAV 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。部署前已出现 SOURCE_EMPTY，空工作区受保护，未向远端写入测试数据，详见 T-022。库 v1 未迁移，密钥只读，升级前加密恢复点由新旧后端验真。回退须另授权，使用 dailyworkrecords-backend:pre-v2.1.0（48c8ff4d171f）与 5d2d637 的宿主插件配套，保留现用同步镜像。历史部署见 T-015、T-017，数据边界见 D03、D06。工程验收与历史业务签收分别记录。
+本机于 2026-12-21 12:46（北京时间）切换宿主插件并仅重建 backend ed2d58105b25 / 镜像 6d01ca28540f。库 v1 未迁移，密钥与插件只读。新旧后端均已验真升级前加密包。回退需另授权，配套使用 dailyworkrecords-backend:pre-v2.2.0（65de1e97e65a）与 b210313 的插件，详见[运维手册](OPERATIONS.md)。历史部署见 T-015、T-017、T-022，数据边界见 D03、D06。
 
-开发候选在本地 codex/T023-backlog。为避免修改现用插件挂载，未切换主工作树。T-005 至 T-007 的生产列指 T-020 随 v2.1.0 上线的既有修复。新验收仅覆盖各自回执及其附加证据，不推定历史业务签收。
+原 sync 9b6ae2d1da7d / 镜像 7609a685f331 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。切换前后均因 SOURCE_EMPTY 暂停传输，未验证真实上传。 详见[本次发布证据](evidence/T-029.json)。T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
 ## 唯一任务表
 
@@ -14,16 +14,16 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 |T-001|R-01|MAINTENANCE|P0|重建自治工程体系，修复检查点对已删文件和固定分支的依赖|本地 Git、CLI、虚拟环境|V01–V10 可追溯，失败拒绝关闭，安全恢复并隔离回归|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|scripts/checkpoint.py|tests/test_engineering_gates.py|T-001.json|历史业务签收独立|本项停止，等待新授权|release|
 |T-002|R-08|RELEASE|P0|旧部署与候选不同，核对单进程、Secret、旧库、备份、同步窗口及实机兼容性（原 WM5-03）|发布授权及同版本隔离副本|升级和恢复演练后核对健康、业务与指纹|DEFERRED|NOT_REVIEWED|DEPLOYED|backend/app/cli/migrate.py|tests/test_system_e2e_live.py|NONE|升级见 T-015，隔离实机 11 项已补验见 T-016，外部模型使用替身|历史独立发布单不重复执行；真实外部服务效果未验|release|
-|T-003|R-09|AUDIT|P0|复核插件身份、数据库代理及外呼最小权限（TD-001～003），T-021 整改调试身份，复核其他插件权限|合成身份与网络替身|未授权操作被拒且正常授权可用|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/agent-companion/backend/entry.py|tests/test_plugin_sdk_integration.py|T-003.json|同进程可信插件，非沙箱。真实外呼未验|本项停止，等待新授权|release|
+|T-003|R-09|AUDIT|P0|复核插件身份、数据库代理及外呼最小权限（TD-001～003），T-021 整改调试身份，复核其他插件权限|合成身份与网络替身|未授权操作被拒且正常授权可用|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/agent-companion/backend/entry.py|tests/test_plugin_sdk_integration.py|T-003.json|同进程可信插件，非沙箱。真实外呼未验|本项停止，等待新授权|release|
 |T-004|R-07|MAINTENANCE|P0|原 OFFSITE-01～03 缺独立灾备目标|资源及外传授权|接入、上传验真、异地恢复比对|BLOCKED|DEFERRED|NOT_DEPLOYED|backend/app/services/system_backup_service.py|tests/test_system_backup.py|NONE|同宿主失效|缺独立介质和外传授权，仅复验本地隔离恢复|release|
 |T-005|R-06|BUG|P1|MCP 更新任务调用 update_status，TaskService 定义 change_status（TD-009）|隔离任务和作用域|合法请求状态回读且越权拒绝|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/routers/mcp.py|tests/test_business_loops.py|T-005.json|T-020 已覆盖写作用域与状态回读|本项停止，等待新授权|release|
 |T-006|R-04|BUG|P1|解决问题即提示已沉淀，后端 change_status 只更新问题（TD-007）|确认是否独立建文章|提示与知识查询结果一致|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/problems.js|tests/test_problems.py|T-006.json|T-020 已核验方案随状态保存并可查|本项停止，等待新授权|release|
 |T-007|R-03|BUG|P1|手写项目总结写盘后仅当次渲染，未见总结列表读取路由，统计有分页截断（TD-013）|历史格式及大样本|重载可查，跨页统计准确|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-007.json|T-020 已核验手写总结和 501 条统计|本项停止，等待新授权|release|
-|T-008|R-05|TECH_DEBT|P2|全局 LIKE 分页前聚合全部匹配项，语义候选有上限（TD-014）|多语言数据集|验证排序、翻页与召回边界|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/search_repo.py|tests/test_knowledge_search_dashboard.py|T-008.json|语义窗口有限，混合模式保留全量关键词候选|本项停止，等待新授权|release|
-|T-009|R-08|AUDIT|P0|历史 TD-004～006、008、015～018、028 涉及同步、恢复、附件及跨实体一致性，已有整改但缺逐项重验|合成故障与旧库|逐项复现或给出反证，核对原库与文件|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_backlog_integrity.py|T-009.json|真实历史元数据 UNKNOWN，不靠重建还原|本项停止，等待新授权|release|
-|T-010|R-02|AUDIT|P1|旧清单其余 TD-010～012、019～027、029～036 涉及采集转化、深链、通知、授权、交互和测试覆盖|e98638b 历史审计与对应源码|逐条核验并为可复现问题单独编号|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/notes.js|tests/test_business_loops.py|T-010.json|详见证据 TD 明细，规则和工程余项见 T-026、T-027。旧 API 纯空白行为后续见 T-028|本项停止，等待新授权|release|
-|T-011|R-07|ENHANCEMENT|P1|系统加密包 API 未见设置页操作链，内容 ZIP 不能覆盖原库|合成密钥与隔离副本|明确管理入口及可恢复边界|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/routers/backup.py|tests/test_system_backup.py|T-011.json|下载需安全上下文，异地演练见 T-004|本项停止，等待新授权|release|
-|T-012|R-01|TECH_DEBT|P2|镜像 Python 3.11 与本机不同，依赖范围和 rclone latest 漂移|目标平台缓存|同镜像构建可追溯且通过回归|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/Dockerfile|tests/test_health.py|T-012.json|复用已核验的 arm64 依赖层，未验证联网冷构建|本项停止，等待新授权|release|
+|T-008|R-05|TECH_DEBT|P2|全局 LIKE 分页前聚合全部匹配项，语义候选有上限（TD-014）|多语言数据集|验证排序、翻页与召回边界|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/search_repo.py|tests/test_knowledge_search_dashboard.py|T-008.json|语义窗口有限，混合模式保留全量关键词候选|本项停止，等待新授权|release|
+|T-009|R-08|AUDIT|P0|历史 TD-004～006、008、015～018、028 涉及同步、恢复、附件及跨实体一致性，已有整改但缺逐项重验|合成故障与旧库|逐项复现或给出反证，核对原库与文件|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/integrity_service.py|tests/test_backlog_integrity.py|T-009.json|真实历史元数据 UNKNOWN，不靠重建还原|本项停止，等待新授权|release|
+|T-010|R-02|AUDIT|P1|旧清单其余 TD-010～012、019～027、029～036 涉及采集转化、深链、通知、授权、交互和测试覆盖|e98638b 历史审计与对应源码|逐条核验并为可复现问题单独编号|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/notes.js|tests/test_business_loops.py|T-010.json|详见证据 TD 明细，规则和工程余项见 T-026、T-027。旧 API 纯空白行为后续见 T-028|本项停止，等待新授权|release|
+|T-011|R-07|ENHANCEMENT|P1|系统加密包 API 未见设置页操作链，内容 ZIP 不能覆盖原库|合成密钥与隔离副本|明确管理入口及可恢复边界|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/routers/backup.py|tests/test_system_backup.py|T-011.json|下载需安全上下文，异地演练见 T-004|本项停止，等待新授权|release|
+|T-012|R-01|TECH_DEBT|P2|镜像 Python 3.11 与本机不同，依赖范围和 rclone latest 漂移|目标平台缓存|同镜像构建可追溯且通过回归|CLOSED|NOT_REVIEWED|DEPLOYED|backend/Dockerfile|tests/test_health.py|T-012.json|复用已核验的 arm64 依赖层，未验证联网冷构建|本项停止，等待新授权|release|
 |T-013|R-08|AUDIT|P1|12 月 15 日中断期间服务重新启动且空目录数量变化，历史触发来源 UNKNOWN|可用的历史运维证据|区分健康探针与其他变更，核实中断期间触发来源|BLOCKED|NOT_REVIEWED|UNKNOWN|docker-compose.yml|tests/test_live_safety.py|NONE|当前运行正常，旧事件未归因|T-001 仅证实探针，12 月 15–17 日 Docker 启停事件查询无记录，待原始审计日志|release|
 |T-014|R-09|BUG|P1|PDF 工具箱点击处理报错或长时间等待|插件请求、PyMuPDF、隔离浏览器|处理等待有界，失败可见可重试，中文文件生成下载及历史回读成功|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/pdf-toolkit/frontend/index.js|tests/test_pdf_toolkit_browser.py|T-014.json|超时后服务端可能仍在执行|本项停止，等待新授权|test|
 |T-015|R-01|RELEASE|P0|将 PDF 修复合入主分支并提交、推送、发布和本地部署|T-014、T-002、远端、备份及兼容性|完整门禁，主分支远端一致，发布可追溯，部署后健康和业务验证|CLOSED|NOT_REVIEWED|DEPLOYED|scripts/quality.py|tests/test_system_backup.py|T-015.json|插件仍直挂，后续改动须隔离；回退须核库版本|本项停止，等待新授权|release|
@@ -34,12 +34,12 @@
 |T-020|R-09|BUG|P1|审计六模块及全部内置插件，修复初始化遗漏使用历史、拉取未确认|隔离业务、插件、WebDAV|R-02 至 R-05 与 R-07、R-08 核验联动，插件逐项核对，选定重置可回读，取消拉取零写入|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_business_loops.py|T-020.json|外部服务及历史行为按实际证据限定|本项停止，等待新授权|release|
 |T-021|R-09|BUG|P1|整改插件审计发现的真实触发、重复执行、剪藏漏事件、调试授权和历史写入问题|T-020 与独立 codex/T021-plugin-integration 工作树|确认或取消可验证，流水线无失败重放，站内剪藏联动，调试受限且 ZIP 不泄露凭据，演示历史异常可见|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_phase4_platform_upgrades.py|T-021.json|源码直挂，后续仍需配套后端切换|本项停止，等待新授权|release|
 |T-022|R-01|RELEASE|P0|合并、发布 v2.1.0 并部署到本机|T-020、T-021、GitHub、Docker 和验真恢复点|完整回归、版本发布、同版部署和关键读取通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-022.json|插件直挂，回退需同版源码|本项停止，等待新授权|release|
-|T-023|R-09|ENHANCEMENT|P0|按优先级处理 T-002 至 T-013 任务池，补齐权限、备份与查询闭环|独立 codex/T023-backlog，合成服务和旧库|逐项复核，修复可复现主链，执行完整回归，隔离阻塞项|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|T-023.json|仅本地候选，异地、归因、规则和长期改造分别跟踪|本项停止，等待新授权|release|
+|T-023|R-09|ENHANCEMENT|P0|按优先级处理 T-002 至 T-013 任务池，补齐权限、备份与查询闭环|独立 codex/T023-backlog，合成服务和旧库|逐项复核，修复可复现主链，执行完整回归，隔离阻塞项|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|T-023.json|异地、归因、规则和长期改造分别跟踪|本项停止，等待新授权|release|
 |T-024|R-01|MAINTENANCE|P2|TD-020，27 个模块 247 项未分类，分组门禁易漏测|pytest 收集钩子和分组规则|全收集无项目标记缺口，未知模块缺标记报错，实机隔离保持|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|tests/conftest.py|tests/test_engineering_gates.py|T-024.json|分组重叠，不可相加|本项停止，等待新授权|release|
-|T-025|R-06|BUG|P2|TD-029，清理失效令牌一次绑定全部 ID 会超 SQLite 参数上限|TokenRepo 与事务|低参数限额下正确计数、保留活跃令牌、失败整批回滚|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/token_repo.py|tests/test_subproject_c.py|T-025.json|受控 SQLite 验证，未清理现用令牌|本项停止，等待新授权|release|
+|T-025|R-06|BUG|P2|TD-029，清理失效令牌一次绑定全部 ID 会超 SQLite 参数上限|TokenRepo 与事务|低参数限额下正确计数、保留活跃令牌、失败整批回滚|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/token_repo.py|tests/test_subproject_c.py|T-025.json|受控 SQLite 验证，未清理现用令牌|本项停止，等待新授权|release|
 |T-026|R-02|AUDIT|P2|TD-011、012、024 的转化、历史、里程碑联动和定时补跑会改变业务或保留策略，见 T-010|产品规则与独立授权|明确是否复制实体、跨状态联动、延时执行与轮换后再验|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/backup_service.py|tests/test_subproject_d.py|NONE|错过定时分钟不执行，未授权修改保留策略|保留现状，待明确规则|release|
 |T-027|R-09|TECH_DEBT|P2|TD-026、029、032、033、036，直接读取 Markdown、整包内存、旧表、跨页竞态及依赖弃用，详见 T-010 分项|扩展 SDK、兼容矩阵与历史数据策略|兼容性、内存与导航基准和迁移证据齐备再拆分变更|DEFERRED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|NONE|不承诺插件进程隔离，旧表不清退|单独规划跨模块改造，禁止自动改库|release|
-|T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|T-028.json|已公开的旧分享不自动加密|本项停止，等待新授权|release|
-|T-029|R-01|RELEASE|P0|把任务池和分享口令修复合入主分支、发布 v2.2.0 并本地部署|b7ee502、GitHub、隔离门禁和加密恢复点|版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/main.py|tests/test_health.py|NONE|插件直挂，保持原定时同步|发布验证与回退准备|release|
+|T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|T-028.json|已公开的旧分享不自动加密|本项停止，等待新授权|release|
+|T-029|R-01|RELEASE|P0|把任务池和分享口令修复合入主分支、发布 v2.2.0 并本地部署|b7ee502、GitHub、隔离门禁和加密恢复点|版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-029.json|插件随版本配套回退，实际上传与异地恢复未验|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
