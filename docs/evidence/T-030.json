@@ -1,0 +1,110 @@
+{
+  "task": "T-030",
+  "requirement": "R-08",
+  "criterion": "独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护",
+  "implementation": "frontend/js/pages/settings.js",
+  "test": "tests/test_business_loops.py",
+  "run": {
+    "task": "T-030",
+    "time": "2026-12-21T18:04:25+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-030"
+    ],
+    "contract": "07d711393129030d83a92fff03009f21aa1b74e36816c60856d20fb62f93761f",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-030",
+    "fingerprint": "75f96674afe96cd7199c88187b6bcad5af03956e25aaf8bd747a15222dd9c3ee",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "455 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "T-030 本机修复，保留应用版本 2.2.0，按提交与镜像区分。原客户端何处中断未证实。未操作用户浏览器，未验证异地灾备或实际上传，未推送或发版。",
+  "review": "独立复核网络故障到页面的传播、旧端兼容、鉴权、迟到回包和写路径。概览只复用已有状态源，省略命令诊断，不触发同步。局部回读仅更新原模块节点，主页面以占位节点核对当前渲染。恢复门控、手动拉取和冲突写入授权未放宽。检查 13 个变更文件及敏感模式，未发现阻断项。",
+  "diagnosis": "切换前多次 GET /system/config 和 /sync/conflicts 为 200，同组缺少 /sync/status。旧界面把状态请求纳入整页 Promise.all。隔离 Chrome 拒绝该请求后原用例在 settings network failure 步骤失败。",
+  "tests": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser",
+      "exit": 1,
+      "result": "修改实现前在 tests/business.html 注入 Failed to fetch，Chrome 回归失败。",
+      "time": "2026-12-21 13:00 +08:00"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser tests/test_sync_and_milestones.py tests/test_integrity_sync.py",
+      "exit": 0,
+      "result": "11 通过，8 warnings。最终回归另增概览 404 回旧端断言。",
+      "time": "2026-12-21 18:03 +08:00"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "315 必备、37 排除。rclone 1.76.0 预览、合并、锁和并发通过。",
+      "time": "2026-12-21 18:04 +08:00"
+    },
+    {
+      "command": "docker build --pull=false --network=none",
+      "exit": 0,
+      "result": "质量副本上沿用本机 v2.2.0 依赖层，按原 COPY 规则加载 app、static、plugins。非联网冷构建。同步镜像重建摘要与在用一致。",
+      "time": "2026-12-21 18:05 +08:00"
+    },
+    {
+      "command": "docker run --rm --pull never -i --network none --read-only --tmpfs /tmp:rw,size=320m --cap-drop ALL --security-opt no-new-privileges sha256:b8f36cadb21b944c825ebafc8839d79dceb97943591fb5056836ba34fbf01dbf python -B -",
+      "exit": 0,
+      "result": "合成环境，pip check、Uvicorn 与回环 HTTP 验证未登录 401、配置依赖、概览与诊断一致、无触发信号、38 插件、严格检查及脚本响应。",
+      "time": "2026-12-21 18:05 +08:00"
+    },
+    {
+      "command": "docker compose --env-file live.env exec -T app python -B /suite/run.py",
+      "exit": 0,
+      "result": "tests/test_system_e2e_live.py 11 通过，0 跳过，22 warnings。独立临时 Compose，仅回环与 tmpfs，rclone 和模型替身。已清理。",
+      "time": "2026-12-21 18:07 +08:00"
+    }
+  ],
+  "images": {
+    "source": "619e5b641bafba4287dee24676095d37b1e5f00188fedd0672f8c8d0077ee5e4",
+    "backend": "sha256:b8f36cadb21b944c825ebafc8839d79dceb97943591fb5056836ba34fbf01dbf",
+    "rollback": "sha256:6d01ca28540ff6a03285f9895191b0d4745b6edfc33d6ad5c73205b9f043fe7a"
+  },
+  "implementationCommit": "c6b51154bf1a02d1e0f3c33df97470f1c438ac2e",
+  "regression": "466 项收集，离线 455 通过、0 跳过，另选 11 项隔离实机见 tests。离线 253 warnings，332.39 秒，Node 26.15.1。首次登记测试时填了 HTML 夹具，门禁退出 2。更正为实际 Python 测试入口后执行完整 release，未缩减范围。",
+  "production": {
+    "window": "2026-12-21 +08:00，18:10:35 加密恢复点，18:10:49–18:10:56 仅重建 backend。",
+    "command": "docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend",
+    "exit": 0,
+    "checks": "18:11 旧版与修复版同一密文、SQLite v1、清单和 SHA-256 验真。旧包保留。宿主 8080 健康、未登录概览 401、三个入口脚本 no-cache 和字节匹配。容器内回环已登录配置依赖、概览字段与完整状态对比、38 个插件、业务回读、恢复门控和严格完整性通过。313 文件比对通过，密钥与插件只读，容器配置一致。",
+    "rollback": "未触发。另行授权后保留本机 v2.2.0 镜像与相同插件回退能力。未迁库，未触发同步或拉取。",
+    "observation": "18:08:36 与 18:13:37 均 failed / SOURCE_EMPTY / exit 5。切换后首轮本地源 0、传输 0，概览与诊断一致。后端日志错误及警告均 0 行，三个容器重启数 0。原 sync 和 WebDAV 未重建。"
+  },
+  "gates": {
+    "G01": "PASS 复现原故障，隔离浏览器验证受影响模块、重试和设置主页面。",
+    "G02": "PASS 由实际状态源提供概览，失败明确标未知，冲突列表失败不展示零记录。",
+    "G03": "PASS 复用 SyncService、认证路由、前端 api 和恢复门控。",
+    "G04": "PASS 摘要七字段与已认证诊断接口一致，旧服务 404 兼容通过。",
+    "G05": "PASS Chrome 验证原路径拦截、双项失败、单项重试保留未保存输入、核心配置重新加载。",
+    "G06": "PASS 只读修复未改持久化。合成状态文件读取及系统包验真通过。",
+    "G07": "PASS 浏览器模拟 Failed to fetch，核心配置失败不提供写入口，状态与冲突分别重试。",
+    "G08": "PASS 严格一致性检查及隔离冲突处理、备份恢复回归通过。",
+    "G09": "PASS 未登录 401，未增加写操作，保留恢复门控、PULL 和密钥保护。",
+    "G10": "PASS 独立模块更新不替换其他模块，页面占位与原节点限制过期回包。同步锁实测通过。",
+    "G11": "PASS release 及独立实机均无跳过。诊断期间原失败与后续整改结果分记。",
+    "G12": "PASS 禁网镜像读取配置和插件，独立 rclone 与后端实机套件通过。",
+    "G13": "PASS 455 项离线回归含浏览器与同步测试，11 项隔离实机单列。",
+    "G14": "PASS 复审鉴权、未知状态、兼容、异步渲染及生产边界，未见阻断项。",
+    "G15": "PASS 同一实现提交更新合并需求、使用、架构、开发与 SDK、运维手册及变更日志。",
+    "G16": "PASS 附命令、回执、环境、实现、镜像与本机核验边界。",
+    "G17": "PASS 按路径审查、敏感扫描、本地提交及回退镜像已核对。",
+    "G18": "PASS 用户签收独立，本机部署，无公开发布。"
+  }
+}

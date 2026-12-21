@@ -1,10 +1,10 @@
 # 项目状态与任务池
 
-当前公开版本和本机运行版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机于 2026-12-21 12:46（北京时间）切换宿主插件并仅重建 backend ed2d58105b25 / 镜像 6d01ca28540f。库 v1 未迁移，密钥与插件只读。新旧后端均已验真升级前加密包。回退需另授权，配套使用 dailyworkrecords-backend:pre-v2.2.0（65de1e97e65a）与 b210313 的插件，详见[运维手册](OPERATIONS.md)。历史部署见 T-015、T-017、T-022，数据边界见 D03、D06。
+本机运行 v2.2.0 加 [T-030 本地修复](evidence/T-030.json)（c6b5115，未推送）。2026-12-21 18:10（北京时间）仅重建 backend 24a727390524 / 镜像 b8f36cadb21b。数据库保持 v1，插件与密钥只读，切换前后验真同一加密恢复点。经另行授权可用 v2.2.0 镜像 6d01ca28540f 配套当前插件回退。历史部署见 T-015、T-017、T-022、[T-029](evidence/T-029.json)，数据边界见 D03、D06。
 
-原 sync 9b6ae2d1da7d / 镜像 7609a685f331 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。切换前后均因 SOURCE_EMPTY 暂停传输，未验证真实上传。 详见[本次发布证据](evidence/T-029.json)。T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
+原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
 ## 唯一任务表
 
@@ -41,6 +41,6 @@
 |T-027|R-09|TECH_DEBT|P2|TD-026、029、032、033、036，直接读取 Markdown、整包内存、旧表、跨页竞态及依赖弃用，详见 T-010 分项|扩展 SDK、兼容矩阵与历史数据策略|兼容性、内存与导航基准和迁移证据齐备再拆分变更|DEFERRED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|NONE|不承诺插件进程隔离，旧表不清退|单独规划跨模块改造，禁止自动改库|release|
 |T-028|R-06|SECURITY|P0|用户确认网页和 API 均拒绝纯空白口令，其他密码保留首尾空格，防止误公开|分享创建与验证、D08|拒绝不落库，空串仍公开，精确匹配含空格口令，旧链接不改写|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/share_service.py|tests/test_shares_manage.py|T-028.json|已公开的旧分享不自动加密|本项停止，等待新授权|release|
 |T-029|R-01|RELEASE|P0|把任务池和分享口令修复合入主分支、发布 v2.2.0 并本地部署|b7ee502、GitHub、隔离门禁和加密恢复点|版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-029.json|插件随版本配套回退，实际上传与异地恢复未验|本项停止，等待新授权|release|
-|T-030|R-08|BUG|P1|系统配置整页 Failed to fetch，同步状态请求未到达时并行加载整体失败|系统配置、恢复门控和同步状态|独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/settings.js|tests/test_business_loops.py|NONE|客户端未送达原因待核|完整回归、镜像验证与本机部署|release|
+|T-030|R-08|BUG|P1|系统配置整页 Failed to fetch，同步状态请求未到达时并行加载整体失败|系统配置、恢复门控和同步状态|独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/settings.js|tests/test_business_loops.py|T-030.json|原浏览器拦截或网络中断的具体原因未证实|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
