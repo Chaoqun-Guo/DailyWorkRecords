@@ -324,7 +324,7 @@ def mcp_jsonrpc_endpoint(
             {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "dailyworkrecords-mcp", "version": "2.1.0"},
+                "serverInfo": {"name": "dailyworkrecords-mcp", "version": "2.2.0"},
             },
         )
     if method == "notifications/initialized":
