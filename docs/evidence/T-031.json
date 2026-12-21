@@ -1,0 +1,114 @@
+{
+  "task": "T-031",
+  "requirement": "R-07",
+  "criterion": "两类独立预览和确认，单选互保、双选清除，历史、调度和权限一致，保留未选资源",
+  "implementation": "backend/app/services/system_init_service.py",
+  "test": "tests/test_system_init.py",
+  "run": {
+    "task": "T-031",
+    "time": "2026-12-21T18:19:07+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-031"
+    ],
+    "contract": "13acc98bae79d23d637af2bd357ab79bcd421e1ca4537d0e10bd69e53b71cc34",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-031",
+    "fingerprint": "1639bb6cd1b2c14f1c0a923b6f6ace39b5e21729a09b4304d4e2fc05c990a855",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "458 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "T-031 本地修复。三组实际初始化仅使用隔离测试数据，现用环境仅核对初始化预览，未执行重置、迁库、手动同步或拉取，未推送。用户验收独立。",
+  "review": "复审资源白名单、SQL 计数和删除、最近使用与导航偏好分界、插件重挂及浏览器清理时机。运行数据按 SDK 私有目录分类，包含插件自行保存的规则、订阅和保险库。重置配置可能重新启用默认任务。单独卸载自定义包仍会删除该插件配置。检查 14 个文件的路径和敏感模式。未发现阻断项。",
+  "tests": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_system_init.py::test_plugin_reset_boundaries",
+      "exit": 1,
+      "result": "旧实现 3 项失败。仅选运行数据后 PDF 设置从 87 回到默认 50，旧接口不接受独立配置项。",
+      "time": "2026-12-21 18:17 +08:00"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_system_init.py tests/test_consistency_and_init_trash.py",
+      "exit": 0,
+      "result": "16 通过。包括单选、双选、口令错误、重复资源、恢复点、导航与调度历史、重挂、密钥及选择范围。",
+      "time": "2026-12-21 18:17 +08:00"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "隔离 Chrome 加回环 TestClient，tests/business.html 验证选择、确认取消、配置重置、数据清理、当前页暂存、最近使用和核心记录。",
+      "time": "2026-12-21 18:18 +08:00"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "315 必备，37 排除。rclone 1.76.0 隔离验证通过。",
+      "time": "2026-12-21 18:19 +08:00"
+    },
+    {
+      "command": "docker build --pull=false --network=none",
+      "exit": 0,
+      "result": "质量副本沿用 v2.2.0 依赖层，按原 COPY 规则加载 app、static、plugins，非联网冷构建。同步校验镜像与在用摘要一致。",
+      "time": "2026-12-21 18:19 +08:00"
+    },
+    {
+      "command": "docker compose --env-file live.env exec -T app python -B /suite/run.py",
+      "exit": 0,
+      "result": "tests/test_system_e2e_live.py 11 通过，0 跳过，含预览 13 类与插件分组断言。独立临时 Compose、回环 rclone、模型替身和 tmpfs。已清理。",
+      "time": "2026-12-21 18:19 +08:00"
+    },
+    {
+      "command": "docker run --rm --pull never -i --network none --read-only --tmpfs /tmp:rw,size=320m --cap-drop ALL --security-opt no-new-privileges sha256:8d9081787510bed3eceeb86559c5d3343d7bf5f3e3b3e4b46a5a7178bdef6cb1 python -B -",
+      "exit": 0,
+      "result": "容器内临时脚本调用 Uvicorn 回环接口。预演密钥权限过宽触发 E-4006（两次退出 1），改用 0600 合成密钥重跑。两个单选及双选分别创建验真加密包。每轮重启进程后比对测试文件、配置值、密钥设置状态、停用状态、最近访问和置顶、核心记录及严格完整性。38 个插件正常。",
+      "time": "2026-12-21 18:20 +08:00"
+    }
+  ],
+  "images": {
+    "source": "b26fab2abb7358397f83ad0e10597f7d8ba08639f32700cbaeed9512efd0414f",
+    "backend": "sha256:8d9081787510bed3eceeb86559c5d3343d7bf5f3e3b3e4b46a5a7178bdef6cb1",
+    "rollback": "sha256:b8f36cadb21b944c825ebafc8839d79dceb97943591fb5056836ba34fbf01dbf"
+  },
+  "gates": {
+    "G01": "PASS F-160 对应两项独立预览、单选、双选与取消。",
+    "G02": "PASS 资源白名单、预览、删除、返回计数和界面重载均已接通。",
+    "G03": "PASS 沿用 SDK 配置、私有文件、系统偏好和维护门控，无迁库。",
+    "G04": "PASS 接口 13 类与页面动态计数一致，确认按所选项列出影响。",
+    "G05": "PASS 隔离 Chrome 实际操作确认、取消、两类单选和刷新。",
+    "G06": "PASS 三组重启回读保留项，验证每轮初始化前加密恢复点。",
+    "G07": "PASS 错误密码、缺少确认、预检失败与取消不得清理。临时密钥权限保护生效。",
+    "G08": "PASS 数据库设置、文件、最近使用、前端暂存和调度历史按范围保留或清除。",
+    "G09": "PASS 口令和 INIT 双重校验，密钥按插件范围处理，现用环境未执行重置。",
+    "G10": "PASS 复用维护租约、导入锁、同步互斥及原事务。数据与配置同时选中只重挂一次。",
+    "G11": "PASS 发布检查和独立实机无失败、跳过，初始故障另记。",
+    "G12": "PASS 禁网实例、实际插件注册、真实浏览器和隔离服务联合验证。",
+    "G13": "PASS 完整回归覆盖系统初始化、恢复、插件与上一项设置页修复。",
+    "G14": "PASS 独立复核选择范围、重挂回调、授权及兼容性。",
+    "G15": "PASS 同步修订需求、用户操作、SDK、架构、运维与未发布变更说明。",
+    "G16": "PASS 附回执、版本、命令、环境、隔离边界和部署记录。",
+    "G17": "PASS 候选差异及敏感检查通过，旧镜像与验真恢复点保留。",
+    "G18": "PASS 本机部署与隔离清除、用户签收、公开发布分别记录。"
+  },
+  "implementationCommit": "1beb534f55374b019bd8f861b7cc785fc9efdcc3",
+  "regression": "469 项收集，离线 458 通过，另跑 11 项实机。253 warnings，334.97 秒，Node 26.15.1。",
+  "production": {
+    "window": "2026-12-21 +08:00，18:25:17 加密恢复点，18:25:26–18:25:33 仅重建 backend。",
+    "command": "docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend",
+    "exit": 0,
+    "checks": "18:25:41 新旧后端同一密文、SQLite v1、清单和 SHA-256 验真，旧包保留。宿主健康、未登录预览 401、脚本字节匹配。容器内回环 GET 预览由 12 变为 13，OpenAPI 和标签匹配，38 插件、严格完整性通过。313 文件、挂载和配置一致。12 月 22 日 06:50 复核健康，后端错误、警告与容器重启均 0。原调度 SOURCE_EMPTY，未验证真实上传。",
+    "rollback": "未触发。另授权后可回退 t030-619e5b64，旧版 plugins_data 会同时清除配置。"
+  }
+}
