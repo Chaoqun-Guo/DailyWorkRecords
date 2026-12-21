@@ -1479,7 +1479,7 @@ export async function renderSettings(container, { query } = {}) {
         <button type="button" class="btn btn-sm btn-danger" id="sys-init-run" disabled>🧹 初始化所选资源 (0)</button>
       </div>
       <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 8px 0">
-        勾选需要清理重置的资源分类并确认执行；需输入确认词 <code>INIT</code> 与管理员密码双重校验。未勾选的资源与管理员登录密码、当前会话将完整保留。
+        勾选要重置的资源，输入 <code>INIT</code> 与管理员密码确认。插件运行数据和插件配置可分别勾选。请先核对影响范围和恢复点，卸载自定义插件会同时移除该插件设置。
       </p>
       ${
         initPreviewRes._error
@@ -1545,7 +1545,7 @@ export async function renderSettings(container, { query } = {}) {
       ${renderModuleCard("shares", "🔗 只读分享链接管理", `${(sharesRes.items || []).length} 条分享`, sharesBodyHtml, { cardId: "shares-module-card", openSet: openModules })}
       ${renderModuleCard("llm", "🤖 AI 大模型与推理服务配置", llmCfg.configured ? "已启用" : "未配置", llmBodyHtml, { cardId: "llm-config-card", openSet: openModules })}
       ${renderModuleCard("plugins", `🧩 插件扩展管理 (${(pluginsRes.items || []).length})`, `${(pluginsRes.items || []).length} 个插件`, pluginsBodyHtml, { openSet: openModules })}
-      ${renderModuleCard("sys-init", "🧹 系统初始化（按勾选资源重置）", "12 类可勾选资源", sysInitBodyHtml, { cardId: "sys-init-card", openSet: openModules })}
+      ${renderModuleCard("sys-init", "🧹 系统初始化（按勾选资源重置）", initPreviewRes._error ? "预览失败" : `${initResourceMap.size} 类可勾选资源`, sysInitBodyHtml, { cardId: "sys-init-card", openSet: openModules })}
       ${renderModuleCard("security", "🔐 账户安全与系统信息", `v${cfg.version} · ${cfg.tz}`, securityBodyHtml, { openSet: openModules })}
     `;
 
@@ -2757,9 +2757,13 @@ export async function renderSettings(container, { query } = {}) {
           return meta ? `${meta.label}（${meta.count} ${meta.unit}）` : id;
         })
         .join("、");
+      const pluginImpact = chosen
+        .filter((id) => initResourceMap.get(id)?.category === "plugins")
+        .map((id) => initResourceMap.get(id).description)
+        .join("。");
       const ok = await confirmDialog({
         title: "确认执行系统初始化",
-        message: `即将永久清理并重置以下 ${chosen.length} 类资源：${summaryLabels}。此操作不可恢复，是否继续？`,
+        message: `即将永久清理并重置以下 ${chosen.length} 类资源：${summaryLabels}。${pluginImpact ? pluginImpact + "。" : ""}此操作无法直接撤销，是否继续？`,
         confirmText: "确认初始化",
         dangerLevel: "high",
         requireWord: "INIT",
@@ -2774,7 +2778,7 @@ export async function renderSettings(container, { query } = {}) {
             admin_password: ok.password,
           }));
           await refreshLookups();
-          if (chosen.some(key => ["plugins_data", "custom_plugins", "system_prefs"].includes(key))) {
+          if (chosen.some(key => ["plugins_data", "plugins_config", "custom_plugins", "system_prefs"].includes(key))) {
             await loadActivePlugins();
           }
           const consistent = res?.integrity?.is_consistent ? "数据一致性正常" : "请检查完整性";

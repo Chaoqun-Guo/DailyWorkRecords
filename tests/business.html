@@ -301,7 +301,38 @@ try {
   localStorage.setItem("worklog_audio_to_meeting_text", "old");
   sessionStorage.setItem("worklog_data_handoff", "old");
   sessionStorage.setItem("other", "keep");
-  $('[data-init-res="plugins_data"]').click();
+  const initBox = id => $(`[data-init-res="${id}"]`);
+  const selected = () => Array.from(document.querySelectorAll(".sys-init-cb:checked"), cb => cb.dataset.initRes);
+  check($("#sys-init-card summary").textContent.includes("13 类") && selected().length === 0, "resource preview");
+  $("#sys-init-sel-business").click();
+  check(!initBox("plugins_data").checked && !initBox("plugins_config").checked, "business preset");
+  $("#sys-init-sel-all").click();
+  check(selected().length === 13, "all resources");
+  $("#sys-init-sel-none").click();
+  initBox("plugins_config").click();
+  check(selected().join() === "plugins_config", "config only");
+  sessionStorage.setItem("worklog_hs_sidebar_open", "1");
+  const previousRun = $("#sys-init-run");
+  previousRun.click();
+  check($("#modal-root").textContent.includes("插件配置") && !$("#modal-root").textContent.includes("插件运行数据"),
+        "wrong reset summary");
+  $("#confirm-cancel-btn").click();
+  check(sessionStorage.worklog_hs_sidebar_open === "1", "cancel reset");
+  previousRun.click();
+  for (const [id, value] of [["word", "INIT"], ["pw", "test-pass-123"]]) {
+    const field = $("#confirm-" + id + "-input");
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  }
+  $("#confirm-ok-btn").click();
+  await until(() => !previousRun.isConnected && initBox("plugins_data"), "config reset completion");
+  check(!sessionStorage.worklog_hs_sidebar_open && localStorage.worklog_audio_to_meeting_text === "old" &&
+        sessionStorage.worklog_data_handoff === "old", "configuration storage scope");
+  check((await api.get("/plugins/preferences")).recent.length === 1, "config lost recent");
+  sessionStorage.setItem("worklog_hs_sidebar_open", "1");
+  initBox("plugins_data").click();
+  check(selected().join() === "plugins_data", "data only");
+  const dataRun = $("#sys-init-run");
   plugins.recordRecentPluginByRoute(routes[1].route);
   $("#sys-init-run").click();
   for (const [id, value] of [["word", "INIT"], ["pw", "test-pass-123"]]) {
@@ -310,7 +341,9 @@ try {
     field.dispatchEvent(new Event("input"));
   }
   $("#confirm-ok-btn").click();
-  await until(() => $("#toast-container").textContent.includes("资源初始化"), "reset completion");
+  await until(() => !dataRun.isConnected && initBox("plugins_config"), "reset completion");
+  check($("#toast-container").textContent.includes("资源初始化"), "missing reset feedback");
+  check(sessionStorage.worklog_hs_sidebar_open === "1", "data reset lost configuration");
   await sleep(300);
   check(!localStorage.worklog_audio_to_meeting_text && !sessionStorage.worklog_data_handoff &&
         sessionStorage.other === "keep" && localStorage.worklog_access_token === "fixture", "storage scope");

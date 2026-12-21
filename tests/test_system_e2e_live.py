@@ -929,7 +929,12 @@ def test_system_live_milestones_links_shares_init_preview_and_slides(
     assert c.post("/api/v1/auth/verify-password", headers=hdr, json={"password": "wrong-pw"}).status_code == 400
     assert c.post("/api/v1/auth/verify-password", headers=hdr, json={"password": pw}).status_code == 200
     prev = c.get("/api/v1/system/initialize/preview", headers=hdr)
-    assert prev.status_code == 200 and len(prev.json()["data"]["resources"]) == 12
+    assert prev.status_code == 200
+    resources = prev.json()["data"]["resources"]
+    assert len(resources) == 13
+    assert {row["id"] for row in resources if row["category"] == "plugins"} == {
+        "plugins_data", "plugins_config", "custom_plugins",
+    }
 
     pid = ""
     tid = ""

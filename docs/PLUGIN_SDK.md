@@ -131,7 +131,9 @@ export async function register(uiCtx) {
 
 任务与问题的 HTTP 更新只有从其他状态转到 done 或 resolved 时才发 task.completed 或 problem.resolved，再次保存派发普通 updated 事件。调用服务本身不会自动触发路由事件。不要把多次事件当成多次用户授权。
 
-初始化 plugins_data 会卸载并重新注册已挂载插件，清除私有文件、事件与调度历史并恢复内置插件。注册函数应可重复运行，默认模板须与历史分开。调度重新按间隔计时。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
+系统初始化通过 `GET /api/v1/system/initialize/preview` 发现资源，`POST /api/v1/system/initialize` 需管理员会话、INIT 与密码。resources 传 `["plugins_data"]` 仅清除 ctx.data_dir 私有文件及使用历史，传 `["plugins_config"]` 重置 ctx.config、启停、排序与内置卸载标记。旧客户端若要同时重置两类，应明确传 `["plugins_data","plugins_config"]`。按 initialized 和 removed_counts 回读，不要把未选项当作已清理。插件设置和密钥应通过 settings_schema 与 ctx.config 管理，写入私有目录的规则和订阅等内容属于数据。
+
+两类均会重建插件上下文，注册函数应可重复运行并保留已有私有文件。默认模板须与历史分开。调度按重挂后的间隔重新计时，单独重置配置会保留历史统计。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
 
 网页剪藏成功入库后与外部剪藏一样派发 clip.saved。订阅失败可留部分结果，手动广播返回 503 时先核对事件日志和目标数据，不自动重放。IM 的 simulate 是真实调用。两者的手动执行按钮均先确认。
 

@@ -27,6 +27,7 @@ InitResourceId = Literal[
     "reports",
     "trash",
     "plugins_data",
+    "plugins_config",
     "custom_plugins",
     "backups",
     "integrations",
@@ -92,16 +93,24 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     },
     {
         "id": "plugins_data",
-        "label": "插件运行数据与配置",
-        "description": "清空插件私有数据、配置、排序、最近使用、事件和调度历史，恢复内置插件。保留核心业务数据与插件源码，当前页面清除插件暂存",
+        "label": "插件运行数据",
+        "description": "清除全部插件私有文件（含规则、订阅、保险库和产出）、最近使用、事件、调度历史与当前页交接暂存。单选保留插件设置和启停状态",
         "category": "plugins",
-        "danger_level": "medium",
-        "unit": "项插件数据",
+        "danger_level": "high",
+        "unit": "项数据",
+    },
+    {
+        "id": "plugins_config",
+        "label": "插件配置",
+        "description": "重置插件设置和密钥、启停、排序及当前页热点侧栏开关，恢复已卸载的内置插件。默认启用的自动任务可能恢复运行。单选保留插件私有文件和历史",
+        "category": "plugins",
+        "danger_level": "high",
+        "unit": "项配置",
     },
     {
         "id": "custom_plugins",
         "label": "自定义上传插件",
-        "description": "卸载并删除通过 ZIP 上传安装的自定义插件包",
+        "description": "卸载 ZIP 安装的自定义插件，删除对应插件包、设置、启停和排序记录",
         "category": "plugins",
         "danger_level": "high",
         "unit": "个自定义插件",
@@ -152,6 +161,14 @@ _NOTIFICATION_CONFIG_KEYS = (
     "notification_state_sync_alert",
     "notification_state_backup_alert",
 )
+_PLUGIN_CONFIG_WHERE = """
+    key GLOB 'plugin:*:config' OR key GLOB 'plugin:*:enabled'
+    OR key IN ('plugins:order', 'plugins:uninstalled')
+"""
+_PLUGIN_RECENT_WHERE = """
+    key='plugins:nav_prefs' AND CASE WHEN json_valid(value)
+        THEN json_array_length(value, '$.recent') > 0 ELSE 0 END
+"""
 _SYSTEM_PREF_KEYS = ("system:llm_config", "dashboard:modules", "plugins:nav_prefs")
 
 
@@ -262,12 +279,12 @@ class SystemInitService:
             else 0
         )
         with self.db.read_conn() as conn:
-            counts["plugins_data"] += conn.execute("""
-                SELECT COUNT(*) FROM app_config
-                WHERE key LIKE 'plugin:%' OR key IN ('plugins:order', 'plugins:uninstalled')
-                    OR (key='plugins:nav_prefs' AND CASE WHEN json_valid(value)
-                        THEN json_array_length(value, '$.recent') > 0 ELSE 0 END)
-            """).fetchone()[0]
+            counts["plugins_data"] += conn.execute(
+                f"SELECT COUNT(*) FROM app_config WHERE {_PLUGIN_RECENT_WHERE}"
+            ).fetchone()[0]
+            counts["plugins_config"] = conn.execute(
+                f"SELECT COUNT(*) FROM app_config WHERE {_PLUGIN_CONFIG_WHERE}"
+            ).fetchone()[0]
         cplug_dir = self.settings.custom_plugins_path
         counts["custom_plugins"] = (
             sum(1 for p in cplug_dir.iterdir() if p.is_dir() and (p / "plugin.json").is_file())
@@ -642,17 +659,16 @@ class SystemInitService:
                     """
                 )
 
-            if "plugins_data" in sel_set:
-                removed_counts["plugins_data"] += conn.execute(
-                    "DELETE FROM app_config WHERE key LIKE 'plugin:%' OR key IN ('plugins:order', 'plugins:uninstalled')"
+            if "plugins_config" in sel_set:
+                removed_counts["plugins_config"] = conn.execute(
+                    f"DELETE FROM app_config WHERE {_PLUGIN_CONFIG_WHERE}"
                 ).rowcount
 
-                if "system_prefs" not in sel_set:
-                    removed_counts["plugins_data"] += conn.execute("""
-                        UPDATE app_config SET value=json_set(value, '$.recent', json('[]'))
-                        WHERE key='plugins:nav_prefs' AND CASE WHEN json_valid(value)
-                            THEN json_array_length(value, '$.recent') > 0 ELSE 0 END
-                    """).rowcount
+            if "plugins_data" in sel_set and "system_prefs" not in sel_set:
+                removed_counts["plugins_data"] += conn.execute(
+                    f"UPDATE app_config SET value=json_set(value, '$.recent', json('[]')) "
+                    f"WHERE {_PLUGIN_RECENT_WHERE}"
+                ).rowcount
 
             if "backups" in sel_set:
                 ph = ",".join("?" for _ in _BACKUP_CONFIG_KEYS)
@@ -730,8 +746,9 @@ class SystemInitService:
                 disk_pcount = sum(1 for p in pdata_dir.iterdir() if p.is_dir() and any(p.rglob("*")))
                 removed_counts["plugins_data"] += disk_pcount
             _clear_dir_contents(pdata_dir, recreate=True)
-            if plugin_manager is not None:
-                plugin_manager.reset_runtime()
+
+        if plugin_manager is not None and sel_set & {"plugins_data", "plugins_config"}:
+            plugin_manager.reset_runtime(clear_history="plugins_data" in sel_set)
 
         if "backups" in sel_set:
             bdir = self.settings.data_path / "backups"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -161,6 +163,7 @@ def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
                 "records",
                 "trash",
                 "plugins_data",
+                "plugins_config",
                 "backups",
                 "integrations",
                 "system_prefs",
@@ -260,3 +263,64 @@ def test_plugin_history_is_selective_and_runtime_is_fresh(client, auth_headers, 
     assert len(jobs) == len(manager._scheduled_jobs)
     assert all(j["run_count"] == 0 and not j["last_error"] and j["last_run"] > 0 for j in manager._scheduled_jobs)
     assert client.get("/api/v1/plugins/pdf-toolkit/history", headers=auth_headers).status_code == 200
+
+
+@pytest.mark.parametrize("data,config", [(True, False), (False, True), (True, True)])
+def test_plugin_reset_boundaries(client, auth_headers, data, config):
+    manager = client.app.state.plugin_manager
+    pid = "pdf-toolkit"
+    marker = manager._contexts[pid].data_dir / "keep.bin"
+    marker.write_bytes(b"private history")
+    manager.update_settings(pid, {"max_file_mb": 87})
+    manager.update_settings("ocr-clipper", {"vision_api_key": "fixture-value"})
+    manager.update_settings("automation-rules", {"poll_interval_minutes": 33})
+    manager.set_enabled("image-studio", False)
+    manager.set_plugin_order([pid])
+    manager.uninstall_plugin("rss-digest", purge_data=False)
+    manager.update_plugin_preferences({"pinned": [pid], "record_recent": pid})
+    manager.emit_event("fixture.history")
+    manager._scheduler_logs.append({"plugin_id": "automation-rules"})
+    job = next(j for j in manager._scheduled_jobs if j["plugin_id"] == "automation-rules")
+    job.update(last_status="error", last_error="old", run_count=3, last_duration_ms=77)
+    previous_fn = job["fn"]
+    url = "/api/v1/system/initialize"
+
+    def preview():
+        result = client.get(url + "/preview", headers=auth_headers)
+        assert result.status_code == 200
+        return {r["id"]: r["count"] for r in result.json()["data"]["resources"]}
+
+    before = preview()
+    chosen = (["plugins_data"] if data else []) + (["plugins_config"] if config else [])
+    payload = {"resources": chosen + chosen, "confirm_text": "INIT", "admin_password": "test-pass-123"}
+    denied = client.post(url, headers=auth_headers, json={**payload, "admin_password": "bad"})
+    assert denied.status_code == 400
+    assert marker.exists() and preview() == before
+    result = client.post(url, headers=auth_headers, json=payload)
+    assert result.status_code == 200, result.text
+    body = result.json()["data"]
+    assert body["initialized"] == chosen
+    assert body["recovery_point"] and body["integrity"]["is_consistent"]
+    assert manager._contexts[pid].config.get("max_file_mb") == (50 if config else 87)
+    assert manager._contexts["ocr-clipper"].config.get("vision_api_key") == ("" if config else "fixture-value")
+    assert manager.is_enabled("image-studio") == config
+    assert ("rss-digest" in manager._mounted_plugin_ids) == config
+    assert manager.get_plugin_order()[:1] == ([] if config else [pid])
+    prefs = manager.get_plugin_preferences()
+    assert prefs["pinned"] == [pid] and prefs["recent"] == ([] if data else [pid])
+    if data:
+        assert not marker.exists()
+    else:
+        assert marker.read_bytes() == b"private history"
+    assert bool(manager.list_recent_events()) == bool(manager.list_scheduler_logs()) == (not data)
+    job, = [j for j in manager._scheduled_jobs if j["plugin_id"] == "automation-rules"]
+    assert job["fn"] is not previous_fn and job["interval"] == (15 if config else 33) * 60
+    assert job["run_count"] == (0 if data else 3)
+    assert job["last_error"] == ("" if data else "old")
+    assert job["last_duration_ms"] == (0 if data else 77)
+    assert before["plugins_config"] == 6 and before["plugins_data"] > 0
+    assert body["removed_counts"] == {key: before[key] for key in chosen}
+    after = preview()
+    assert after["plugins_config"] == (0 if config else before["plugins_config"])
+    if not data:
+        assert after["plugins_data"] == before["plugins_data"]

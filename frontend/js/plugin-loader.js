@@ -119,26 +119,30 @@ const pendingRecent = new Set();
 
 export async function resetWithPluginHistory(resources, initialize) {
   const clearData = resources.includes("plugins_data");
-  if (!clearData && !resources.includes("system_prefs")) return initialize();
-  if (resettingHistory) throw new Error("正在重置插件历史");
+  const clearConfig = resources.includes("plugins_config");
+  const clearRecent = clearData || resources.includes("system_prefs");
+  if (!clearRecent && !clearConfig) return initialize();
+  if (resettingHistory) throw new Error("正在重置插件资源");
   resettingHistory = true;
-  clearTimeout(recentSyncTimer);
+  if (clearRecent) clearTimeout(recentSyncTimer);
   try {
     await Promise.allSettled([...pendingRecent]);
     const result = await initialize();
-    pluginPrefs.recent = [];
+    if (clearRecent) pluginPrefs.recent = [];
+    const keys = [];
     if (clearData) {
-      for (const [store, key] of [
+      keys.push(
         ["localStorage", "worklog_audio_to_meeting_text"],
         ["sessionStorage", "worklog_diagram_handoff"],
         ["sessionStorage", "worklog_data_handoff"],
-        ["sessionStorage", "worklog_hs_sidebar_open"],
-      ]) {
-        try {
-          window[store].removeItem(key);
-        } catch {
-          showToast("浏览器限制存储访问，请手动清理插件暂存", "warning");
-        }
+      );
+    }
+    if (clearConfig) keys.push(["sessionStorage", "worklog_hs_sidebar_open"]);
+    for (const [store, key] of keys) {
+      try {
+        window[store].removeItem(key);
+      } catch {
+        showToast("浏览器限制存储访问，请手动清理所选插件暂存", "warning");
       }
     }
     return result;

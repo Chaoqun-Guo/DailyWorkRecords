@@ -1310,10 +1310,16 @@ class PluginManager:
                 self._route_objects[plugin_id] = [r for r in routes if id(r) not in before]
                 self._app.openapi_schema = None
 
-    def reset_runtime(self) -> None:
-        """Recreate closures after selective storage reset, under the maintenance lease."""
-        self._event_logs.clear()
-        self._scheduler_logs.clear()
+    def reset_runtime(self, *, clear_history: bool = True) -> None:
+        """Reload settings and callbacks under maintenance without reviving stale jobs."""
+        job_history = {}
+        if clear_history:
+            self._event_logs.clear()
+            self._scheduler_logs.clear()
+        else:
+            # One job per plugin. Never carry the previous callback or configured interval.
+            fields = ("last_run_at", "last_status", "last_error", "last_duration_ms", "run_count")
+            job_history = {job["plugin_id"]: {k: job[k] for k in fields} for job in self._scheduled_jobs}
         previous = self._mounted_plugin_ids.copy()
         for pid in previous:
             self.unload(pid)
@@ -1331,9 +1337,10 @@ class PluginManager:
                 self._discovered[pid] = entry
                 failed.append(pid)
         for job in self._scheduled_jobs:
+            job.update(job_history.get(job["plugin_id"], {}))
             job["last_run"] = time.monotonic()
         if failed:
-            raise AppError("E-5003", "插件数据已重置，部分插件加载失败，请检查插件管理", status_code=503)
+            raise AppError("E-5003", "插件初始化已修改所选资源，部分插件加载失败，请检查插件管理", status_code=503)
 
     def mount_plugins(self, app: FastAPI) -> None:
         with install_tx.exclusive(self, "plugins.startup"):
