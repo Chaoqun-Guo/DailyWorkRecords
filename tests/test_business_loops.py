@@ -126,13 +126,21 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
                 "/api/v1/sync/pull-merge", "/api/v1/plugins/preferences",
                 "/api/v1/plugins/flashcard-review/quiz", "/api/v1/plugins/note-history/diff",
                 "/api/v1/plugins/plugin-scaffold/preview", "/api/v1/backup/system-archives",
-                "/api/v1/attachments/upload",
+                "/api/v1/attachments/upload", "/api/v1/shares", "/api/v1/public/shares/",
             )):
                 errors.append(self.path)
                 return self.send_error(403)
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            response = client.request(self.command, self.path, content=body,
-                                      headers={**auth_headers, "content-type": self.headers.get("Content-Type", "application/json")})
+            headers = {"content-type": self.headers.get("Content-Type", "application/json")}
+            if self.path.startswith("/api/v1/public/shares/"):
+                if self.headers.get("X-Share-Token"):
+                    headers["X-Share-Token"] = self.headers["X-Share-Token"]
+            else:
+                headers.update(auth_headers)
+            if self.command == "POST" and (self.path == "/api/v1/shares" or self.path.startswith("/api/v1/public/shares/")):
+                import json
+                assert json.loads(body)["password"] == " example "
+            response = client.request(self.command, self.path, content=body, headers=headers)
             if response.status_code >= 400:
                 errors.append((self.path, response.status_code))
             self.reply(response.status_code, response.headers.get("content-type", "text/plain"), response.content)

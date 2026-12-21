@@ -6,7 +6,7 @@
 import { authMediaUrl, renderSafeMarkdown } from "/js/utils.js";
 import { refreshLookups } from "/js/state.js";
 import { renderApps } from "/js/pages/apps.js";
-import { openCreateShareModal } from "/js/pages/share.js";
+import { openCreateShareModal, renderShare } from "/js/pages/share.js";
 import { api } from "/js/api.js";
 import { renderNotes } from "/js/pages/notes.js";
 import { renderProjects } from "/js/pages/projects.js";
@@ -55,6 +55,17 @@ try {
   check($("#share-create-cancel") && !$("#share-create-submit").disabled &&
         $("#toast-container").textContent.includes("不能全为空白"), "whitespace share");
   $("#share-create-cancel").click();
+  step = "exact share password";
+  openCreateShareModal({entityType:"record", entityId:a.id});
+  $("#share-create-pw").value = " example ";
+  await $("#share-create-submit").onclick();
+  const shareCode = $("#modal-root code").textContent.split("/").pop();
+  $("#share-done-btn").click();
+  await renderShare(main, {param:shareCode});
+  check(!main.textContent.includes("Original"), "locked content");
+  $("#share-pw-input").value = " example ";
+  await $("#share-unlock-form").onsubmit({preventDefault() {}});
+  check(main.textContent.includes("Original"), "protected share did not unlock");
   step = "records filters";
   await refreshLookups();
   await renderNotes(main, {query:new URLSearchParams({project_id})});
@@ -258,6 +269,7 @@ try {
   check(plugins.getRegisteredRoutes().length === ids.length, "remount");
   document.body.dataset.result = "passed";
 } catch (err) {
+  document.documentElement.dataset.failedStep = step;
   document.body.textContent = step + " " + err.stack + " " + $("#toast-container").textContent.slice(-120);
 }
 </script>

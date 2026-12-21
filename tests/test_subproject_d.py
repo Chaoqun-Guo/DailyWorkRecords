@@ -643,11 +643,17 @@ def test_share_links_create_all_types_validation_and_auth(
         json={"date": "2026-11-30", "force_new_version": False},
     ).json()["data"]
 
-    # Create share for record (whitespace-only password treated as no password)
+    # D08: only an intentionally empty password may create an unprotected link.
+    rejected = client.post(
+        "/api/v1/shares", headers=auth_headers,
+        json={"entity_type": "record", "entity_id": rec["id"], "password": "   "},
+    )
+    assert rejected.status_code == 422
+    assert client.get("/api/v1/shares", headers=auth_headers).json()["data"]["total"] == 0
     s_rec = client.post(
         "/api/v1/shares",
         headers=auth_headers,
-        json={"entity_type": "record", "entity_id": rec["id"], "password": "   "},
+        json={"entity_type": "record", "entity_id": rec["id"], "password": ""},
     )
     assert s_rec.status_code == 201
     rec_share = s_rec.json()["data"]

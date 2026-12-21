@@ -77,7 +77,7 @@ function renderPasswordGate(container, share, shareCode, onUnlocked) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (submitBtn.disabled) return;
-    const password = pwInput.value.trim();
+    const password = pwInput.value;
     if (!password) {
       errEl.textContent = "请输入访问密码";
       errEl.classList.remove("hidden");
@@ -255,7 +255,7 @@ export function openCreateShareModal({ entityType, entityId, title = "" }) {
       </div>
       <div class="form-group" style="margin-bottom:0">
         <label class="form-label" for="share-create-pw">访问密码（可选，留空表示公开只读）</label>
-        <input id="share-create-pw" type="password" maxlength="64" class="input" autocomplete="new-password" placeholder="留空不设密码" />
+        <input id="share-create-pw" type="password" maxlength="64" class="input" autocomplete="new-password" placeholder="留空不设密码，首尾空格会保留" />
       </div>
     `,
     footerHtml: `
@@ -281,12 +281,12 @@ export function openCreateShareModal({ entityType, entityId, title = "" }) {
           }
           payload.expires_days = days;
         }
-        if (password && !password.trim()) {
+        if (password && /^[\s\u001c-\u001f\u0085]+$/u.test(password)) {
           showToast("分享密码不能全为空白", "warning");
           return;
         }
         if (password) {
-          payload.password = password.trim();
+          payload.password = password;
         }
 
         const origText = submitBtn.textContent;

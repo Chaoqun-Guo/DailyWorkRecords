@@ -107,8 +107,11 @@ class ShareService:
 
         share_id = str(uuid.uuid4())
         share_code = secrets.token_urlsafe(12)
-        clean_password = (req.password or "").strip()
-        password_hash = hash_password(clean_password) if clean_password else ""
+        password = req.password or ""
+        # Mirror the browser's whitespace set, including the byte order mark.
+        if password and all(ch.isspace() or ch == "\ufeff" for ch in password):
+            raise AppError("E-3001", "分享密码不能全为空白", status_code=422)
+        password_hash = hash_password(password) if password else ""
 
         created_dt = now_dt(self.settings.tz)
         created_at = created_dt.isoformat(timespec="seconds")

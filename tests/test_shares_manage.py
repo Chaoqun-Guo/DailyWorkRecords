@@ -115,8 +115,19 @@ def test_share_password_api_compatibility(client, auth_headers):
     record = client.post("/api/v1/records", json={"title": "protected"}).json()["data"]
     target = {"entity_type": "record", "entity_id": record["id"]}
     assert client.get("/api/v1/shares").json()["data"]["total"] == 0
+    legacy = client.post("/api/v1/shares", json={**target, "password": "sample"}).json()["data"]
+    with client.app.state.db.read_conn() as conn:
+        old_hash = conn.execute("SELECT password_hash FROM share_links WHERE id=?", (legacy["id"],)).fetchone()[0]
+    for blank in ("   ", "\t\n", "\u3000\xa0", "\ufeff"):
+        assert client.post("/api/v1/shares", json={**target, "password": blank}).status_code == 422
+    assert client.get("/api/v1/shares").json()["data"]["total"] == 1
     created = client.post("/api/v1/shares", json={**target, "password": " sample "}).json()["data"]
     verify = "/api/v1/public/shares/" + created["share_code"] + "/verify"
     assert created["has_password"] is True
     assert client.post(verify, json={"password": "wrong"}).status_code == 401
-    assert client.post(verify, json={"password": "sample"}).status_code == 200
+    assert client.post(verify, json={"password": "sample"}).status_code == 401
+    assert client.post(verify, json={"password": " sample "}).status_code == 200
+    old = "/api/v1/public/shares/" + legacy["share_code"] + "/verify"
+    assert client.post(old, json={"password": "sample"}).status_code == 200
+    with client.app.state.db.read_conn() as conn:
+        assert conn.execute("SELECT password_hash FROM share_links WHERE id=?", (legacy["id"],)).fetchone()[0] == old_hash
