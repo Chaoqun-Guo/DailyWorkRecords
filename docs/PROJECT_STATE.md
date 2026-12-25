@@ -2,7 +2,7 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加 [T-030](evidence/T-030.json) 和 [T-031](evidence/T-031.json) 本地修复（1beb534，未推送）。2026-12-21 18:25（北京时间）仅重建 backend e0c2f390a04a / 镜像 8d9081787510。库 v1 未迁移，插件和密钥只读，加密恢复点双版本验真。现用初始化仅核对 13 类预览，未执行重置。经另授权可用 t030-619e5b64 镜像 b8f36cadb21b 配套当前插件回退，注意旧版插件初始化合并清理。历史部署见 T-015、T-017、T-022、[T-029](evidence/T-029.json)，数据边界见 D03、D06。
+本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json) 和 [T-032](evidence/T-032.json)。未另发版本标签。2026-12-26 07:12（北京时间）从 d76b737 快进到 366c9a5，运行代码 7f79329。07:12:23 创建加密恢复点，旧包保留，新旧后端均通过解密、库 v1 检查和回读摘要核验。07:12:37–44 仅停 backend 并配套切换直挂插件，执行 `docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend` 退出 0。新容器 56f069a09d07，镜像 t032-7f793293（11fa9c8e88a9）。无迁库，插件与密钥只读，314 个文件匹配。健康、OpenAPI、设置页静态资源、严格完整性和鉴权通过。现用初始化仅 GET 预览，13 类资源、38 个插件、4 组保留策略，未清理数据。回退另需授权，配对使用 t031-b26fab2a（8d9081787510）与 d76b737 插件，注意旧版无法逐插件选择。历史部署见 T-015、T-017、T-022、[T-029](evidence/T-029.json)，数据边界见 D03、D06。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -43,6 +43,6 @@
 |T-029|R-01|RELEASE|P0|把任务池和分享口令修复合入主分支、发布 v2.2.0 并本地部署|b7ee502、GitHub、隔离门禁和加密恢复点|版本一致，完整回归，远端标签和主分支可追溯，本机健康与严格完整性通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/main.py|tests/test_health.py|T-029.json|插件随版本配套回退，实际上传与异地恢复未验|本项停止，等待新授权|release|
 |T-030|R-08|BUG|P1|系统配置整页 Failed to fetch，同步状态请求未到达时并行加载整体失败|系统配置、恢复门控和同步状态|独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/settings.js|tests/test_business_loops.py|T-030.json|原浏览器拦截或网络中断的具体原因未证实|本项停止，等待新授权|release|
 |T-031|R-07|BUG|P1|初始化将插件私有数据和配置捆绑，无法单选|初始化服务、插件管理器与设置页|两类独立预览和确认，单选互保、双选清除，历史、调度和权限一致，保留未选资源|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-031.json|不可在现用环境试清除|本项停止，等待新授权|release|
-|T-032|R-07|ENHANCEMENT|P1|按插件筛选初始化，保留规则订阅，自动装配插件声明|初始化预览、插件清单、运行时和前端|按插件选择，默认保留声明的定义，未选插件不变，非法选择拒绝，自动发现和重挂通过|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-032.json|旧客户端需刷新，清单与后端须配套切换|本项停止，等待新授权|release|
+|T-032|R-07|ENHANCEMENT|P1|按插件筛选初始化，保留规则订阅，自动装配插件声明|初始化预览、插件清单、运行时和前端|按插件选择，默认保留声明的定义，未选插件不变，非法选择拒绝，自动发现和重挂通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-032.json|旧客户端需刷新，清单与后端须配套切换|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
