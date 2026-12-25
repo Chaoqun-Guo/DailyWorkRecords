@@ -1,0 +1,95 @@
+{
+  "task": "T-032",
+  "requirement": "R-07",
+  "criterion": "按插件选择，默认保留声明的定义，未选插件不变，非法选择拒绝，自动发现和重挂通过",
+  "implementation": "backend/app/services/system_init_service.py",
+  "test": "tests/test_system_init.py",
+  "implementationCommit": "7f7932939ed65443b12119124335c135c6841960",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/OPERATIONS.md"
+  ],
+  "run": {
+    "task": "T-032",
+    "time": "2026-12-26T07:04:09+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-032"
+    ],
+    "contract": "c85223cb952eea4c642a67010f2f1edc6757a18a818962cca0f6b283af56cd6a",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-032",
+    "fingerprint": "1917a6524e495d53610fde01ef3d1baeafb299d928dbb04c0e126d4c45f910d1",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "462 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "boundary": "独立分支 codex/T032-selective-reset。离线、浏览器及本地隔离容器。外部模型为本地协议替身，WebDAV 为临时 rclone。未演练现用库覆盖恢复，未触碰现用挂载。",
+  "review": "从设置页反查 API、文件与 SQLite、事件调度、重挂及密钥。旧无范围请求存在误清风险，已改为拒绝。大小写歧义、清单过期和路径误选在写入前拒绝。全局插件配置及系统偏好是独立的全局选项。仅声明的定义默认受保护，清单和后端须配套切换。",
+  "gates": {
+    "G01": "PASS F-160。逐插件筛选及独立清除定义，规则和订阅默认保留。",
+    "G02": "PASS 插件扫描自动生成选项，服务端按声明处理，未声明项明确显示私有文件全清。",
+    "G03": "PASS 复用插件管理器、维护门、导入与同步锁及加密恢复点，声明不含清理回调。",
+    "G04": "PASS 预览绑定来源和清单 revision。嵌套 targets，拒绝旧版裸字符串和未知参数，按回执更新当前浏览器。",
+    "G05": "PASS tests/business.html 经真实浏览器搜索、筛选、取消、混选、双确认、刷新和回读。",
+    "G06": "PASS 候选镜像中实际重启 Uvicorn，RSS 地址、规则和未选文件保留，运行计数归零，重启前后验真加密包，另目录恢复后字节及数据库核验通过。",
+    "G07": "PASS 空范围、重复、错密、旧版本、未知插件、目录异常、损坏及卸载均拒绝。清空选择不会复用删除标记。",
+    "G08": "PASS 混选保留热点关注、来源、流水线，按勾选移除订阅。保留自动化 fired 去重和未选插件任务、最近使用、交接暂存。",
+    "G09": "PASS 仅允许已扫描 ID 和受限文件名。符号链接与文件大小写歧义受阻。无真实凭据、插件数据或远端。",
+    "G10": "PASS 锁内批量预检在写入前完成。失败目标不清除其他插件，声明字段按文件原子替换，跨文件失败仍需恢复点。",
+    "G11": "PASS 462 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Docker 隔离系统套件 11 通过。额外热装 ZIP 声明、重挂、服务重启和卸载后旧请求拒绝通过。",
+    "G13": "PASS 全量离线回归、WebDAV 隔离验证及原配置单选、运行数据单选和组合选择回归。",
+    "G14": "PASS 按独立审查轮次复查选择边界、路径、版本兼容和历史。已补歧义路径及混选回归，无阻断项。",
+    "G15": "PASS 需求、用户操作、清单及 API 样例、架构和配套回退已联动，make trace 通过。",
+    "G16": "PASS 绑定本次任务、实现提交和候选指纹，镜像逐文件核对，附独立容器验证范围。",
+    "G17": "PASS 明确路径本地提交，diff --check 和敏感项核对通过。回退基线 d76b737，未更换现用直挂目录。",
+    "G18": "PASS 仅独立工作树和一次性隔离容器，未推送、未部署、未执行现用初始化，用户签收另计。"
+  },
+  "additionalVerification": [
+    {
+      "command": "python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser tests/test_system_init.py",
+      "time": "2026-12-26T07:03+08:00",
+      "result": "开发中定向 13 passed，后续确认文案空格与断言已同步，由绑定回归重验",
+      "exit": 0
+    },
+    {
+      "command": "make trace context webdav",
+      "time": "2026-12-26T07:04+08:00",
+      "result": "9 requirements, 32 tasks. 316 required, 37 excluded. 临时 WebDAV 预览、合并、锁、冲突及清理通过",
+      "exit": 0
+    },
+    {
+      "command": "docker build --pull=false --network=none -f Dockerfile.T032 .",
+      "time": "2026-12-26T07:04+08:00",
+      "result": "使用质量入口白名单副本及本机 v2.2.0 依赖层 6d01ca28540f，覆盖 backend/app、frontend 和 plugins。镜像 sha256:11fa9c8e88a9dbe9d7a1cddfe5b7a179b236aefec8fe4074e556b0d20facb1d5 对应 314 个文件逐一匹配。未联网重建依赖。",
+      "exit": 0
+    },
+    {
+      "command": "docker exec -i <isolated> python -Bu - / 内部 python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-writes --dwr-live-config /tmp/fixture.cfg -p no:cacheprovider --tb=short -q --disable-warnings",
+      "time": "2026-12-26T07:05:48+08:00",
+      "result": "临时脚本前两次因请求头写法和未创建惰性目录退出 1，修正夹具后全新容器通过。Python 3.11，禁网 tmpfs 与临时口令，38 个内置插件和 4 项策略。重启前后文件和加密包验证通过。换全新工作区后 11 passed。",
+      "exit": 0
+    },
+    {
+      "command": "docker exec -i <isolated> python -Bu -",
+      "time": "2026-12-26T07:06+08:00",
+      "result": "禁网容器由 scaffold 生成 ZIP，加入模板保留策略并热装。预览自动出现，清历史后模板字节一致，info 重挂和服务重启均 200，卸载后重用目标返回 409。",
+      "exit": 0
+    },
+    {
+      "command": "docker exec -i <isolated> python -Bu -",
+      "time": "2026-12-26T07:08+08:00",
+      "result": "复测选择性初始化，服务重启后验真。首次恢复夹具显式传入临时密钥被 E-4006 拒绝，未改动保护规则。改由服务读取测试密钥文件，在另一全新容器将初始化产生的恢复点还原到独立空目录。feeds、rules、items、未选 PDF 测试文件共 4 份逐字节匹配，SQLite integrity_check 为 ok，foreign_key_check 空，清理后的目录不受影响。",
+      "exit": 0
+    }
+  ]
+}
