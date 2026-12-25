@@ -332,6 +332,43 @@ try {
   sessionStorage.setItem("worklog_hs_sidebar_open", "1");
   initBox("plugins_data").click();
   check(selected().join() === "plugins_data", "data only");
+  step = "reset-filter";
+  const byId = id => $(`[data-init-plugin="${id}"]`);
+  const filter = $("#init-plugin-search");
+  check($("#sys-init-run").disabled && byId("audio-transcriber"), "no implicit selection");
+  filter.value = "rss-digest";
+  filter.dispatchEvent(new Event("input"));
+  $("#init-plugin-add").click();
+  const extra = byId("rss-digest").closest(".init-plugin-row").querySelector(".init-definitions input");
+  check(byId("rss-digest").checked && !extra.checked && !byId("audio-transcriber").checked, "filter scope");
+  extra.click();
+  $("#sys-init-run").click();
+  check($("#modal-root").textContent.includes("同时清除 RSS 订阅源"), "destructive option absent");
+  $("#confirm-cancel-btn").click();
+  $("#init-plugin-clear").click();
+  check(!extra.checked && extra.disabled && $("#sys-init-run").disabled, "stale destructive flag");
+  filter.value = "";
+  filter.dispatchEvent(new Event("input"));
+  byId("rss-digest").click();
+  byId("audio-transcriber").click();
+  const partialRun = $("#sys-init-run");
+  await plugins.updatePluginPrefs({record_recent: "pdf-toolkit"});
+  partialRun.click();
+  check($("#modal-root").textContent.includes("保留 RSS 订阅源") &&
+        !$("#modal-root").textContent.includes("pdf-toolkit"), "scope summary");
+  for (const [id, value] of [["word", "INIT"], ["pw", "test-pass-123"]]) {
+    const field = $("#confirm-" + id + "-input");
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  }
+  $("#confirm-ok-btn").click();
+  await until(() => !partialRun.isConnected && initBox("plugins_data"), "selective completion");
+  check(!localStorage.worklog_audio_to_meeting_text && sessionStorage.worklog_data_handoff === "old" &&
+        (await api.get("/plugins/preferences")).recent.includes("pdf-toolkit"), "unselected data lost");
+  step = "reset-all-runtime";
+  localStorage.setItem("worklog_audio_to_meeting_text", "old");
+  initBox("plugins_data").click();
+  $("#init-plugin-add").click();
   const dataRun = $("#sys-init-run");
   plugins.recordRecentPluginByRoute(routes[1].route);
   $("#sys-init-run").click();

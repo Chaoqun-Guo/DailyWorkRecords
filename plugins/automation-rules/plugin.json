@@ -6,6 +6,17 @@
   "description": "基于安全声明式 If-Then 规则引擎的自动化工作流插件：支持按标签/关键词、逾期任务、滞留问题自动创建任务、工作记录、知识文档或更新阅读状态，支持幂等去重、试运行预览与定时巡检。",
   "author": "local",
   "default_enabled": true,
+  "reset_policy": {
+    "label": "自动化规则和防重复执行记录",
+    "keep": {
+      "rules.json": {
+        "last_run_at": null,
+        "run_count": 0,
+        "last_matched_count": 0
+      },
+      "fired.json": null
+    }
+  },
   "permissions": [
     "records:read",
     "records:write",

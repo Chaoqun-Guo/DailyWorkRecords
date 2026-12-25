@@ -932,6 +932,10 @@ def test_system_live_milestones_links_shares_init_preview_and_slides(
     assert prev.status_code == 200
     resources = prev.json()["data"]["resources"]
     assert len(resources) == 13
+    catalog = next(r["plugins"] for r in resources if r["id"] == "plugins_data")
+    assert {"automation-rules", "daily-hotspots", "rss-digest", "workflow-pipelines"} <= {
+        p["id"] for p in catalog if p["definitions"] and not p["unavailable"] and len(p["revision"]) == 64
+    }
     assert {row["id"] for row in resources if row["category"] == "plugins"} == {
         "plugins_data", "plugins_config", "custom_plugins",
     }

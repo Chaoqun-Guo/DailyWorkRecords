@@ -131,9 +131,36 @@ export async function register(uiCtx) {
 
 任务与问题的 HTTP 更新只有从其他状态转到 done 或 resolved 时才发 task.completed 或 problem.resolved，再次保存派发普通 updated 事件。调用服务本身不会自动触发路由事件。不要把多次事件当成多次用户授权。
 
-系统初始化通过 `GET /api/v1/system/initialize/preview` 发现资源，`POST /api/v1/system/initialize` 需管理员会话、INIT 与密码。resources 传 `["plugins_data"]` 仅清除 ctx.data_dir 私有文件及使用历史，传 `["plugins_config"]` 重置 ctx.config、启停、排序与内置卸载标记。旧客户端若要同时重置两类，应明确传 `["plugins_data","plugins_config"]`。按 initialized 和 removed_counts 回读，不要把未选项当作已清理。插件设置和密钥应通过 settings_schema 与 ctx.config 管理，写入私有目录的规则和订阅等内容属于数据。
+初始化通过 `GET /api/v1/system/initialize/preview` 读取 resources 中 plugins_data 的 plugins。核心扫描内置和上传插件，自动生成复选项，无需注册清理回调或修改页面。清单可添加如下字段。
 
-两类均会重建插件上下文，注册函数应可重复运行并保留已有私有文件。默认模板须与历史分开。调度按重挂后的间隔重新计时，单独重置配置会保留历史统计。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
+```json
+{
+  "reset_policy": {
+    "label": "RSS 订阅源",
+    "keep": {
+      "feeds.json": {
+        "last_fetched_at": null,
+        "last_error": "",
+        "item_count": 0
+      }
+    }
+  }
+}
+```
+
+keep 只接受 ctx.data_dir 顶层 JSON 文件名（ASCII 字母、数字、下划线、短横线加 .json）。值为 null 时原样保留文件。值为对象时文件必须是对象数组，只重置行内已存在的指定统计字段，其他字段原样保留。未声明的私有文件默认清除。声明无效时不可选，清理不执行插件自定义脚本。设置与密钥仍用 settings_schema 和 ctx.config。自动化规则保留 fired.json，避免清历史后重复触发。
+
+管理员向 `POST /api/v1/system/initialize` 提交 confirm_text 为 INIT、admin_password 和 resources。以下为 resources 构造示例，rss 取自本次预览。
+
+```js
+const resources = [{ id: "plugins_data", targets: [
+  { id: rss.id, revision: rss.revision, clear_definitions: false }
+] }];
+```
+
+仅在该插件声明保留项且用户明确勾选时传 true。另追加字符串 plugins_config 会重置全部插件配置、启停、排序与内置卸载标记。旧版裸字符串 plugins_data 或空列表返回 422，重复插件、过期 revision 或异常保留文件返回 409，重新预览后再确认。禁止降级为全量请求。成功按 initialized、plugin_data_ids 与 removed_counts 回读，计数并非文件数。
+
+运行数据只重挂所选已挂载插件，配置重建全局插件上下文，注册函数应可重复运行并保留已有私有文件。默认模板须与历史分开。调度按重挂后的间隔重新计时，单独重置配置会保留历史统计。重挂失败应核对恢复点，禁止把旧日志写回。业务实体、附件、通知等单独管理。
 
 网页剪藏成功入库后与外部剪藏一样派发 clip.saved。订阅失败可留部分结果，手动广播返回 503 时先核对事件日志和目标数据，不自动重放。IM 的 simulate 是真实调用。两者的手动执行按钮均先确认。
 

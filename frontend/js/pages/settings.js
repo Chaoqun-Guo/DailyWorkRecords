@@ -1471,6 +1471,28 @@ export async function renderSettings(container, { query } = {}) {
       <div id="plugins-area">${renderPluginsSection(pluginsRes, pluginPrefsRes)}</div>
     `;
 
+    const resetPlugins = initResourceMap.get("plugins_data")?.plugins || [];
+    const pluginPicker = `
+      <section id="init-plugin-picker" hidden>
+        <p>选择要清理运行数据的插件。默认保留下方列出的规则和订阅。另选「插件配置」会重置所有插件的设置和密钥。</p>
+        <div class="settings-module-toolbar">
+          <input type="search" class="form-input" id="init-plugin-search" placeholder="按名称或 ID 筛选插件" aria-label="筛选插件" />
+          <button type="button" class="btn btn-sm" id="init-plugin-add">选中筛选结果</button>
+          <button type="button" class="btn btn-sm" id="init-plugin-clear">清空插件选择</button>
+          <span id="init-plugin-count" role="status"></span>
+        </div>
+        <div class="sys-init-grid">
+          ${resetPlugins.map(p => `
+            <div class="init-plugin-row">
+              <label><input type="checkbox" data-init-plugin="${escapeHtml(p.id)}" ${p.unavailable ? "disabled" : ""} />
+                <strong>${escapeHtml(p.name)}</strong> · ${escapeHtml(p.id)}</label>
+              ${p.unavailable ? "声明异常，无法初始化" : p.definitions
+                ? `<label class="init-definitions"><input type="checkbox" disabled /> 同时清除 ${escapeHtml(p.definitions)}</label>`
+                : '<div class="sys-init-item-desc">将清空此插件全部私有文件</div>'}
+            </div>`).join("")}
+        </div>
+        ${resetPlugins.length ? "" : "没有可用插件，请刷新预览并检查服务版本。"}
+      </section>`;
     const sysInitBodyHtml = `
       <div class="settings-module-toolbar">
         <button type="button" class="btn btn-sm" id="sys-init-sel-business">仅业务数据</button>
@@ -1510,7 +1532,8 @@ export async function renderSettings(container, { query } = {}) {
                       </label>`
                       )
                       .join("")}
-                  </div>`;
+                  </div>
+                  ${catKey === "plugins" ? pluginPicker : ""}`;
               })
               .join("")
       }
@@ -2719,40 +2742,85 @@ export async function renderSettings(container, { query } = {}) {
 
     const sysInitCbs = Array.from(container.querySelectorAll(".sys-init-cb"));
     const sysInitRunBtn = container.querySelector("#sys-init-run");
+    const picker = container.querySelector("#init-plugin-picker");
+    const search = container.querySelector("#init-plugin-search");
+    const rows = Array.from(container.querySelectorAll(".init-plugin-row"), (row, i) => ({
+      row, plugin: resetPlugins[i], box: row.querySelector("[data-init-plugin]"),
+      extra: row.querySelector(".init-definitions input"),
+    }));
+    const runtimeSelected = () => sysInitCbs.some(cb => cb.dataset.initRes === "plugins_data" && cb.checked);
+    const selectedRows = () => rows.filter(({ box }) => box.checked && !box.disabled);
     const syncInitRunLabel = () => {
       const n = sysInitCbs.filter((cb) => cb.checked).length;
+      const runtime = runtimeSelected();
+      if (picker) {
+        picker.hidden = !runtime;
+        if (!runtime) search.value = "";
+        const query = search.value.trim().toLowerCase();
+        for (const { row, plugin, box, extra } of rows) {
+          row.hidden = !`${plugin.name} ${plugin.id}`.toLowerCase().includes(query);
+          if (!runtime) box.checked = false;
+          if (extra) {
+            extra.disabled = !box.checked;
+            if (!box.checked) extra.checked = false;
+          }
+        }
+        const visible = rows.filter(({ row }) => !row.hidden);
+        picker.querySelector("#init-plugin-add").disabled = !visible.some(({ box }) => !box.disabled);
+        picker.querySelector("#init-plugin-count").textContent =
+          `匹配 ${visible.length} 个，已选 ${selectedRows().length} 个（含筛选外）`;
+      }
       if (sysInitRunBtn) {
-        sysInitRunBtn.disabled = n === 0;
+        sysInitRunBtn.disabled = n === 0 || (runtime && !selectedRows().length);
         sysInitRunBtn.textContent = `🧹 初始化所选资源 (${n})`;
       }
     };
+    const selectPlugins = (mode) => {
+      for (const { row, box, extra } of rows) {
+        if (mode === "visible" && row.hidden) continue;
+        box.checked = mode !== "none" && !box.disabled;
+        if (extra && mode !== "visible") extra.checked = false;
+      }
+      syncInitRunLabel();
+    };
+    picker?.addEventListener("change", syncInitRunLabel);
+    search?.addEventListener("input", syncInitRunLabel);
+    picker?.querySelector("#init-plugin-add").addEventListener("click", () => selectPlugins("visible"));
+    picker?.querySelector("#init-plugin-clear").addEventListener("click", () => selectPlugins("none"));
     sysInitCbs.forEach((cb) => cb.addEventListener("change", syncInitRunLabel));
-    container.querySelector("#sys-init-sel-business")?.addEventListener("click", () => {
-      sysInitCbs.forEach((cb) => {
-        cb.checked = cb.dataset.initCat === "business";
+    for (const mode of ["business", "all", "none"]) {
+      container.querySelector("#sys-init-sel-" + mode)?.addEventListener("click", () => {
+        sysInitCbs.forEach(cb => {
+          cb.checked = mode === "all" || (mode === "business" && cb.dataset.initCat === "business");
+        });
+        if (search) search.value = "";
+        selectPlugins(mode === "all" ? "all" : "none");
       });
-      syncInitRunLabel();
-    });
-    container.querySelector("#sys-init-sel-all")?.addEventListener("click", () => {
-      sysInitCbs.forEach((cb) => {
-        cb.checked = true;
-      });
-      syncInitRunLabel();
-    });
-    container.querySelector("#sys-init-sel-none")?.addEventListener("click", () => {
-      sysInitCbs.forEach((cb) => {
-        cb.checked = false;
-      });
-      syncInitRunLabel();
-    });
+    }
+    syncInitRunLabel();
     sysInitRunBtn?.addEventListener("click", async () => {
       const chosen = sysInitCbs.filter((cb) => cb.checked).map((cb) => cb.dataset.initRes);
       if (!chosen.length) {
         showToast("请至少勾选一项要初始化的资源", "warning");
         return;
       }
+      const picked = selectedRows();
+      if (chosen.includes("plugins_data") && !picked.length) return;
+      const targets = picked.map(({ plugin, extra }) => ({
+        id: plugin.id, revision: plugin.revision, clear_definitions: Boolean(extra?.checked),
+      }));
+      const resources = chosen.map(id => id === "plugins_data" ? { id, targets } : id);
       const summaryLabels = chosen
         .map((id) => {
+          if (id === "plugins_data") {
+            const detail = picked.map(({ plugin, extra }) => {
+              const scope = plugin.definitions
+                ? (extra.checked ? "同时清除 " : "保留 ") + plugin.definitions : "清空私有文件";
+              return `${plugin.name}（${plugin.id}，${scope}）`;
+            });
+            return `插件运行数据（${picked.length} 个）包括 ${detail.join("、")}`;
+          }
+          if (id === "plugins_config") return "插件配置（所有插件，含密钥）";
           const meta = initResourceMap.get(id);
           return meta ? `${meta.label}（${meta.count} ${meta.unit}）` : id;
         })
@@ -2773,7 +2841,7 @@ export async function renderSettings(container, { query } = {}) {
       await runWithGuard(sysInitRunBtn, "初始化中…", async () => {
         try {
           const res = await resetWithPluginHistory(chosen, () => api.post("/system/initialize", {
-            resources: chosen,
+            resources,
             confirm_text: ok.word,
             admin_password: ok.password,
           }));

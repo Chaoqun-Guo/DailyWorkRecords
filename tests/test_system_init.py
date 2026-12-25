@@ -2,10 +2,25 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+
+def _selection(client, headers, *ids, clear=False):
+    rows = client.get("/api/v1/system/initialize/preview", headers=headers).json()["data"]["resources"]
+    plugins = next(r["plugins"] for r in rows if r["id"] == "plugins_data")
+    return {"id": "plugins_data", "targets": [
+        {"id": p["id"], "revision": p["revision"], "clear_definitions": clear and bool(p["definitions"])}
+        for p in plugins if not ids or p["id"] in ids
+    ]}
+
+
+def _reset(client, headers, *resources):
+    return client.post("/api/v1/system/initialize", headers=headers, json={
+        "resources": resources, "confirm_text": "INIT", "admin_password": "test-pass-123"})
 
 
 def test_system_init_auth_and_validation(client: TestClient, auth_headers: dict[str, str]):
@@ -162,7 +177,7 @@ def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
             "resources": [
                 "records",
                 "trash",
-                "plugins_data",
+                _selection(client, auth_headers, clear=True),
                 "plugins_config",
                 "backups",
                 "integrations",
@@ -254,7 +269,7 @@ def test_plugin_history_is_selective_and_runtime_is_fresh(client, auth_headers, 
     initialize("tasks")
     assert marker.exists() and manager.list_recent_events() and manager.list_scheduler_logs()
     assert manager.get_plugin_preferences()["recent"] == [pid]
-    initialize("plugins_data")
+    initialize(_selection(client, auth_headers, clear=True))
     prefs = manager.get_plugin_preferences()
     assert prefs["recent"] == [] and prefs["pinned"] == [pid] and prefs["hidden"] == ["workflow-pipelines"]
     assert not marker.exists() and not manager.list_recent_events() and not manager.list_scheduler_logs()
@@ -292,7 +307,8 @@ def test_plugin_reset_boundaries(client, auth_headers, data, config):
 
     before = preview()
     chosen = (["plugins_data"] if data else []) + (["plugins_config"] if config else [])
-    payload = {"resources": chosen + chosen, "confirm_text": "INIT", "admin_password": "test-pass-123"}
+    resources = ([_selection(client, auth_headers, clear=True)] if data else []) + (["plugins_config"] * 2 if config else [])
+    payload = {"resources": resources, "confirm_text": "INIT", "admin_password": "test-pass-123"}
     denied = client.post(url, headers=auth_headers, json={**payload, "admin_password": "bad"})
     assert denied.status_code == 400
     assert marker.exists() and preview() == before
@@ -324,3 +340,111 @@ def test_plugin_reset_boundaries(client, auth_headers, data, config):
     assert after["plugins_config"] == (0 if config else before["plugins_config"])
     if not data:
         assert after["plugins_data"] == before["plugins_data"]
+
+
+def test_reset_manifest_and_unselected_state(client, auth_headers):
+    manager = client.app.state.plugin_manager
+    rss = manager._contexts["rss-digest"].data_dir
+    rules = manager._contexts["automation-rules"].data_dir
+    keep = manager._contexts["pdf-toolkit"]
+    (keep.data_dir / "example").write_bytes(b"untouched")
+    manager.update_plugin_preferences({"record_recent": "pdf-toolkit"})
+    manager.update_plugin_preferences({"record_recent": "rss-digest"})
+    manager._scheduler_logs.extend([{"plugin_id": pid} for pid in ("rss-digest", "daily-hotspots")])
+    manager.emit_event("fixture", source="rss-digest")
+    manager.emit_event("fixture", source="pdf-toolkit")
+    feeds = [{"url": "https://fixture.invalid", "item_count": 4, "last_error": "timeout", "enabled": False}]
+    (rss / "feeds.json").write_text(json.dumps(feeds))
+    (rss / "items.json").write_text("[]")
+    (rules / "rules.json").write_text('[{"id":"example","enabled":false,"run_count":8}]')
+    (rules / "fired.json").write_text('{"example":["seen"]}')
+    (rules / "logs.json").write_text("[]")
+    daily = next(job for job in manager._scheduled_jobs if job["plugin_id"] == "daily-hotspots")
+    before = daily.copy()
+    selection = _selection(client, auth_headers, "rss-digest", "automation-rules")
+    result = _reset(client, auth_headers, selection)
+    assert result.status_code == 200, result.text
+    assert set(result.json()["data"]["plugin_data_ids"]) == {"automation-rules", "rss-digest"}
+    assert json.loads((rss / "feeds.json").read_text()) == [{**feeds[0], "item_count": 0, "last_error": ""}]
+    assert not (rss / "items.json").exists() and not (rules / "logs.json").exists()
+    assert json.loads((rules / "rules.json").read_text()) == [{"id": "example", "enabled": False, "run_count": 0}]
+    assert (rules / "fired.json").read_text() == '{"example":["seen"]}'
+    assert manager._contexts["pdf-toolkit"] is keep and (keep.data_dir / "example").read_bytes() == b"untouched"
+    assert manager.get_plugin_preferences()["recent"] == ["pdf-toolkit"]
+    assert manager.list_scheduler_logs() == [{"plugin_id": "daily-hotspots"}]
+    assert [e["source"] for e in manager.list_recent_events()] == ["pdf-toolkit"]
+    assert daily in manager._scheduled_jobs and daily == before
+    result = _reset(client, auth_headers, _selection(client, auth_headers, "rss-digest", clear=True))
+    assert result.status_code == 200 and not (rss / "feeds.json").exists()
+    assert (rules / "fired.json").exists()
+
+
+def test_invalid_reset_scope_never_clears_data(client, auth_headers):
+    manager = client.app.state.plugin_manager
+    marker = manager._contexts["pdf-toolkit"].data_dir / "keep.bin"
+    marker.write_bytes(b"keep")
+    selection = _selection(client, auth_headers, "pdf-toolkit")
+    target, = selection["targets"]
+    for targets in ([], [target, target], [{**target, "id": "../escape"}],
+                    [{**target, "revision": "0" * 64}], [{**target, "id": "unknown"}],
+                    [{**target, "clear_definitions": True}], [{**target, "path": "/tmp"}]):
+        assert _reset(client, auth_headers, {**selection, "targets": targets}).status_code in (409, 422)
+    assert _reset(client, auth_headers, "plugins_data").status_code == 422
+    assert _reset(client, auth_headers, selection, selection).status_code == 400
+    feeds = manager._contexts["rss-digest"].data_dir / "feeds.json"
+    feeds.write_text("broken")
+    result = _reset(client, auth_headers, _selection(client, auth_headers, "pdf-toolkit", "rss-digest"))
+    assert result.status_code == 409 and marker.read_bytes() == b"keep" and feeds.read_text() == "broken"
+
+
+def test_custom_reset_autodiscovery(client, auth_headers):
+    root = client.app.state.settings.custom_plugins_path / "fixture-reset"
+    root.mkdir(parents=True)
+    manifest = {"id": root.name, "name": "fixture", "reset_policy": {"label": "模板", "keep": {"templates.json": None}}}
+    (root / "plugin.json").write_text(json.dumps(manifest))
+    private = client.app.state.settings.data_path / "plugins" / root.name
+    private.mkdir()
+    (private / "templates.json").write_text("[]")
+    (private / "logs.json").write_text("[]")
+    scope = _selection(client, auth_headers, root.name)
+    assert _reset(client, auth_headers, scope).status_code == 200
+    assert (private / "templates.json").exists() and not (private / "logs.json").exists()
+    manifest["version"] = "2.0"
+    (root / "plugin.json").write_text(json.dumps(manifest))
+    (private / "logs.json").write_text("[]")
+    assert _reset(client, auth_headers, scope).status_code == 409
+    assert (private / "logs.json").exists()
+    manifest["reset_policy"]["keep"] = {"../outside.json": None}
+    (root / "plugin.json").write_text(json.dumps(manifest))
+    assert _reset(client, auth_headers, _selection(client, auth_headers, root.name)).status_code == 409
+    assert (private / "templates.json").exists()
+
+
+def test_mixed_plugin_definitions_and_ambiguous_paths(client, auth_headers):
+    contexts = client.app.state.plugin_manager._contexts
+    daily = contexts["daily-hotspots"].data_dir
+    pipes = contexts["workflow-pipelines"].data_dir
+    rss = contexts["rss-digest"].data_dir
+    (daily / "focus.json").write_text('{"topics":["keep"]}')
+    (daily / "sources.json").write_text('[{"id":"news","last_error":"offline","item_count":7}]')
+    (daily / "items.json").write_text("[]")
+    (pipes / "pipelines.json").write_text('[{"id":"pipe","last_run_at":"then","run_count":17}]')
+    (rss / "feeds.json").write_text('[{"id":"remove"}]')
+    scope = _selection(client, auth_headers, "daily-hotspots", "workflow-pipelines", "rss-digest")
+    for target in scope["targets"]:
+        target["clear_definitions"] = target["id"] == "rss-digest"
+    alias = pipes / "Pipelines.json"
+    (pipes / "pipelines.json").rename(alias)
+    assert _reset(client, auth_headers, scope).status_code == 409
+    assert (daily / "items.json").exists() and (rss / "feeds.json").exists()
+    alias.rename(pipes / "pipelines.json")
+    link = daily / "linked"
+    link.symlink_to(rss)
+    assert _reset(client, auth_headers, scope).status_code == 409
+    link.unlink()
+    result = _reset(client, auth_headers, scope)
+    assert result.status_code == 200, result.text
+    assert not (rss / "feeds.json").exists() and not (daily / "items.json").exists()
+    assert json.loads((daily / "focus.json").read_text()) == {"topics": ["keep"]}
+    assert json.loads((daily / "sources.json").read_text()) == [{"id": "news", "last_error": "", "item_count": 0}]
+    assert json.loads((pipes / "pipelines.json").read_text()) == [{"id": "pipe", "last_run_at": None, "run_count": 0}]

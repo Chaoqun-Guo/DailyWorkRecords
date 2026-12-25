@@ -6,6 +6,15 @@
   "description": "基于跨插件事件总线的多步协同编排中心：支持监听记录创建、任务完成、剪藏入库等事件，自动触发创建跟进任务、里程碑日志或知识摘要卡片，支持自定义规则与手动广播（实际执行）。",
   "author": "local",
   "default_enabled": true,
+  "reset_policy": {
+    "label": "流水线定义",
+    "keep": {
+      "pipelines.json": {
+        "last_run_at": null,
+        "run_count": 0
+      }
+    }
+  },
   "permissions": [
     "tasks:write",
     "records:write",

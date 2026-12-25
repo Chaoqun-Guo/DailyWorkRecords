@@ -6,6 +6,17 @@
   "description": "按个人关注领域（科技、股票、军事、国际等）筛选与排序今日热点资讯，支持一键勾选内置新闻源及自定义 RSS、JSON API、网页榜单与手工快讯来源，支持 AI 热点早报提炼与一键存档。",
   "author": "local",
   "default_enabled": true,
+  "reset_policy": {
+    "label": "关注设置和新闻源",
+    "keep": {
+      "focus.json": null,
+      "sources.json": {
+        "last_fetched_at": "",
+        "last_error": "",
+        "item_count": 0
+      }
+    }
+  },
   "permissions": [
     "knowledge:write",
     "records:write",

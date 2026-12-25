@@ -35,6 +35,7 @@ let sidebarEventsBound = false;
 let savingSidebarOrder = false;
 let lastSidebarOrderKey = "";
 let recentSyncTimer = null;
+let flushRecent = null;
 
 function readSidebarPluginOrder() {
   const nav = document.getElementById("nav-list");
@@ -124,19 +125,22 @@ export async function resetWithPluginHistory(resources, initialize) {
   if (!clearRecent && !clearConfig) return initialize();
   if (resettingHistory) throw new Error("正在重置插件资源");
   resettingHistory = true;
-  if (clearRecent) clearTimeout(recentSyncTimer);
   try {
+    if (flushRecent) {
+      clearTimeout(recentSyncTimer);
+      flushRecent();
+    }
     await Promise.allSettled([...pendingRecent]);
     const result = await initialize();
-    if (clearRecent) pluginPrefs.recent = [];
-    const keys = [];
-    if (clearData) {
-      keys.push(
-        ["localStorage", "worklog_audio_to_meeting_text"],
-        ["sessionStorage", "worklog_diagram_handoff"],
-        ["sessionStorage", "worklog_data_handoff"],
-      );
+    const ids = new Set(clearData ? result?.plugin_data_ids : []);
+    if (clearRecent) {
+      pluginPrefs.recent = resources.includes("system_prefs") ? []
+        : (pluginPrefs.recent || []).filter(id => !ids.has(id));
     }
+    const keys = [];
+    if (ids.has("audio-transcriber")) keys.push(["localStorage", "worklog_audio_to_meeting_text"]);
+    if (ids.has("diagram-studio")) keys.push(["sessionStorage", "worklog_diagram_handoff"]);
+    if (ids.has("data-studio")) keys.push(["sessionStorage", "worklog_data_handoff"]);
     if (clearConfig) keys.push(["sessionStorage", "worklog_hs_sidebar_open"]);
     for (const [store, key] of keys) {
       try {
@@ -168,7 +172,8 @@ export function recordRecentPluginByRoute(route) {
 
   if (unchanged) return;
   clearTimeout(recentSyncTimer);
-  recentSyncTimer = setTimeout(() => {
+  flushRecent = () => {
+    flushRecent = null;
     const request = api.put("/plugins/preferences", { record_recent: hit.pluginId }).then(
       (res) => {
         applyServerPrefs(res);
@@ -178,7 +183,8 @@ export function recordRecentPluginByRoute(route) {
     );
     pendingRecent.add(request);
     request.finally(() => pendingRecent.delete(request));
-  }, 250);
+  };
+  recentSyncTimer = setTimeout(flushRecent, 250);
 }
 
 export function enablePointerDragSort({

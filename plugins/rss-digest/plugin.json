@@ -6,6 +6,16 @@
   "description": "订阅 RSS 2.0 / Atom 1.0 技术博客，定时安全拉取更新，支持 DeepSeek 生成每日精选简报，并一键存入知识库或跳转网页剪藏深读。",
   "author": "local",
   "default_enabled": true,
+  "reset_policy": {
+    "label": "RSS 订阅源",
+    "keep": {
+      "feeds.json": {
+        "last_fetched_at": null,
+        "last_error": "",
+        "item_count": 0
+      }
+    }
+  },
   "permissions": [
     "knowledge:write",
     "llm:invoke",

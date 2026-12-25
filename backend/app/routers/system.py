@@ -21,6 +21,7 @@ from app.auth import (
 )
 from app.config import Settings, request_id_ctx
 from app.database import Database, get_db
+from app.plugins.reset import PluginDataSelection
 from app.schemas.auth import ChangePasswordRequest, LoginRequest
 from app.schemas.common import ok_response
 from app.services.integrity_service import IntegrityService
@@ -236,7 +237,7 @@ def system_initialize_preview(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     """Preview selectable system resources and current item counts before initialization."""
-    return ok_response(SystemInitService(db, request.app.state.settings).preview())
+    return ok_response(SystemInitService(db, request.app.state.settings).preview(request.app.state.plugin_manager))
 
 
 @router.post("/system/initialize")
@@ -273,8 +274,8 @@ class LLMConfigTestRequest(BaseModel):
     api_key: str | None = None
 
 
-class SystemInitializeRequest(BaseModel):
-    resources: list[InitResourceId] = Field(..., min_length=1)
+class SystemInitializeRequest(BaseModel, extra="forbid"):
+    resources: list[InitResourceId | PluginDataSelection] = Field(..., min_length=1)
     confirm_text: str
     admin_password: str = Field(..., min_length=1, repr=False)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import shutil
 import sqlite3
@@ -13,6 +14,7 @@ from typing import Any, Literal
 from app.config import Settings, assert_safe_workspace_target
 from app.database import Database
 from app.exceptions import AppError
+from app.plugins.reset import PluginDataSelection, prepare_plugins, preview_plugins
 from app.repositories.markdown_repo import MarkdownRepo
 from app.services.integrity_service import IntegrityService
 
@@ -26,7 +28,6 @@ InitResourceId = Literal[
     "knowledge",
     "reports",
     "trash",
-    "plugins_data",
     "plugins_config",
     "custom_plugins",
     "backups",
@@ -94,7 +95,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "plugins_data",
         "label": "插件运行数据",
-        "description": "清除全部插件私有文件（含规则、订阅、保险库和产出）、最近使用、事件、调度历史与当前页交接暂存。单选保留插件设置和启停状态",
+        "description": "只清理所选插件的私有数据和使用历史，默认保留已声明的规则和订阅。未声明保留项的插件会清空私有文件，包括保险库和产出",
         "category": "plugins",
         "danger_level": "high",
         "unit": "项数据",
@@ -240,7 +241,7 @@ class SystemInitService:
         self.settings = settings
         self.md = MarkdownRepo(settings.root_path)
 
-    def preview(self) -> dict[str, Any]:
+    def preview(self, plugin_manager=None) -> dict[str, Any]:
         """Return resource definitions enriched with current live item counts."""
         with self.db.read_conn() as conn:
             counts: dict[str, int] = {
@@ -299,11 +300,14 @@ class SystemInitService:
         )
 
         items = [{**defn, "count": int(counts.get(defn["id"], 0))} for defn in RESOURCE_DEFINITIONS]
+        if plugin_manager is not None:
+            row = next(item for item in items if item["id"] == "plugins_data")
+            row["plugins"] = preview_plugins(plugin_manager)
         return {"resources": items}
 
     def initialize(
         self,
-        resources: list[str],
+        resources: list[InitResourceId | PluginDataSelection],
         plugin_manager: Any | None = None,
         *,
         target_worklog_dir: Path | None = None,
@@ -311,7 +315,17 @@ class SystemInitService:
         """Selectively initialize chosen resource categories across SQLite and disk."""
         selected: list[str] = []
         seen: set[str] = set()
-        for r in resources:
+        targets = []
+        for item in resources:
+            if isinstance(item, PluginDataSelection):
+                if targets:
+                    raise AppError("E-3001", "插件运行数据只能选择一次", 400)
+                targets = item.targets
+                r = item.id
+            else:
+                r = item
+                if r == "plugins_data":
+                    raise AppError("E-3001", "请明确选择要清理的插件", 400)
             if r not in VALID_RESOURCE_IDS:
                 raise AppError("E-3001", f"未知的初始化资源类型: {r}", status_code=400)
             if r not in seen:
@@ -335,6 +349,7 @@ class SystemInitService:
         with (self.db.maintenance_gate.maintenance_guard("system.initialize") as lease,
               ImportTxService(self.db, self.settings)._import_tx_lock("system.initialize")):
             with SyncService(self.db, self.settings)._sync_lock("system-initialize"):
+                plans = prepare_plugins(plugin_manager, targets, self.settings.data_path / "plugins") if targets else {}
                 recovery_point = None
                 if self._needs_backup(root, plugin_manager):
                     backup = SystemBackupService(self.db, self.settings)
@@ -345,7 +360,9 @@ class SystemInitService:
                     verified = backup.inspect_system_backup(blob)
                     if not verified.get("valid") or not verified.get("logical_sha256"):
                         raise AppError("E-5003", "恢复点无法通过完整性核验", status_code=503)
-                result = self._reset(selected, root, plugin_manager, t0)
+                result = self._reset(selected, root, plugin_manager, t0, plans)
+                if plans:
+                    result["plugin_data_ids"] = list(plans)
                 result["recovery_point"] = recovery_point
                 return result
 
@@ -369,7 +386,7 @@ class SystemInitService:
                 return True
         return any(p.is_file() for p in root.rglob("*") if p.name != ".gitkeep")
 
-    def _reset(self, selected, root, plugin_manager, t0):
+    def _reset(self, selected, root, plugin_manager, t0, plans):
         sel_set = set(selected)
         versions_root = root / "versions"
         removed_counts: dict[str, int] = {r: 0 for r in selected}
@@ -384,7 +401,7 @@ class SystemInitService:
                     if entry.get("source") == "custom"
                 ]
                 for pid in custom_ids:
-                    plugin_manager.uninstall_plugin(pid, purge_data=("plugins_data" in sel_set))
+                    plugin_manager.uninstall_plugin(pid, purge_data=False)
                     removed_counts["custom_plugins"] += 1
             else:
                 croot = self.settings.custom_plugins_path
@@ -665,10 +682,14 @@ class SystemInitService:
                 ).rowcount
 
             if "plugins_data" in sel_set and "system_prefs" not in sel_set:
-                removed_counts["plugins_data"] += conn.execute(
-                    f"UPDATE app_config SET value=json_set(value, '$.recent', json('[]')) "
-                    f"WHERE {_PLUGIN_RECENT_WHERE}"
-                ).rowcount
+                prefs = conn.execute(f"SELECT value FROM app_config WHERE {_PLUGIN_RECENT_WHERE}").fetchone()
+                if prefs:
+                    recent = json.loads(prefs[0])["recent"]
+                    remaining = [pid for pid in recent if pid not in plans]
+                    if remaining != recent:
+                        conn.execute("UPDATE app_config SET value=json_set(value, '$.recent', json(?)) "
+                                     "WHERE key='plugins:nav_prefs'", (json.dumps(remaining),))
+                        removed_counts["plugins_data"] += 1
 
             if "backups" in sel_set:
                 ph = ",".join("?" for _ in _BACKUP_CONFIG_KEYS)
@@ -740,15 +761,11 @@ class SystemInitService:
                          for row in conn.execute(f"SELECT file_path FROM {table}")]
             _strip_frontmatter_keys(self.md, paths, deleted)
 
-        if "plugins_data" in sel_set:
-            pdata_dir = self.settings.data_path / "plugins"
-            if pdata_dir.is_dir():
-                disk_pcount = sum(1 for p in pdata_dir.iterdir() if p.is_dir() and any(p.rglob("*")))
-                removed_counts["plugins_data"] += disk_pcount
-            _clear_dir_contents(pdata_dir, recreate=True)
+        if plans:
+            removed_counts["plugins_data"] += sum(plan.apply() for plan in plans.values())
 
-        if plugin_manager is not None and sel_set & {"plugins_data", "plugins_config"}:
-            plugin_manager.reset_runtime(clear_history="plugins_data" in sel_set)
+        if plugin_manager is not None and (plans or "plugins_config" in sel_set):
+            plugin_manager.reset_runtime(data_ids=set(plans), reload_all="plugins_config" in sel_set)
 
         if "backups" in sel_set:
             bdir = self.settings.data_path / "backups"
