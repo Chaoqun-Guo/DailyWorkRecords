@@ -1,0 +1,107 @@
+{
+  "task": "T-034",
+  "requirement": "R-08",
+  "criterion": "离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理",
+  "implementation": "docs/OPERATIONS.md",
+  "test": "tests/test_records.py",
+  "run": {
+    "task": "T-034",
+    "time": "2026-12-26T20:13:29+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-034"
+    ],
+    "contract": "58a8de0f24f096177bc83aadf884d98cbbc4778f63960d1a188448597e94a15b",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-034",
+    "fingerprint": "d90e881c30fc27dc951f291ad79642239e82c0ce69c1b775da855a66e699bef3",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "472 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "d0c6dc572fa4ff2bcb3e8f1da3eb3de33c6821bf",
+  "documentation": [
+    "docs/DECISIONS.md",
+    "docs/DEVELOPMENT.md",
+    "docs/OPERATIONS.md"
+  ],
+  "boundary": "T-033 运行代码 a9a3d1c，交付规则 d0c6dc5。本机部署，未操作外部模型、真实 WebDAV、生产迁移、覆盖还原或初始化。同步服务原有 SOURCE_EMPTY 保持。技术回归不代替用户验收。",
+  "review": "重新核对 Git 未推范围、直挂目录、密钥挂载和回退目标。未改变后端依赖，禁网冷构建缺包后改用既有已部署依赖层并逐文件核验，未测试联网从零安装。旧版可回读，避免用它编辑转化目标。",
+  "gates": {
+    "G01": "PASS 按用户指令完成 T-033 合并、主分支推送、本机部署、旧工作树清理和 D10 交付规则。",
+    "G02": "PASS 候选实际运行，生产镜像及静态资源匹配，未改业务实现。",
+    "G03": "PASS 继承锁定的依赖、单 Worker 和现有只读插件。无 Schema、同步配置变更。",
+    "G04": "PASS 隔离浏览器和 HTTP 验证三类转化。部署后比对 OpenAPI 和五项前端资源。",
+    "G05": "PASS 合成记录转为任务、问题或知识、回查来源、重放冲突均通过。",
+    "G06": "PASS 两版四次交替重开合成库。加密恢复点由新旧后端验证，未在生产恢复。",
+    "G07": "PASS 检查重放与保存失败、鉴权、冻结、中断边界及回退可读性。",
+    "G08": "PASS 严格完整性、原库 v1、316 个运行文件、38 个插件、配置与挂载匹配。",
+    "G09": "PASS 只推送审查后的工程变更，未推送私有配置。备份密钥只读，隔离容器无外部网络或发布端口。",
+    "G10": "PASS 核对同步锁、维护状态，完整回归含写失败撤销和防重竞争。",
+    "G11": "PASS 离线 472 通过，独立候选系统 11 通过。无跳过，弃用警告保留。",
+    "G12": "PASS 禁网候选后端、回环 rclone、模型替身和真实浏览器分层验证，现用服务无业务写入。",
+    "G13": "PASS 发布全量回归、构建边界、协议验证及旧版兼容复测通过。",
+    "G14": "PASS 独立复核待推历史、镜像层、直挂插件、备份、工作树历史和停机范围，未发现阻断问题。",
+    "G15": "PASS AGENTS、开发、运维、D10 与本次用户授权相符。功能手册见 T-033。",
+    "G16": "PASS 保留绑定候选与环境的原始回执及下列独立执行证据。",
+    "G17": "PASS Git main 快进并核验远端 d0c6dc5，保留旧分支、回退镜像与本地检查点。",
+    "G18": "PASS 仅替换本机 backend，生产验证限健康、权限、预览、版本、备份和完整性。未发布版本标签。"
+  },
+  "checks": [
+    {
+      "command": "make context webdav",
+      "result": "318 required, 37 excluded。禁网 rclone 协议、预览、合并、重复和竞争保护通过",
+      "exit": 0
+    },
+    {
+      "command": "docker build --network=none --pull=false -f docker/sync.Dockerfile .",
+      "result": "隔离副本构建 7609a685f331，未切换现用 sync",
+      "exit": 0
+    },
+    {
+      "command": "docker build --network=none --pull=false -f backend/Dockerfile .",
+      "result": "禁网环境 apt 无 curl 缓存，未使用失败产物",
+      "exit": 1
+    },
+    {
+      "command": "docker build --network=none --pull=false -f Dockerfile.T033 -t dailyworkrecords-backend:t033-a9a3d1c .",
+      "result": "在 quality.copy_workspace 白名单副本使用临时 Dockerfile，FROM dailyworkrecords-backend:t027-7db37067，COPY backend/app、frontend、plugins 到 /app/app、/app/static、/app/plugins。pip check 通过，316 文件摘要一致。sha256:21cf632fc0669754cffef9feefb968078a4a5ff61efcfec59056bc99c1e7918c",
+      "exit": 0
+    },
+    {
+      "command": "docker exec <isolated> python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "Linux arm64，临时数据、密钥、WebDAV 和本地模型替身，11 passed，22 warnings。另测 HTTP 转化与备份下载验真",
+      "exit": 0
+    },
+    {
+      "command": "docker run --rm --network=none --read-only <image> python -B - <step>",
+      "result": "临时合成数据，T-027 → T-033 → T-027 → T-033。四次启用均通过严格检查和同包解密，来源和目标可回读，防重复有效",
+      "exit": 0
+    },
+    {
+      "command": "git worktree remove <指定工作树>",
+      "result": "T027、T032 确认已合入、未挂载、无独有修改。四份本地回执与检查点逐字节核对并私有归档，分支和镜像保留",
+      "exit": 0
+    },
+    {
+      "command": "git merge --ff-only codex/T033-inbox-conversion && git push --no-follow-tags origin refs/heads/main:refs/heads/main",
+      "result": "远端 main a661321 → d0c6dc5，ls-remote 一致",
+      "exit": 0
+    },
+    {
+      "command": "POST system-archives, POST verify, GET download",
+      "result": "2026-12-26 20:20:27 +08:00 本机创建，旧包保留。切换前后均通过同一密文摘要、解密、库 v1 与完整性检查",
+      "exit": 0
+    },
+    {
+      "command": "docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend",
+      "result": "20:20:37–44 +08:00，290b21f98094 → 6f8fe372e412，健康。宿主回环与容器验收、配置、恢复门控、初始化预览 13 类、未授权拒绝、静态资源和启动日志检查通过。sync 9b6ae2d1da7d 和 webdav cb7327667533 未变",
+      "exit": 0
+    }
+  ]
+}

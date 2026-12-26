@@ -2,7 +2,7 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json)、[T-032](evidence/T-032.json) 和 [T-027](evidence/T-027.json)。未另发版本标签。2026-12-26 12:33（北京时间）从 2ba78ec 快进到 eb06174，运行代码 7db3706。12:33:12 创建加密恢复点，旧包保留。新旧后端均通过解密、库 v1 检查和下载摘要核对。12:33:24–31 仅停 backend 后切换直挂插件，执行 `docker compose up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 100 backend` 退出 0。新容器 290b21f98094，镜像 t027-7db37067（dc7ccd12bd88）。无迁库，插件与密钥只读。314 个运行文件、健康、OpenAPI、路由与编辑器静态资源、严格完整性及鉴权检查通过。仅 GET 初始化预览，13 类资源、38 个插件和 4 组保留策略。未在现用数据执行导入、恢复、重建或清理。回退另需授权，配对使用 t032-7f793293（11fa9c8e88a9）与 2ba78ec 插件，旧版重建不保留历史关系行。历史部署见 T-015、T-017、T-022、[T-029](evidence/T-029.json) 及主分支提交 2ba78ec，数据边界见 D03、D06。
+本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json)、[T-032](evidence/T-032.json)、[T-027](evidence/T-027.json) 和 [T-033](evidence/T-033.json)。本次[交付 T-034](evidence/T-034.json)于 2026-12-26 20:20（北京时间）完成。主分支 a661321 快进到 d0c6dc5，应用代码 a9a3d1c，未另发标签。仅重建 backend，容器 6f8fe372e412，镜像 t033-a9a3d1c（21cf632fc066）。恢复点 20:20:27，旧包保留。回退另需授权，保留 t027-7db37067（dc7ccd12bd88）及未变的插件。旧版回写风险见[日常交付](OPERATIONS.md#routine-delivery)。前次部署记录见 Git a661321，数据边界见 D03、D06。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -44,7 +44,7 @@
 |T-030|R-08|BUG|P1|系统配置整页 Failed to fetch，同步状态请求未到达时并行加载整体失败|系统配置、恢复门控和同步状态|独立读取，单项断网不阻断其他模块，明确未知并可重试，保留恢复与拉取保护|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/settings.js|tests/test_business_loops.py|T-030.json|原浏览器拦截或网络中断的具体原因未证实|本项停止，等待新授权|release|
 |T-031|R-07|BUG|P1|初始化将插件私有数据和配置捆绑，无法单选|初始化服务、插件管理器与设置页|两类独立预览和确认，单选互保、双选清除，历史、调度和权限一致，保留未选资源|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-031.json|不可在现用环境试清除|本项停止，等待新授权|release|
 |T-032|R-07|ENHANCEMENT|P1|按插件筛选初始化，保留规则订阅，自动装配插件声明|初始化预览、插件清单、运行时和前端|按插件选择，默认保留声明的定义，未选插件不变，非法选择拒绝，自动发现和重挂通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-032.json|旧客户端需刷新，清单与后端须配套切换|本项停止，等待新授权|release|
-|T-033|R-02|FEATURE|P1|收件箱转为任务、问题或知识，保留原记录、可追溯并避免重复|记录与目标服务、FileBatch、记录页面|三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_service.py|tests/test_records.py|T-033.json|旧版写回或手改文件头可能丢失来源|本项停止，等待新授权|release|
-|T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|NONE|回退旧版应避免写回转化来源|门禁已过，核对推送、验真恢复点和本机部署|release|
+|T-033|R-02|FEATURE|P1|收件箱转为任务、问题或知识，保留原记录、可追溯并避免重复|记录与目标服务、FileBatch、记录页面|三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_records.py|T-033.json|旧版写回或手改文件头可能丢失来源|本项停止，等待新授权|release|
+|T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|CLOSED|NOT_REVIEWED|DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|T-034.json|回退旧版应避免写回转化来源|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
