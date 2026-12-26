@@ -130,7 +130,7 @@ record_relations 为历史兼容表，现行关系来自记录外键和 wikilink
 |records|记录、inbox、batch、分类、转化、版本、回滚和关联|
 |entity_events|内部通知工具，供直接创建与转化共用，提交后分发目标创建和记录更新事件，无独立 HTTP 入口|
 |attachments|上传、按 ID 取文件、删除|
-|tasks|任务、today、overdue、history 和状态 PATCH|
+|tasks|任务、today、overdue、history 和状态 PATCH。两条历史查询入口共用 TaskService.list_tasks 与 TaskRepo 的 history 过滤，按未删除且状态为 done 查询。默认用 SQLite julianday 统一时区后按完成时间倒序，同一时刻按截止日倒序、ID 升序稳定分页。缺失完成时间不推断。active 独立按截止日和状态判断。视图切换不迁移文件或改写任务|
 |projects|项目、任务、记录、时间线、里程碑、知识关联、归档、阶段总结写入|
 |problems|排查、状态 PATCH、相关记录、ai-suggest|
 |reports|日、周、月、项目生成，版本、回滚、导出、ai-polish|

@@ -14,7 +14,7 @@
 |---|---|---|---|
 |R-01|CONFIRMED|自然语言交付可中断恢复，变更同时修订受影响手册，缺必要文档、测试或证据应拦截|AGENTS.md、scripts/checkpoint.py、tests/test_engineering_gates.py|
 |R-02|SPEC|首页、快记、Inbox、版本、附件与回收站。采集后整理，重开核对归属和附件|notes.js、record_service.py、test_records、test_attachment_tx。收件箱转化见 T-033、D09|
-|R-03|SPEC|任务与项目状态联动，里程碑、时间线、总结及统计可回查|task_repo.py、project_service.py、test_tasks、test_projects。手写总结与分页见 T-020|
+|R-03|SPEC|任务与项目状态联动，里程碑、时间线、总结及统计可回查|task_repo.py、project_service.py、test_tasks、test_projects。手写总结与分页见 T-020，历史任务见 T-035|
 |R-04|SPEC|从问题排查追溯证据，规则报告和修改历史可重读，AI 仅建议|problem_service.py、report_service.py、test_problems、test_reports。状态保存与回查见 T-020|
 |R-05|SPEC|知识、标签、双链、图谱、搜索与问答可定位来源，组合筛选、翻页一致|search_repo.py、rag_service.py、test_knowledge_graph。关键词跨页见 T-020，语义候选边界见 T-008|
 |R-06|SPEC + AS_BUILT|管理员、受限采集、分享、MCP 和通知按权限执行，验证过期、撤销、脱敏及重复触发|auth.py、routers/mcp.py、test_auth、test_notifications_reliability。任务状态更新见 T-020|
@@ -237,7 +237,7 @@ F-111 至 F-128 保留增量附录的顺序。F-129 起按仓库清单补编，�
 |编号|需求组|来源|输入、行为与验收结果|
 |---|---|---|---|
 |F-149|R-02|AS_BUILT|用命令面板按关键词定位页面和插件，检查键盘选择、取消、登录后返回和失效入口。|
-|F-150|R-03|AS_BUILT|同一任务分别按截止日、完成日和当前状态检查今日、逾期、历史和全部列表，覆盖无截止日及跨日场景。|
+|F-150|R-03|CONFIRMED|历史任务含全部未删除的已完成项，含提前完成、当日到期和无截止日，默认按完成时间倒序。检查筛选、分页及重新打开。看板、列表、今日、逾期范围保持原规则，见 D11。|
 |F-151|R-03|AS_BUILT|里程碑可选择自定义、任务、记录、问题或时间线来源。检查源对象变化、项目归属和重复引用。|
 |F-152|R-04|AS_BUILT|删除报告前明确提示永久后果，在副本核对文件、历史版本和分享链接均被处理。|
 |F-153|R-05|AS_BUILT|同一查询比较关键词、语义和混合结果，检查过滤、去重、排序及候选上限。|

@@ -28,6 +28,10 @@ dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时�
 4. 影响正文时同时核对 Frontmatter、版本、关联、附件、双链及搜索。使用现有 mutation、FileBatch 和连接上下文。变更 Schema 时同步维护新建与旧库迁移、回读和失败恢复。不要在普通启动中自动修改旧库。
 5. 用真实页面、授权 API 和存储回读完成一轮，再测无权限、重复操作与注入失败。任务关闭前按[文档联动](DEVELOPMENT.md#doc-sync)修订手册。
 
+### 历史任务查询
+
+登录后请求 `GET /api/v1/tasks/history?page=1&page_size=50` 或 `GET /api/v1/tasks?scope=history`。插件可使用已授权的任务服务 list_history 或 list_tasks(scope="history")。默认按最近完成排序，可显式指定 sort=priority 等排序。due_after 和 due_before 是含边界的截止日范围，指定范围会排除无截止日任务。历史与 active 允许重叠，合并统计时按 ID 去重。重新打开后再查询，历史不再包含该任务。
+
 ### 收件箱转化
 
 使用登录会话调用 `POST /api/v1/records/{id}/convert`，例如 `{"target":"task","title":"核对报表"}`。target 仅接受 task、problem、knowledge。省略 title 时取原题或正文首行前 80 字，显式标题去除首尾空白后须为 1 到 300 字。仅采集凭据不具备转化权限。201 返回 data.record 与 data.target，后者按目标类型回读详情。原记录详情以 conversion.type、conversion.id 定位，目标详情以 source_record_id 回查。注意 conversion_available 和 source_record_available 为 false 时不要生成跳转。

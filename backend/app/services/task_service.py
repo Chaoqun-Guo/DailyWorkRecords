@@ -113,13 +113,13 @@ class TaskService:
         due_before: str | None = None,
         due_after: str | None = None,
         q: str | None = None,
-        sort: str = "priority",
+        sort: str = "",
         page: int = 1,
         page_size: int = 50,
         *,
         scope: str = "all",
     ) -> tuple[list[dict[str, Any]], int]:
-        today = today_str(self.settings.tz) if scope in ("active", "history") else ""
+        today = today_str(self.settings.tz) if scope == "active" else ""
         with self.db.read_conn() as conn:
             rows, total = TaskRepo.list_tasks(
                 conn,
@@ -148,23 +148,11 @@ class TaskService:
         page: int = 1,
         page_size: int = 50,
     ) -> tuple[list[dict[str, Any]], int]:
-        today = today_str(self.settings.tz)
-        with self.db.read_conn() as conn:
-            rows, total = TaskRepo.list_tasks(
-                conn,
-                status=None,
-                priority=priority,
-                project_id=project_id,
-                due_before=due_before,
-                due_after=due_after,
-                q=q,
-                sort=sort,
-                page=page,
-                page_size=page_size,
-                scope="history",
-                today=today,
-            )
-        return [self._enrich(r) for r in rows], total
+        return self.list_tasks(
+            scope="history", priority=priority, project_id=project_id,
+            due_before=due_before, due_after=due_after, q=q, sort=sort,
+            page=page, page_size=page_size,
+        )
 
     def list_today(
         self,

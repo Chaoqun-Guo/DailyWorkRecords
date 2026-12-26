@@ -37,7 +37,7 @@ def list_tasks(
     due_before: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     due_after: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     q: str | None = None,
-    sort: str = "priority",
+    sort: str = Query(default="", description="历史任务默认按完成时间倒序，其他范围默认按优先级"),
     scope: Literal["all", "active", "history"] = "all",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),

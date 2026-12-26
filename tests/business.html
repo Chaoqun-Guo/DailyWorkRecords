@@ -210,6 +210,40 @@ try {
   const updated = await api.get("/tasks/" + task.id);
   check(!updated.project_id && !updated.due_date, "clear task fields");
 
+  {
+    step = "completed task history";
+    const past = await api.post("/tasks", {title:"Past", status:"done", due_date:"2000-01-01"});
+    const none = await api.post("/tasks", {title:"No deadline", status:"done"});
+    const early = await api.post("/tasks", {title:"Early", status:"done", due_date:"2099-01-01"});
+    const row = t => $(`[data-task-row-id="${t.id}"]`);
+    const tab = name => $(`[data-tview="${name}"]`).click();
+    await renderTasks(main);
+    check($(`[data-task-id="${none.id}"]`) && !$(`[data-task-id="${past.id}"]`), "active kanban");
+    const sort = $("#task-sort-filter"), status = $("#task-status-filter");
+    sort.value = "due_date";
+    sort.onchange({target:sort});
+    status.value = "todo";
+    status.onchange({target:status});
+    tab("history");
+    await until(() => row(early) && row(none) && row(past), "history missing completed tasks");
+    check(sort.value === "-completed_at" && status.disabled && status.value === "done" &&
+          !row(task) && !row(none).textContent.includes("已归档"), "history filters or badge");
+    const date = $("#task-due-after");
+    date.value = "2098-01-01";
+    date.onchange({target:date});
+    await until(() => row(early) && !row(none) && !row(past), "deadline filter");
+    $("#task-filter-reset").click();
+    await until(() => row(none), "history reset");
+    await row(none).querySelector("[data-reopen-task]").onclick();
+    check(!row(none) && (await api.get("/tasks/" + none.id)).status === "todo", "history reopen");
+    tab("list");
+    await until(() => row(none) && row(early) && !row(past), "active list");
+    check(sort.value === "due_date" && !status.disabled, "restore list sort");
+    await renderTasks(main);
+    tab("history");
+    await until(() => row(early) && row(past) && !row(none), "reopen persisted");
+  }
+
   for (const [kind, page, render] of [["task", "tasks", renderTasks], ["problem", "problems", renderProblems],
                                       ["knowledge", "knowledge", renderKnowledge]]) {
     step = "inbox to " + kind;

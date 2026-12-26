@@ -111,16 +111,16 @@ class TaskRepo:
             where.append("(t.title LIKE ? OR t.description LIKE ?)")
             like_q = f"%{q.strip()}%"
             params.extend([like_q, like_q])
-        if scope == "history" and today:
-            where.append("t.status = 'done' AND t.due_date IS NOT NULL AND t.due_date < ?")
-            params.append(today)
+        if scope == "history":
+            # Completed tasks can also be active. A deadline is not a completion date.
+            where.append("t.status = 'done'")
         elif scope == "active" and today:
             where.append("NOT (t.status = 'done' AND t.due_date IS NOT NULL AND t.due_date < ?)")
             params.append(today)
         return where, params
 
     @staticmethod
-    def _resolve_order_by(sort: str, default_sort: str = "priority") -> str:
+    def _resolve_order_by(sort: str, *, history: bool = False) -> str:
         sort_map = {
             "priority": "t.priority ASC, COALESCE(t.due_date, '9999-99-99') ASC, t.created_at DESC",
             "-created_at": "t.created_at DESC",
@@ -130,7 +130,11 @@ class TaskRepo:
             "due_date": "COALESCE(t.due_date, '9999-99-99') ASC, t.priority ASC",
             "-due_date": "COALESCE(t.due_date, '') DESC, t.priority ASC, t.created_at DESC",
         }
-        return sort_map.get(sort, sort_map[default_sort])
+        if history:
+            # History compares absolute times across offsets. Unknown completion dates sort last.
+            sort_map["-completed_at"] = "julianday(t.completed_at) DESC, t.due_date DESC"
+            return sort_map.get(sort, sort_map["-completed_at"]) + ", t.id ASC"
+        return sort_map.get(sort, sort_map["priority"])
 
     @staticmethod
     def list_tasks(
@@ -141,7 +145,7 @@ class TaskRepo:
         due_before: str | None = None,
         due_after: str | None = None,
         q: str | None = None,
-        sort: str = "priority",
+        sort: str = "",
         page: int = 1,
         page_size: int = 50,
         *,
@@ -158,8 +162,7 @@ class TaskRepo:
             scope=scope,
             today=today,
         )
-        default_sort = "-completed_at" if scope == "history" and sort == "priority" else "priority"
-        order_by = TaskRepo._resolve_order_by(sort if sort else default_sort, default_sort=default_sort)
+        order_by = TaskRepo._resolve_order_by(sort, history=scope == "history")
         where_sql = " AND ".join(where)
 
         total = conn.execute(f"SELECT COUNT(*) FROM tasks t WHERE {where_sql}", params).fetchone()[0]

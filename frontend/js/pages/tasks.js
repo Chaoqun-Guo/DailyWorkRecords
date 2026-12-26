@@ -23,6 +23,7 @@ export async function renderTasks(container, { param } = {}) {
   let filterDueBefore = "";
   let filterQ = "";
   let sortBy = "priority";
+  let nonHistorySort = sortBy;
   let page = 1;
   const pageSize = 50;
 
@@ -80,7 +81,8 @@ export async function renderTasks(container, { param } = {}) {
       </span>
     </div>
     <div id="task-history-banner" class="card hidden" style="margin-bottom:10px;padding:8px 12px;font-size:12px;color:var(--color-text-secondary)">
-      🏁 <strong>历史任务归档区</strong>：自动收纳「已超过截止日期」且状态为「已完成」的任务，保持当前看板清爽；如需重启跟进可点击「重新打开」。
+      <strong>全部已完成任务</strong> · 默认按完成时间倒序，包含提前完成和无截止日期的任务。
+      设置截止日期范围后，只显示范围内有截止日期的任务。
     </div>
     <div id="tasks-view-body">${skeletonLines(4)}</div>
     <div id="tasks-pagination"></div>
@@ -222,7 +224,7 @@ export async function renderTasks(container, { param } = {}) {
     return Boolean(
       filterProject ||
         filterPriority ||
-        filterStatus ||
+        (currentView !== "history" && filterStatus) ||
         filterDueAfter ||
         filterDueBefore ||
         filterQ ||
@@ -234,6 +236,7 @@ export async function renderTasks(container, { param } = {}) {
     if (statusFilterEl) {
       const fixedStatusView = currentView === "history" || currentView === "overdue";
       statusFilterEl.disabled = fixedStatusView;
+      statusFilterEl.value = currentView === "history" ? "done" : filterStatus;
       statusFilterEl.title = fixedStatusView
         ? currentView === "history"
           ? "历史任务视图固定仅显示已完成任务"
@@ -286,12 +289,6 @@ export async function renderTasks(container, { param } = {}) {
         const res = await api.get(`/tasks/history?${commonQs.toString()}`);
         items = res.items;
         total = res.total;
-        renderPagination(pagEl, {
-          page,
-          pageSize,
-          total,
-          onPageChange: (p) => { page = p; loadTasks(); },
-        });
       } else {
         commonQs.set("scope", "active");
         commonQs.set("page", String(page));
@@ -300,17 +297,20 @@ export async function renderTasks(container, { param } = {}) {
         const res = await api.get(`/tasks?${commonQs.toString()}`);
         items = res.items;
         total = res.total;
-        if (currentView === "list") {
-          renderPagination(pagEl, {
-            page,
-            pageSize,
-            total,
-            onPageChange: (p) => { page = p; loadTasks(); },
-          });
-        }
       }
 
       if (mySeq !== loadSeq || !body.isConnected) return;
+      if (currentView === "history" || currentView === "list") {
+        const lastPage = Math.max(1, Math.ceil(total / pageSize));
+        if (page > lastPage) {
+          page = lastPage;
+          return loadTasks();
+        }
+        renderPagination(pagEl, {
+          page, pageSize, total,
+          onPageChange: (p) => { page = p; loadTasks(); },
+        });
+      }
       if (countEl) countEl.textContent = `共 ${total} 项`;
 
       if (!items.length) {
@@ -318,7 +318,7 @@ export async function renderTasks(container, { param } = {}) {
           currentView === "overdue"
             ? "太棒了，当前没有逾期任务！"
             : currentView === "history"
-              ? "暂无超过截止日期的已完成历史任务"
+              ? "暂无符合条件的已完成任务"
               : "暂无匹配任务";
         body.innerHTML = emptyState("📋", emptyText);
         return;
@@ -403,7 +403,6 @@ export async function renderTasks(container, { param } = {}) {
                     <td>
                       <strong>${escapeHtml(t.title)}</strong>
                       ${!isHistory && t.overdue_days > 0 ? `<span class="badge badge-danger">逾期 ${t.overdue_days}天</span>` : ""}
-                      ${isHistory ? `<span class="badge">已归档</span>` : ""}
                     </td>
                     <td>
                       <select class="select select-sm" style="width:110px" data-status-sel="${t.id}">
@@ -415,7 +414,7 @@ export async function renderTasks(container, { param } = {}) {
                     <td>${escapeHtml(t.due_date || "-")}</td>
                     ${isHistory ? `<td style="font-size:12px;color:var(--color-text-secondary)">${escapeHtml(t.completed_at ? formatTimeShort(t.completed_at) : "-")}</td>` : ""}
                     <td style="white-space:nowrap">
-                      ${isHistory ? `<button class="btn btn-sm" data-reopen-task="${t.id}" title="重新打开并回到活跃看板">↺ 重新打开</button> ` : ""}
+                      ${isHistory ? `<button class="btn btn-sm" data-reopen-task="${t.id}" title="改为待办并移出历史任务">↺ 重新打开</button> ` : ""}
                       <button class="btn btn-sm" data-edit-task="${t.id}">编辑</button>
                     </td>
                   </tr>`
@@ -425,19 +424,25 @@ export async function renderTasks(container, { param } = {}) {
             </table>
           </div>
         `;
+        async function changeStatus(control, id, status) {
+          const row = control.closest("tr");
+          if (row.inert) return;
+          row.inert = true;
+          try {
+            await api.patch(`/tasks/${id}/status`, { status });
+            showToast(isHistory && status === "todo" ? "任务已重新打开" : "状态已更新", "success");
+          } catch (err) {
+            showToast(err.message || "更新状态失败，请核对任务", "error");
+          } finally {
+            row.inert = false;
+            if (body.isConnected) await loadTasks();
+          }
+        }
         body.querySelectorAll("[data-status-sel]").forEach((sel) => {
-          sel.onchange = async () => {
-            await api.patch(`/tasks/${sel.dataset.statusSel}/status`, { status: sel.value });
-            showToast("状态已更新", "success");
-            loadTasks();
-          };
+          sel.onchange = () => changeStatus(sel, sel.dataset.statusSel, sel.value);
         });
         body.querySelectorAll("[data-reopen-task]").forEach((btn) => {
-          btn.onclick = async () => {
-            await api.patch(`/tasks/${btn.dataset.reopenTask}/status`, { status: "todo" });
-            showToast("任务已重新打开并恢复到活跃看板", "success");
-            loadTasks();
-          };
+          btn.onclick = () => changeStatus(btn, btn.dataset.reopenTask, "todo");
         });
         body.querySelectorAll("[data-edit-task]").forEach((btn) => {
           btn.onclick = () => {
@@ -447,6 +452,7 @@ export async function renderTasks(container, { param } = {}) {
         });
       }
     } catch (err) {
+      if (mySeq !== loadSeq || !body.isConnected) return;
       body.innerHTML = `<div class="card">加载失败: ${escapeHtml(err.message)}</div>`;
     }
   }
@@ -493,13 +499,13 @@ export async function renderTasks(container, { param } = {}) {
     btn.onclick = () => {
       const prevView = currentView;
       currentView = btn.dataset.tview;
-      if (currentView === "history" && prevView !== "history" && sortBy === "priority") {
+      if (currentView === "history" && prevView !== "history") {
+        nonHistorySort = sortBy;
         sortBy = "-completed_at";
-        container.querySelector("#task-sort-filter").value = sortBy;
-      } else if (prevView === "history" && currentView !== "history" && sortBy === "-completed_at") {
-        sortBy = "priority";
-        container.querySelector("#task-sort-filter").value = sortBy;
+      } else if (prevView === "history" && currentView !== "history") {
+        sortBy = nonHistorySort;
       }
+      container.querySelector("#task-sort-filter").value = sortBy;
       page = 1;
       container.querySelectorAll("[data-tview]").forEach((b) => b.classList.toggle("active", b === btn));
       loadTasks();

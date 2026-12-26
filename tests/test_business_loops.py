@@ -147,6 +147,12 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
 
         do_POST = do_PUT = forward
 
+        def do_PATCH(self):
+            if self.path.startswith("/api/v1/tasks/") and self.path.endswith("/status"):
+                return self.forward()
+            errors.append(self.path)
+            self.send_error(403)
+
         def reply(self, status, mime, data):
             self.send_response(status)
             self.send_header("Content-Type", mime)
