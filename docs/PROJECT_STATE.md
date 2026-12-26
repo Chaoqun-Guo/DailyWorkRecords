@@ -45,5 +45,6 @@
 |T-031|R-07|BUG|P1|初始化将插件私有数据和配置捆绑，无法单选|初始化服务、插件管理器与设置页|两类独立预览和确认，单选互保、双选清除，历史、调度和权限一致，保留未选资源|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-031.json|不可在现用环境试清除|本项停止，等待新授权|release|
 |T-032|R-07|ENHANCEMENT|P1|按插件筛选初始化，保留规则订阅，自动装配插件声明|初始化预览、插件清单、运行时和前端|按插件选择，默认保留声明的定义，未选插件不变，非法选择拒绝，自动发现和重挂通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_system_init.py|T-032.json|旧客户端需刷新，清单与后端须配套切换|本项停止，等待新授权|release|
 |T-033|R-02|FEATURE|P1|收件箱转为任务、问题或知识，保留原记录、可追溯并避免重复|记录与目标服务、FileBatch、记录页面|三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_service.py|tests/test_records.py|T-033.json|旧版写回或手改文件头可能丢失来源|本项停止，等待新授权|release|
+|T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|NONE|回退旧版应避免写回转化来源|门禁已过，核对推送、验真恢复点和本机部署|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
