@@ -5,7 +5,7 @@ import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
-import { debounce, escapeHtml, formatTimeShort } from "../utils.js";
+import { debounce, escapeHtml, formatTimeShort, sourceRecordLink } from "../utils.js";
 
 const STATUS_LABELS = {
   todo: "待办",
@@ -128,6 +128,7 @@ export async function renderTasks(container, { param } = {}) {
         ${
           existing
             ? `<div style="margin-top:8px;padding-top:10px;border-top:1px solid var(--color-border)">
+                 <span id="tm-origin"></span>
                  <strong style="font-size:12px">关联工作记录</strong>
                  <div id="tm-rel-records" style="margin-top:6px;font-size:12px;color:var(--color-text-muted)">加载中…</div>
                </div>
@@ -152,6 +153,9 @@ export async function renderTasks(container, { param } = {}) {
               mountEntityActions(box.querySelector("#tm-plugin-actions"), "task", det || existing);
               const relBox = box.querySelector("#tm-rel-records");
               if (!relBox) return;
+              const origin = box.querySelector("#tm-origin");
+              origin.innerHTML = sourceRecordLink(det);
+              origin.onclick = close;
               const recs = det.related_records || [];
               relBox.innerHTML = recs.length
                 ? recs

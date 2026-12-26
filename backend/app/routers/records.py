@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
+from app.routers import entity_events
 from app.database import Database, get_db
 from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
@@ -14,6 +15,7 @@ from app.schemas.knowledge import ManualLinkCreate
 from app.schemas.record import (
     RecordBatchRequest,
     RecordClassifyRequest,
+    RecordConvertRequest,
     RecordCreate,
     RecordUpdate,
 )
@@ -118,15 +120,7 @@ def update_record(
     record_id: str, body: RecordUpdate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
     updated = _svc(request, db).update_record(record_id, body)
-    emit_app_event(request, "record.updated", {
-        "id": updated["id"],
-        "type": updated.get("type"),
-        "title": updated.get("title") or "",
-        "content": updated.get("content") or "",
-        "tags": updated.get("tags") or [],
-        "project_id": updated.get("project_id"),
-        "status": updated.get("status"),
-    })
+    entity_events.record_updated(request, updated)
     return ok_response(updated)
 
 
@@ -151,6 +145,18 @@ def permanent_delete_record(
 ) -> dict[str, Any]:
     _svc(request, db).permanent_delete(record_id)
     return ok_response(None, message="已彻底删除")
+
+
+@router.post("/{record_id}/convert", status_code=201)
+def convert_inbox_record(
+    record_id: str, body: RecordConvertRequest, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    result = _svc(request, db).convert_inbox(record_id, body)
+    notify = {"task": entity_events.task_created, "problem": entity_events.problem_created,
+              "knowledge": entity_events.knowledge_created}
+    notify[body.target](request, result["target"])
+    entity_events.record_updated(request, result["record"])
+    return ok_response(result)
 
 
 @router.post("/{record_id}/classify")

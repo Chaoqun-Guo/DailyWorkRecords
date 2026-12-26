@@ -206,3 +206,141 @@ def test_inbox_classification_preserves_omissions_and_rejects_replay(client, aut
     assert saved["type"] == "meeting" and saved["status"] == "organized"
     assert client.post(url + "/classify", json={"title": "late"}).status_code == 409
     assert client.get(url).json()["data"]["title"] == "Draft"
+
+
+def test_convert_inbox_targets(client, auth_headers, isolated_env, monkeypatch):
+    from app.routers import entity_events
+
+    events = []
+    monkeypatch.setattr(entity_events, "emit_app_event",
+                        lambda request, name, payload: events.append((name, payload)))
+    base = "/api/v1/"
+    client.headers.update(auth_headers)
+    project = client.post(base + "projects", json={"name": "Inbox"}).json()["data"]["id"]
+    for kind, route, field in [("task", "tasks", "description"), ("problem", "problems", "phenomenon"),
+                               ("knowledge", "knowledge/articles", "content")]:
+        attachment = client.post(base + "attachments/upload",
+                                 files={"file": ("source.txt", b"keep", "text/plain")}).json()["data"]
+        source = client.post(base + "records", json={
+            "content": "Example #inbox", "source": "inbox", "project_id": project,
+            "title": "Original", "attachments": [attachment["id"]],
+        }).json()["data"]
+        path = base + "records/" + source["id"]
+        events.clear()
+        response = client.post(path + "/convert", json={"target": kind, "title": " Converted "})
+        assert response.status_code == 201, response.text
+        result = response.json()["data"]
+        target_id = result["target"]["id"]
+        item_path = base + route + "/" + target_id
+        target = client.get(item_path).json()["data"]
+        record = client.get(path).json()["data"]
+        assert record["conversion"] == {"type": kind, "id": target_id}
+        assert record["status"] == "organized" and record["source"] == "inbox"
+        assert record["title"] == "Original" and record["content"] == "Example #inbox"
+        assert record["attachments"][0]["id"] == attachment["id"]
+        assert record["tags"] == ["inbox"] and target["source_record_id"] == source["id"]
+        assert target["project_id"] == record["project_id"] == project
+        assert target["title"] == "Converted" and target[field] == record["content"]
+        if kind == "knowledge":
+            assert target["tags"] == ["inbox"] and target["type"] == "article"
+        else:
+            assert record[kind + "_id"] == target_id
+            assert target["related_records"][0]["id"] == source["id"]
+        root = isolated_env["worklog"]
+        assert not (root / source["file_path"]).exists()
+        assert target_id in (root / record["file_path"]).read_text()
+        assert source["id"] in (root / target["file_path"]).read_text()
+        assert client.post(path + "/convert", json={"target": "problem"}).status_code == 409
+        assert [name for name, _ in events] == [kind + ".created", "record.updated"]
+        assert events[0][1]["content"] == record["content"]
+        assert client.put(item_path, json={"title": "Renamed"}).status_code == 200
+        assert client.get(item_path).json()["data"]["source_record_id"] == source["id"]
+        assert client.put(path, json={"content": "Edited", "status": "inbox"}).status_code == 200
+        assert client.post(path + "/convert", json={"target": "task"}).status_code == 409
+        assert client.get(path).json()["data"]["conversion"] == record["conversion"]
+
+
+def test_convert_inbox_bounds_and_race(client, auth_headers):
+    from concurrent.futures import ThreadPoolExecutor
+
+    base = "/api/v1/records"
+    data = {"target": "task"}
+    assert client.post(base + "/missing/convert", json=data).status_code == 401
+    client.headers.update(auth_headers)
+    assert client.post(base + "/missing/convert", json=data).status_code == 404
+    old = client.post("/api/v1/tasks", json={"title": "Existing"}).json()["data"]
+    record = client.post(base, json={"source": "inbox", "content": "First line\nNext",
+                                     "task_id": old["id"]}).json()["data"]
+    path = base + "/" + record["id"]
+    for bad in [{"target": "project"}, {**data, "title": "  "}, {**data, "status": "done"}]:
+        assert client.post(path + "/convert", json=bad).status_code == 422
+    with ThreadPoolExecutor(2) as pool:
+        attempts = list(pool.map(lambda _: client.post(path + "/convert", json=data), range(2)))
+    assert sorted(r.status_code for r in attempts) == [201, 409]
+    created = next(r.json()["data"]["target"] for r in attempts if r.status_code == 201)
+    assert created["title"] == "First line"
+    assert client.get(path).json()["data"]["task_id"] == old["id"]
+    assert client.get("/api/v1/tasks").json()["data"]["total"] == 2
+
+
+def test_convert_inbox_file_rollback(client, auth_headers, monkeypatch, isolated_env):
+    from app.services import file_batch
+
+    client.headers.update(auth_headers)
+    record = client.post("/api/v1/records", json={"content": "Retry", "source": "inbox"}).json()["data"]
+    path = "/api/v1/records/" + record["id"] + "/convert"
+    root = isolated_env["worklog"]
+    before = (root / record["file_path"]).read_bytes()
+    original = file_batch.persist
+    failures = []
+
+    def fail_move(target, data):
+        if target.name == record["id"] + ".md" and "records" in target.parts and data:
+            failures.append(target)
+            raise OSError("injected move failure")
+        original(target, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(client._transport, "raise_server_exceptions", False)
+        m.setattr(file_batch, "persist", fail_move)
+        assert client.post(path, json={"target": "task"}).status_code == 500
+    assert failures and not failures[0].exists()
+    assert (root / record["file_path"]).read_bytes() == before
+    assert not list((root / "tasks").glob("*.md"))
+    with sqlite3.connect(isolated_env["data"] / "worklog.db") as conn:
+        assert conn.execute("SELECT status FROM records WHERE id=?", (record["id"],)).fetchone() == ("inbox",)
+        for table in ("tasks", "tasks_fts"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+    assert client.post(path, json={"target": "task"}).status_code == 201
+
+
+def test_conversion_rebuild_and_trash(client, auth_headers):
+    client.headers.update(auth_headers)
+    base = "/api/v1/"
+    content = "PreserveInboxToken\n## 原因分析\nUnconfirmed\n## 解决方案\nTBD"
+    paths = []
+    for kind, route in [("problem", "problems"), ("knowledge", "knowledge/articles"), ("task", "tasks")]:
+        source = client.post(base + "records", json={"source": "inbox", "content": content}).json()["data"]
+        path = base + "records/" + source["id"]
+        target = client.post(path + "/convert", json={"target": kind}).json()["data"]["target"]
+        paths.append((kind, path, base + route + "/" + target["id"], target["id"]))
+
+    assert client.post(base + "backup/rebuild-index").status_code == 200
+    assert client.get(base + "search?q=PreserveInboxToken").json()["data"]["total"] >= 3
+    for kind, path, item, target_id in paths:
+        record = client.get(path).json()["data"]
+        target = client.get(item).json()["data"]
+        assert record["content"] == content and record["conversion"]["id"] == target_id
+        assert record["conversion_available"] and target["source_record_id"] == record["id"]
+        if kind == "problem":
+            assert "TBD" in target["phenomenon"] and not target["root_cause"] and not target["solution"]
+        assert client.delete(item).status_code == 200
+        assert client.get(path).json()["data"]["conversion_available"] is False
+        assert client.post(path + "/convert", json={"target": kind}).status_code == 409
+        assert client.post(base + f"trash/{kind}/{target_id}/restore").status_code == 200
+        assert client.get(path).json()["data"]["conversion_available"] is True
+        assert client.delete(path).status_code == 200
+        assert client.get(item).json()["data"]["source_record_available"] is False
+        assert client.post(path + "/restore").status_code == 200
+        assert client.get(item).json()["data"]["source_record_available"] is True
+        assert client.post(path + "/convert", json={"target": "task"}).status_code == 409

@@ -8,7 +8,7 @@ import { showToast } from "../components/toast.js";
 import { mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
-import { entityHref, escapeHtml, formatTimeShort } from "../utils.js";
+import { entityHref, escapeHtml, formatTimeShort, sourceRecordLink } from "../utils.js";
 import { openCreateShareModal } from "./share.js";
 
 export async function renderKnowledge(container, { param, query }) {
@@ -139,6 +139,7 @@ export async function renderKnowledge(container, { param, query }) {
 
     detContainer.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        ${sourceRecordLink(art)}
         <h3 style="margin:0;flex:1">${escapeHtml(art.title)}</h3>
         <select id="ka-rstat" class="select" style="width:110px" title="阅读状态">
           <option value="unread" ${art.reading_status === "unread" ? "selected" : ""}>unread</option>

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-
-from app.services.file_batch import mutation, validate_links
 import uuid
 from typing import Any
 
@@ -22,12 +20,21 @@ from app.repositories.wikilink_repo import (
     remove_manual_wikilink,
     resolve_manual_link_target,
 )
+from app.schemas.knowledge import KnowledgeCreate
+from app.schemas.problem import ProblemCreate
 from app.schemas.record import (
     RecordBatchRequest,
     RecordClassifyRequest,
+    RecordConvertRequest,
     RecordCreate,
     RecordUpdate,
 )
+from app.schemas.task import TaskCreate
+from app.services.file_batch import mutation, validate_links
+from app.services.inbox_links import conversion_detail
+from app.services.knowledge_service import KnowledgeService
+from app.services.problem_service import ProblemService
+from app.services.task_service import TaskService
 from app.utils.markdown_utils import extract_inline_tags, extract_urls
 from app.utils.time_utils import now_iso, today_str
 
@@ -98,11 +105,10 @@ class RecordService:
                 ).fetchone()
                 project_name = p["name"] if p else None
 
-        body = ""
         try:
-            _, body = self.md.read_entity(row["file_path"])
+            meta, body = self.md.read_entity(row["file_path"])
         except AppError:
-            body = ""
+            meta, body = {}, ""
 
         data: dict[str, Any] = {
             "id": row["id"],
@@ -127,6 +133,7 @@ class RecordService:
             "excerpt": body[:200],
         }
         if include_content:
+            data.update(conversion_detail(self.db, meta))
             data["content"] = body
             data["urls"] = extract_urls(body)
             data["backlinks"] = backlinks
@@ -356,6 +363,54 @@ class RecordService:
         )
         updated = self.update_record(record_id, RecordUpdate(content=cleaned_text))
         return {"record": updated, "removed": True}
+
+    def convert_inbox(self, record_id: str, req: RecordConvertRequest) -> dict[str, Any]:
+        """Create exactly one target and move the original without rewriting its body or bindings."""
+        with mutation(self, "record.convert_inbox") as batch:
+            with batch.transaction() as conn:
+                row = RecordRepo.get_by_id(conn, record_id)
+                if not row:
+                    raise AppError("E-2001", "工作记录不存在", status_code=404)
+                if row["status"] != "inbox":
+                    raise AppError("E-3001", "记录已整理或转化，请刷新查看", status_code=409)
+                meta, body = self.md.read_entity(row["file_path"])
+                if meta.get("id") != record_id or "conversion" in meta:
+                    raise AppError("E-3001", "原记录标识不符或已转化，请刷新核对", status_code=409)
+                dest = _compute_record_path("organized", row["record_date"], record_id)
+                if batch.target(dest).exists():
+                    raise AppError("E-4007", "归档路径已存在，已停止转化", status_code=409)
+
+                title = req.title or row["title"].strip() or body.strip().partition("\n")[0][:80].strip()
+                if not title:
+                    raise AppError("E-3001", "请填写目标标题", status_code=422)
+                fields = dict(title=title, project_id=row["project_id"])
+                if req.target == "task":
+                    service = TaskService(self.db, self.settings)
+                    create = TaskCreate(**fields, description=body)
+                elif req.target == "problem":
+                    service = ProblemService(self.db, self.settings)
+                    # Reserved section headings in a note must not split the new problem.
+                    text = re.sub(r"(?m)^[ \t]*## (问题现象|原因分析|解决方案)[ \t]*$", r"### \1", body)
+                    create = ProblemCreate(**fields, phenomenon=text)
+                else:
+                    service = KnowledgeService(self.db, self.settings)
+                    tags = TagRepo.get_record_tag_names(conn, record_id)
+                    create = KnowledgeCreate(**fields, content=body, tags=tags)
+                target = service.stage_create(batch, conn, create, source_record_id=record_id)
+                target["source_record_id"] = record_id
+
+                # Provenance survives reassignment of the editable task/problem fields.
+                link = {"type": req.target, "id": target["id"]}
+                changes = dict(status="organized", updated_at=now_iso(self.settings.tz))
+                if row["type"] == "inbox":
+                    changes["type"] = "note"
+                if req.target in ("task", "problem") and not row[req.target + "_id"]:
+                    changes[req.target + "_id"] = target["id"]
+                batch.put(row["file_path"], None)
+                batch.entity(dest, {**meta, **changes, "conversion": link}, body)
+                row.update(changes, file_path=dest)
+                RecordRepo.update(conn, record_id, row)
+            return {"record": self._enrich_record(row), "target": target}
 
     def classify_inbox(self, record_id: str, req: RecordClassifyRequest) -> dict[str, Any]:
         with mutation(self, "record.classify_inbox") as batch:

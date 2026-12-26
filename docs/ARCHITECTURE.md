@@ -56,6 +56,8 @@ sequenceDiagram
 
 [RecordService](../backend/app/services/record_service.py) 生成 UUID，将业务日期与创建时间分开。显式 status 优先，否则按 source 或 type 判断收件箱。标题、归属、时间等元数据与正文一同序列化，正文中的标签、附件引用和双链参与索引。更新时同时核对路径迁移、版本与旧引用释放。
 
+收件箱转化由 RecordService.convert_inbox 在维护门控和同步锁内执行。单个 FileBatch 与 SQLite 写事务检查 inbox 状态、文件 ID、转化标记和归档路径，复用目标服务 stage_create 写实体和索引，移动原记录并更新同一行。原正文与附件绑定保持不变。失败沿用撤销日志。目标的 source_record_id 和原记录的 conversion（type、id）在各自 Markdown 文件头持久化，编辑时保留。来源关系独立于可改派的 task_id、problem_id 和正文双链，不写旧 record_relations 表，无需迁库。详情通过 inbox_links 按 ID 核对非删除行，不可用时保留历史标记。不得手改或丢弃这两个字段，旧版写回目标可能丢失来源。
+
 项目、任务、问题和知识写入、里程碑文本、报告及历史版本沿用文件撤销日志。新关联在 SQLite 写事务内校验，保留未变的历史关联。回收站恢复记录、问题和知识时重算正文双链。任务不属于 wikilinks 表支持的来源类型。知识标题或正文改变会把旧值存到 versions 下，由 record_versions 按 knowledge 关联。
 
 清理失效 API 令牌时，TokenRepo 只选取已撤销或已过期的 ID，在路由开启的同一写事务内用 executemany 复用单参数删除语句，失败整批回滚。操作不会自动触发。
@@ -125,7 +127,8 @@ record_relations 为历史兼容表，现行关系来自记录外键和 wikilink
 |---|---|
 |system|/system/health、config、integrity-check、recovery、initialize、llm-config 与 /auth 下的登录、注销、校验和改密|
 |dashboard|统计、首页聚合与 layout 布局|
-|records|记录、inbox、batch、分类、版本、回滚和关联|
+|records|记录、inbox、batch、分类、转化、版本、回滚和关联|
+|entity_events|内部通知工具，供直接创建与转化共用，提交后分发目标创建和记录更新事件，无独立 HTTP 入口|
 |attachments|上传、按 ID 取文件、删除|
 |tasks|任务、today、overdue、history 和状态 PATCH|
 |projects|项目、任务、记录、时间线、里程碑、知识关联、归档、阶段总结写入|

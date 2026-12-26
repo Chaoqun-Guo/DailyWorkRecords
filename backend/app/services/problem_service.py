@@ -11,6 +11,7 @@ from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
 from app.services.file_batch import mutation, validate_links
+from app.services.inbox_links import source_detail
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.record_repo import RecordRepo
@@ -126,40 +127,48 @@ class ProblemService:
 
     def create_problem(self, req: ProblemCreate) -> dict[str, Any]:
         with mutation(self, "problem.create_problem") as batch:
-            pid = str(uuid.uuid4())
-            ts = now_iso(self.settings.tz)
-            file_path = f"problems/{pid}.md"
-            resolved_at = ts if req.status == "resolved" else None
-            row = {
-                "id": pid,
-                "title": req.title.strip(),
-                "phenomenon": req.phenomenon,
-                "root_cause": req.root_cause,
-                "solution": req.solution,
-                "status": req.status,
-                "project_id": req.project_id or None,
-                "severity": req.severity,
-                "created_at": ts,
-                "updated_at": ts,
-                "resolved_at": resolved_at,
-                "file_path": file_path,
-            }
-            body = build_problem_body(req.phenomenon, req.root_cause, req.solution)
-            batch.entity(file_path, self._frontmatter(row), body)
             with batch.transaction() as conn:
-                validate_links(conn, row)
-                ProblemRepo.insert(conn, row)
-                ProblemRepo.sync_fts(conn, pid, row["title"], req.phenomenon, req.root_cause, req.solution)
-                WikilinkRepo.sync_links(conn, "problem", pid, body, ts)
-                saved = ProblemRepo.get_by_id(conn, pid)
-            return {**(saved or row), "is_deleted": False, "content": body}
+                created = self.stage_create(batch, conn, req)
+            return created
 
-    def _read_problem_sections(self, row: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    def stage_create(self, batch, conn, req: ProblemCreate, *, source_record_id=None):
+        """Stage the file and indexes in the caller's transaction."""
+        pid = str(uuid.uuid4())
+        ts = now_iso(self.settings.tz)
+        file_path = f"problems/{pid}.md"
+        resolved_at = ts if req.status == "resolved" else None
+        row = {
+            "id": pid,
+            "title": req.title.strip(),
+            "phenomenon": req.phenomenon,
+            "root_cause": req.root_cause,
+            "solution": req.solution,
+            "status": req.status,
+            "project_id": req.project_id or None,
+            "severity": req.severity,
+            "created_at": ts,
+            "updated_at": ts,
+            "resolved_at": resolved_at,
+            "file_path": file_path,
+        }
+        body = build_problem_body(req.phenomenon, req.root_cause, req.solution)
+        meta = self._frontmatter(row)
+        if source_record_id:
+            meta["source_record_id"] = source_record_id
+        batch.entity(file_path, meta, body)
+        validate_links(conn, row)
+        ProblemRepo.insert(conn, row)
+        ProblemRepo.sync_fts(conn, pid, row["title"], req.phenomenon, req.root_cause, req.solution)
+        WikilinkRepo.sync_links(conn, "problem", pid, body, ts)
+        saved = ProblemRepo.get_by_id(conn, pid)
+        return {**(saved or row), "is_deleted": False, "content": body}
+
+    def _read_problem_sections(self, row: dict[str, Any]) -> tuple[dict, str, dict[str, str]]:
         try:
-            _, body = self.md.read_entity(row["file_path"])
-            return body, extract_problem_sections(body)
+            meta, body = self.md.read_entity(row["file_path"])
+            return meta, body, extract_problem_sections(body)
         except AppError:
-            return "", {
+            return {}, "", {
                 "phenomenon": row["phenomenon"],
                 "root_cause": row["root_cause"],
                 "solution": row["solution"],
@@ -172,8 +181,9 @@ class ProblemService:
                 raise AppError("E-2001", "问题记录不存在", status_code=404, detail=problem_id)
             recs, _ = RecordRepo.list_records(conn, problem_id=problem_id, page=1, page_size=50)
             backlinks = WikilinkRepo.get_backlinks(conn, "problem", problem_id, row["title"])
-        body, secs = self._read_problem_sections(row)
+        meta, body, secs = self._read_problem_sections(row)
         return {
+            **source_detail(self.db, meta),
             **row,
             **secs,
             "is_deleted": bool(row.get("is_deleted", 0)),
@@ -244,7 +254,8 @@ class ProblemService:
             "updated_at": ts,
         }
         body = build_problem_body(updated["phenomenon"], updated["root_cause"], updated["solution"])
-        batch.entity(existing["file_path"], self._frontmatter(updated), body)
+        old_meta, _ = self.md.read_entity(existing["file_path"])
+        batch.entity(existing["file_path"], {**old_meta, **self._frontmatter(updated)}, body)
         with batch.transaction() as conn:
             validate_links(conn, updated, existing)
             ProblemRepo.update(conn, problem_id, updated)
@@ -299,7 +310,7 @@ class ProblemService:
                 )
                 hist_problems = [p for p in resolved_rows if p["id"] != problem_id][:3]
 
-        _, secs = self._read_problem_sections(row)
+        _, _, secs = self._read_problem_sections(row)
         phenomenon = secs.get("phenomenon") or row.get("phenomenon") or ""
         root_cause = secs.get("root_cause") or row.get("root_cause") or ""
         solution = secs.get("solution") or row.get("solution") or ""
@@ -316,7 +327,7 @@ class ProblemService:
 
         hist_blocks: list[str] = []
         for hp in hist_problems:
-            _, hp_secs = self._read_problem_sections(hp)
+            _, _, hp_secs = self._read_problem_sections(hp)
             hp_rc = hp_secs.get("root_cause") or hp.get("root_cause") or "未填写"
             hp_sol = hp_secs.get("solution") or hp.get("solution") or "未填写"
             hist_blocks.append(f"- {hp['title']} | 根因：{hp_rc[:150]} | 方案：{hp_sol[:150]}")

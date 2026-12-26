@@ -13,7 +13,7 @@
 |需求|来源|目标与验收标准|当前证据入口及边界|
 |---|---|---|---|
 |R-01|CONFIRMED|自然语言交付可中断恢复，变更同时修订受影响手册，缺必要文档、测试或证据应拦截|AGENTS.md、scripts/checkpoint.py、tests/test_engineering_gates.py|
-|R-02|SPEC|首页、快记、Inbox、版本、附件与回收站。采集后整理，重开核对归属和附件|notes.js、record_service.py、test_records、test_attachment_tx。历史转化见 T-010|
+|R-02|SPEC|首页、快记、Inbox、版本、附件与回收站。采集后整理，重开核对归属和附件|notes.js、record_service.py、test_records、test_attachment_tx。收件箱转化见 T-033、D09|
 |R-03|SPEC|任务与项目状态联动，里程碑、时间线、总结及统计可回查|task_repo.py、project_service.py、test_tasks、test_projects。手写总结与分页见 T-020|
 |R-04|SPEC|从问题排查追溯证据，规则报告和修改历史可重读，AI 仅建议|problem_service.py、report_service.py、test_problems、test_reports。状态保存与回查见 T-020|
 |R-05|SPEC|知识、标签、双链、图谱、搜索与问答可定位来源，组合筛选、翻页一致|search_repo.py、rag_service.py、test_knowledge_graph。关键词跨页见 T-020，语义候选边界见 T-008|
@@ -39,7 +39,7 @@
 |F-05|工作统计看板|P2|按周或月核对记录、任务趋势、项目和问题|
 |F-06|快捷操作入口|P0|从首页进入快记、任务、问题、日报与搜索|
 |F-07|快速记录|P0|文本、Markdown 或 URL 可从全局或记录页快速保存，空输入被拒绝|
-|F-08|Inbox 收件箱|P0|未归类输入可进收件箱，整理后不再列为待整理|
+|F-08|Inbox 收件箱|P0|未归类输入可进收件箱，整理后退出待整理。用户确认可转为任务、问题或知识，保留原记录并关联，禁止重复转化。验收含取消、保存失败、三种目标互查、并发冲突、回滚和重建后防重|
 |F-09|元数据自动标注|P0|保留稳定 ID、创建时间、更新时间和业务日期，检查标签与链接提取结果|
 |F-10|记录编辑与删除|P0|编辑标题、正文、关联与标签，快速切换记录不得串写，页外关联保留。软删除后在回收站可查|
 |F-11|补记功能|P0|补记以所选日期归档并纳入对应日的报告素材|

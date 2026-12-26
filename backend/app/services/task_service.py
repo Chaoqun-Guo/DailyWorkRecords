@@ -10,6 +10,7 @@ from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
 from app.services.file_batch import mutation, validate_links
+from app.services.inbox_links import source_detail
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.record_repo import RecordRepo
 from app.repositories.task_repo import TaskRepo
@@ -50,7 +51,8 @@ class TaskService:
         data = {**row, "is_deleted": bool(row.get("is_deleted", 0)), "overdue_days": overdue_days}
         if include_content:
             try:
-                _, body = self.md.read_entity(row["file_path"])
+                meta, body = self.md.read_entity(row["file_path"])
+                data.update(source_detail(self.db, meta))
             except AppError:
                 body = ""
             data["content"] = body
@@ -61,32 +63,40 @@ class TaskService:
 
     def create_task(self, req: TaskCreate) -> dict[str, Any]:
         with mutation(self, "task.create_task") as batch:
-            task_id = str(uuid.uuid4())
-            ts = now_iso(self.settings.tz)
-            completed_at = ts if req.status == "done" else None
-            file_path = f"tasks/{task_id}.md"
-            row = {
-                "id": task_id,
-                "title": req.title.strip(),
-                "description": req.description,
-                "project_id": req.project_id or None,
-                "status": req.status,
-                "priority": req.priority,
-                "due_date": req.due_date,
-                "completed_at": completed_at,
-                "created_at": ts,
-                "updated_at": ts,
-                "file_path": file_path,
-            }
-            body = req.content or f"## 任务详情\n\n{req.description}".strip()
-            batch.entity(file_path, self._frontmatter(row), body)
             with batch.transaction() as conn:
-                validate_links(conn, row)
-                TaskRepo.insert(conn, row)
-                TaskRepo.sync_fts(conn, task_id, row["title"], row["description"], body)
-                saved = TaskRepo.get_by_id(conn, task_id)
-            logger.info("Task created", extra={"data": {"task_id": task_id}})
-            return self._enrich(saved or row, include_content=True)
+                created = self.stage_create(batch, conn, req)
+            logger.info("Task created", extra={"data": {"task_id": created["id"]}})
+            return self._enrich(created, include_content=True)
+
+    def stage_create(self, batch, conn, req: TaskCreate, *, source_record_id=None):
+        """Stage the file and indexes in the caller's transaction."""
+        task_id = str(uuid.uuid4())
+        ts = now_iso(self.settings.tz)
+        completed_at = ts if req.status == "done" else None
+        file_path = f"tasks/{task_id}.md"
+        row = {
+            "id": task_id,
+            "title": req.title.strip(),
+            "description": req.description,
+            "project_id": req.project_id or None,
+            "status": req.status,
+            "priority": req.priority,
+            "due_date": req.due_date,
+            "completed_at": completed_at,
+            "created_at": ts,
+            "updated_at": ts,
+            "file_path": file_path,
+        }
+        body = req.content or f"## 任务详情\n\n{req.description}".strip()
+        meta = self._frontmatter(row)
+        if source_record_id:
+            meta["source_record_id"] = source_record_id
+        batch.entity(file_path, meta, body)
+        validate_links(conn, row)
+        TaskRepo.insert(conn, row)
+        TaskRepo.sync_fts(conn, task_id, row["title"], row["description"], body)
+        saved = TaskRepo.get_by_id(conn, task_id)
+        return saved or row
 
     def get_task(self, task_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:
@@ -220,7 +230,7 @@ class TaskService:
             existing = TaskRepo.get_by_id(conn, task_id)
         if not existing:
             raise AppError("E-2001", "任务不存在", status_code=404, detail=task_id)
-        _, old_body = self.md.read_entity(existing["file_path"])
+        old_meta, old_body = self.md.read_entity(existing["file_path"])
         ts = now_iso(self.settings.tz)
 
         new_status = req.status if req.status is not None else existing["status"]
@@ -243,7 +253,7 @@ class TaskService:
             "updated_at": ts,
         }
         new_body = req.content if req.content is not None else old_body
-        batch.entity(existing["file_path"], self._frontmatter(updated), new_body)
+        batch.entity(existing["file_path"], {**old_meta, **self._frontmatter(updated)}, new_body)
         with batch.transaction() as conn:
             validate_links(conn, updated, existing)
             TaskRepo.update(conn, task_id, updated)

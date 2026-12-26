@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
+from app.routers import entity_events
 from app.database import Database, get_db
 from app.plugins.sdk import emit_app_event
 from app.repositories.tag_repo import TagRepo
@@ -185,14 +186,7 @@ def create_article(
     body: KnowledgeCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
     created = _svc(request, db).create_article(body)
-    emit_app_event(request, "knowledge.created", {
-        "id": created["id"],
-        "type": created.get("type"),
-        "title": created.get("title") or "",
-        "content": created.get("content") or "",
-        "tags": created.get("tags") or [],
-        "project_id": created.get("project_id"),
-    })
+    entity_events.knowledge_created(request, created)
     return ok_response(created)
 
 

@@ -6,7 +6,7 @@ import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
-import { debounce, entityHref, escapeHtml } from "../utils.js";
+import { debounce, entityHref, escapeHtml, sourceRecordLink } from "../utils.js";
 
 const STATUS_ICON = { open: "🔴", investigating: "🟡", resolved: "🟢" };
 
@@ -185,6 +185,7 @@ export async function renderProblems(container, { param }) {
     if (!detail.isConnected || selectedId !== id) return;
     detail.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        ${sourceRecordLink(p)}
         <input id="pd-title" class="input" style="flex:1;font-weight:700" value="${escapeHtml(p.title)}" />
         <select id="pd-status" class="select" style="width:150px">
           <option value="open" ${p.status === "open" ? "selected" : ""}>🔴 open</option>

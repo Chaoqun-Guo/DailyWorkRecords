@@ -38,6 +38,11 @@ class RecordUpdate(BaseModel):
     status: RecordStatus | None = None
 
 
+class RecordConvertRequest(BaseModel, extra="forbid", str_strip_whitespace=True):
+    target: Literal["task", "problem", "knowledge"]
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+
+
 class RecordClassifyRequest(BaseModel):
     title: str | None = None
     type: RecordType = "note"

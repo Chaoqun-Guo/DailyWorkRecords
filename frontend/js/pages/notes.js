@@ -5,12 +5,13 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { mountMarkdownEditor } from "../markdown-editor.js";
+import { mountMarkdownEditor, pendingMarkdownEditors } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
 import { authMediaUrl, entityHref, escapeHtml, isSpeechSupported, startVoiceDictation, todayISO } from "../utils.js";
 import { openCreateShareModal } from "./share.js";
 
+const conversionNames = { task: "任务", problem: "问题", knowledge: "知识文章" };
 const BUILTIN_TEMPLATES = {
   meeting: { name: "会议纪要", content: "## 会议主题\n\n## 参与人与结论\n\n- \n\n## 待办跟进\n\n- [ ] " },
   debug: { name: "排查记录", content: "## 现象描述\n\n## 排查过程\n\n## 结论\n\n" },
@@ -686,6 +687,9 @@ export async function renderNotes(container, { param, query }) {
           <input id="det-title" class="input" style="flex:1;font-weight:700" value="${escapeHtml(rec.title)}" placeholder="记录标题" />
           <div style="display:flex;gap:6px">
             ${rec.status === "inbox" ? `<button class="btn btn-primary btn-sm" id="det-classify">整理归档</button>` : ""}
+            ${rec.conversion_available === false ? '<span class="badge">已转化，目标不可用</span>'
+              : rec.conversion ? `<a class="btn btn-sm" id="det-target" href="${entityHref(rec.conversion.type, encodeURIComponent(rec.conversion.id))}">查看转化的${escapeHtml(conversionNames[rec.conversion.type] || "条目")} →</a>`
+              : rec.status === "inbox" ? `<button class="btn btn-sm" id="det-convert">转为…</button>` : ""}
             <button class="btn btn-sm btn-primary" id="det-manual-link-btn" title="手动关联知识文档、工作记录、问题或项目">🔗 手动关联</button>
             <button class="btn btn-sm" id="det-ai-tags" title="LLM 辅助建议标签">🤖 AI 标签</button>
             <button class="btn btn-sm" id="det-share" title="创建只读分享链接">🔗 分享</button>
@@ -938,6 +942,80 @@ export async function renderNotes(container, { param, query }) {
         } finally {
           btn.disabled = false;
         }
+      };
+
+      const convert = detail.querySelector("#det-convert");
+      if (convert) convert.onclick = () => {
+        const initial = detail.querySelector("#det-title").value.trim() || ed.getValue().trim().split("\n")[0];
+        openModal({
+          title: "转化收件箱记录",
+          bodyHtml: `
+            <div class="form-group">
+              <label class="form-label" for="convert-kind">转为</label>
+              <select id="convert-kind" class="select">
+                <option value="task">任务 · 待办</option>
+                <option value="problem">问题 · 待排查</option>
+                <option value="knowledge">知识 · 技术文章</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="convert-title">新标题</label>
+              <input id="convert-title" class="input" maxlength="300" value="${escapeHtml(initial.slice(0, 80))}" />
+            </div>
+            <p>复制正文和项目归属，原记录移至已整理，附件仍归原记录。每条记录只能转化一次。</p>
+            <div id="convert-error" role="alert" style="color:var(--color-danger)"></div>`,
+          footerHtml: `<button class="btn" id="convert-cancel">取消</button>
+            <button class="btn btn-primary" id="convert-submit">确认转化</button>`,
+          onMount: (box, close) => {
+            const input = box.querySelector("#convert-title");
+            const submit = box.querySelector("#convert-submit");
+            const error = box.querySelector("#convert-error");
+            box.querySelector("#convert-cancel").onclick = close;
+            const backdrop = box.parentElement;
+            const closeOnBackdrop = backdrop.onclick;
+            input.select();
+            submit.onclick = async () => {
+              if (submit.disabled || !detail.isConnected) return;
+              const target = box.querySelector("#convert-kind").value;
+              const title = input.value.trim();
+              if (!title) {
+                error.textContent = "请填写目标标题";
+                input.focus();
+                return;
+              }
+              submit.disabled = true;
+              submit.textContent = "转化中…";
+              box.inert = true;
+              backdrop.onclick = null;
+              detail.inert = true;
+              error.textContent = "";
+              try {
+                for (const editor of pendingMarkdownEditors(detail)) {
+                  if (!(await editor.flush())) {
+                    error.textContent = "原记录未保存，请检查后重试";
+                    return;
+                  }
+                }
+                if (!box.isConnected || !detail.isConnected) return;
+                await api.post(`/records/${id}/convert`, { target, title });
+                if (box.isConnected) close();
+                showToast(`已转为${conversionNames[target]}，可从原记录打开`, "success");
+                await refreshLookups();
+                if (container.isConnected) loadList();
+                if (detail.isConnected) await loadDetail(id);
+              } catch (err) {
+                error.textContent = err.message || "转化失败，请刷新核对原记录";
+                if (!box.isConnected) showToast(error.textContent, "error");
+              } finally {
+                detail.inert = false;
+                backdrop.onclick = closeOnBackdrop;
+                box.inert = false;
+                submit.textContent = "确认转化";
+                submit.disabled = false;
+              }
+            };
+          },
+        });
       };
 
       const classify = detail.querySelector("#det-classify");

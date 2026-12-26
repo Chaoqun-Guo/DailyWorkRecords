@@ -7,6 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
+from app.routers import entity_events
 from app.database import Database, get_db
 from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
@@ -23,14 +24,7 @@ def _svc(request: Request, db: Database) -> TaskService:
 @router.post("", status_code=201)
 def create_task(body: TaskCreate, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
     created = _svc(request, db).create_task(body)
-    emit_app_event(request, "task.created", {
-        "id": created["id"],
-        "title": created.get("title") or "",
-        "content": created.get("description") or "",
-        "priority": created.get("priority"),
-        "status": created.get("status"),
-        "project_id": created.get("project_id"),
-    })
+    entity_events.task_created(request, created)
     return ok_response(created)
 
 

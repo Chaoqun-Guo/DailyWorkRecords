@@ -54,6 +54,12 @@ export function currentWeekBounds() {
   return { start: fmt(mon), end: fmt(sun) };
 }
 
+export function sourceRecordLink({ source_record_id: id, source_record_available }) {
+  if (source_record_available === false) return '<span class="badge">原记录不可用</span>';
+  if (!id || typeof id !== "string") return "";
+  return `<a class="btn btn-sm" data-source-record href="#/notes/${encodeURIComponent(id)}">← 查看原记录</a>`;
+}
+
 export function entityHref(entityType, id) {
   if (entityType === "record") return `#/notes/${id}`;
   if (entityType === "project") return `#/projects/${id}`;

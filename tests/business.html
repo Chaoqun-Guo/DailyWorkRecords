@@ -210,6 +210,45 @@ try {
   const updated = await api.get("/tasks/" + task.id);
   check(!updated.project_id && !updated.due_date, "clear task fields");
 
+  for (const [kind, page, render] of [["task", "tasks", renderTasks], ["problem", "problems", renderProblems],
+                                      ["knowledge", "knowledge", renderKnowledge]]) {
+    step = "inbox to " + kind;
+    const source = await api.post("/records", {source:"inbox", content:"To convert", project_id});
+    const args = {param:source.id, query:new URLSearchParams({tab:"inbox"})};
+    await renderNotes(main, args);
+    $("#det-convert").click();
+    $("#convert-cancel").click();
+    check(!$("#convert-submit") && $("#det-convert"), "cancel conversion");
+    const editor = $("#det-editor-mount textarea");
+    editor.value = "Latest " + kind;
+    editor.dispatchEvent(new Event("input"));
+    $("#det-convert").click();
+    $("#convert-kind").value = kind;
+    check($("#convert-title").value === editor.value, "suggested title");
+    $("#convert-title").value = "  ";
+    await $("#convert-submit").onclick();
+    check($("#convert-error").textContent, "empty conversion");
+    $("#convert-title").value = "Target " + kind;
+    const button = $("#convert-submit");
+    if (kind === "task") {
+      const put = api.put;
+      api.put = async () => { throw new Error("save unavailable"); };
+      try { await button.onclick(); } finally { api.put = put; }
+      check($("#convert-error")?.textContent.includes("未保存") && !button.disabled &&
+            (await api.get("/records/" + source.id)).status === "inbox", "converted unsaved draft");
+    }
+    await Promise.all([button.onclick(), button.onclick()]);
+    check(!$("#det-convert") && $("#det-target"), "conversion did not finish " + ($("#convert-error")?.textContent || ""));
+    const record = await api.get("/records/" + source.id);
+    check(record.content === "Latest " + kind && record.conversion.type === kind, "unsaved conversion");
+    const hash = "#/" + page + "/" + record.conversion.id;
+    check($("#det-target").hash === hash, "destination link");
+    await render(main, {param:record.conversion.id, query:new URLSearchParams()});
+    await until(() => $("[data-source-record]")?.hash === "#/notes/" + source.id, "missing source");
+    if (kind === "task") $("[data-source-record]").click();
+    await renderNotes(main, {param:source.id, query:new URLSearchParams()});
+    check($("#det-target")?.hash === hash && !$("#det-convert"), "conversion after reopening");
+  }
   step = "input composition";
   await renderApps(main);
   const composing = $("#apps-search-q");

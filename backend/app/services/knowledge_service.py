@@ -13,6 +13,7 @@ from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
 from app.services.file_batch import mutation, validate_links
+from app.services.inbox_links import source_detail
 from app.repositories.knowledge_repo import KnowledgeRepo
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
@@ -56,29 +57,37 @@ class KnowledgeService:
 
     def create_article(self, req: KnowledgeCreate) -> dict[str, Any]:
         with mutation(self, "knowledge.create_article") as batch:
-            art_id = str(uuid.uuid4())
-            ts = now_iso(self.settings.tz)
-            file_path = self._article_path(req.type, art_id)
-            reading_status = "read" if req.type == "memory" and req.reading_status == "unread" else req.reading_status
-            row = {
-                "id": art_id,
-                "type": req.type,
-                "title": req.title.strip(),
-                "project_id": req.project_id or None,
-                "reading_status": reading_status,
-                "source_url": req.source_url,
-                "created_at": ts,
-                "updated_at": ts,
-                "file_path": file_path,
-            }
-            batch.entity(file_path, self._frontmatter(row, req.tags), req.content)
             with batch.transaction() as conn:
-                validate_links(conn, row)
-                KnowledgeRepo.insert(conn, row)
-                synced_tags = TagRepo.sync_knowledge_tags(conn, art_id, req.tags, ts)
-                WikilinkRepo.sync_links(conn, "knowledge", art_id, req.content, ts)
-                KnowledgeRepo.sync_fts(conn, art_id, row["title"], req.content, synced_tags)
-            return self.get_article(art_id)
+                created = self.stage_create(batch, conn, req)
+            return self.get_article(created["id"])
+
+    def stage_create(self, batch, conn, req: KnowledgeCreate, *, source_record_id=None):
+        """Stage the file and indexes in the caller's transaction."""
+        art_id = str(uuid.uuid4())
+        ts = now_iso(self.settings.tz)
+        file_path = self._article_path(req.type, art_id)
+        reading_status = "read" if req.type == "memory" and req.reading_status == "unread" else req.reading_status
+        row = {
+            "id": art_id,
+            "type": req.type,
+            "title": req.title.strip(),
+            "project_id": req.project_id or None,
+            "reading_status": reading_status,
+            "source_url": req.source_url,
+            "created_at": ts,
+            "updated_at": ts,
+            "file_path": file_path,
+        }
+        meta = self._frontmatter(row, req.tags)
+        if source_record_id:
+            meta["source_record_id"] = source_record_id
+        batch.entity(file_path, meta, req.content)
+        validate_links(conn, row)
+        KnowledgeRepo.insert(conn, row)
+        synced_tags = TagRepo.sync_knowledge_tags(conn, art_id, req.tags, ts)
+        WikilinkRepo.sync_links(conn, "knowledge", art_id, req.content, ts)
+        KnowledgeRepo.sync_fts(conn, art_id, row["title"], req.content, synced_tags)
+        return {**row, "tags": synced_tags, "content": req.content}
 
     def get_article(self, article_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:
@@ -88,8 +97,9 @@ class KnowledgeService:
             tags = KnowledgeRepo.get_tag_names(conn, article_id)
             backlinks = WikilinkRepo.get_backlinks(conn, "knowledge", article_id, row["title"])
             outgoing_links = WikilinkRepo.get_outgoing_links(conn, "knowledge", article_id)
-        _, body = self.md.read_entity(row["file_path"])
+        meta, body = self.md.read_entity(row["file_path"])
         return {
+            **source_detail(self.db, meta),
             **row,
             "is_deleted": bool(row.get("is_deleted", 0)),
             "tags": tags,
@@ -155,7 +165,7 @@ class KnowledgeService:
                 "source_url": req.source_url if req.source_url is not None else existing["source_url"],
                 "updated_at": ts,
             }
-            batch.entity(existing["file_path"], self._frontmatter(updated, new_tags), new_body)
+            batch.entity(existing["file_path"], {**old_meta, **self._frontmatter(updated, new_tags)}, new_body)
             with batch.transaction() as conn:
                 validate_links(conn, updated, existing)
                 if old_body != new_body or existing["title"] != updated["title"]:

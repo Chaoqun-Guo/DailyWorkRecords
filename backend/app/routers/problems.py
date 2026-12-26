@@ -7,6 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
+from app.routers import entity_events
 from app.database import Database, get_db
 from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
@@ -27,14 +28,7 @@ def create_problem(
     body: ProblemCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
     created = _svc(request, db).create_problem(body)
-    emit_app_event(request, "problem.created", {
-        "id": created["id"],
-        "title": created.get("title") or "",
-        "content": created.get("phenomenon") or "",
-        "severity": created.get("severity"),
-        "status": created.get("status"),
-        "project_id": created.get("project_id"),
-    })
+    entity_events.problem_created(request, created)
     return ok_response(created)
 
 
