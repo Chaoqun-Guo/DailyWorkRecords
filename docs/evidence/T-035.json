@@ -1,0 +1,92 @@
+{
+  "task": "T-035",
+  "requirement": "R-03",
+  "criterion": "两条查询入口默认按完成时间倒序，筛选分页、重新打开和看板列表兼容，验证后交付",
+  "implementation": "backend/app/repositories/task_repo.py",
+  "test": "tests/test_tasks.py",
+  "run": {
+    "task": "T-035",
+    "time": "2026-12-27T06:49:28+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-035"
+    ],
+    "contract": "f212c060da9ca21f6f5e8f35726b4082c9248f11e9d71de58e15fb01dda2d872",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-035",
+    "fingerprint": "314f2d1410ff5c11d86f59a5ea01b3cf48a360491390d1cd325e5ec25ca2be13",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "474 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "27173a5aaabec5aeecb25e99479287efab7efd2b",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/DECISIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "T-035 不改变里程碑联动、定时备份策略、历史日期或现有活跃视图成员。离线回执排除的系统项目在隔离候选上独立执行。禁网回环 rclone，模型协议替身。未在真实工作区写测试数据。",
+  "review": "原 history 查询同时要求过期，且普通列表入口默认传 priority，导致漏项及排序分歧。按明确产品决策更改无截止日断言，保留原 active、过期和重开断言。独立复核默认排序、状态、分页和页面数据竞争，未发现未关闭阻断。",
+  "gates": {
+    "G01": "PASS R-03/F-150/D11。历史纳入所有未删除的 done，显示提前完成和无截止日项。看板列表保留 active。",
+    "G02": "PASS 真实查询与重新打开，默认和显式排序、范围筛选、页码、状态与空态提示一致。",
+    "G03": "PASS 复用 TaskService.list_tasks 和 TaskRepo，不改数据库、文件、插件或任务状态机。",
+    "G04": "PASS 两条历史接口默认结果相同，页面进入历史固定完成状态，离开恢复原排序，取消和删除排除。",
+    "G05": "PASS tests/business.html 在 Chrome 验证任务切页、状态、截止日期范围、清空筛选、重新打开和页面重载。",
+    "G06": "PASS 四次交替启动新旧镜像重读旧任务，对比 Markdown 摘要与 v1 备份，历史成员随查询版本变化。",
+    "G07": "PASS 同秒、跨时区、无完成时间的旧任务、截止日边界、鉴权和删除均有针对性测试。",
+    "G08": "PASS 更新状态通过原有任务写入事务，完成时间随重新打开清除。历史和活跃的交集仍是同一 ID。",
+    "G09": "PASS 排序使用 SQL 白名单，查询要求鉴权。测试副本隔离，生产预检只输出状态。",
+    "G10": "PASS 最后排序键为 ID，稳定分页。异步请求序号拦截过期的分页和失败渲染。更新期间锁定当前行。",
+    "G11": "PASS 474 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 禁网 Linux 候选真实服务 11 项，另验 51 条已完成任务、两页、重新打开和同一项目 active 交集。",
+    "G13": "PASS 全量离线测试及测试上下文、独立 WebDAV 通过，回退兼容性演练通过。",
+    "G14": "PASS 独立复核接口默认排序、截止日过滤与视图切换，限制测试桥 PATCH 路径并补等时分页和缺失时间旧库回归。",
+    "G15": "PASS 合并需求、D11、架构、用户手册与插件 SDK 说明历史与活跃交集，不得相加。",
+    "G16": "PASS 回执绑定任务、实现提交、契约与环境指纹。额外测试记录见 checks。",
+    "G17": "PASS 已审查差异、暂存与敏感项，保留 16582b0 与 T-033 镜像作为回退点。",
+    "G18": "PASS 验收时为隔离候选，现用环境只做预检。上线状态、恢复点和部署后验收由 PROJECT_STATE 单独记载。"
+  },
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_tasks.py",
+      "result": "按确认规则测试前 2 失败 1 通过，改后含新增旧库回归 4 通过。隔离 SQLite，固定时钟",
+      "exits": [
+        1,
+        0
+      ]
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_tasks.py tests/test_business_loops.py::test_business_browser tests/test_frontend_smoke.py",
+      "result": "初测 11 通过含真实浏览器，最终代码由全量回归覆盖",
+      "exit": 0
+    },
+    {
+      "command": "make context webdav",
+      "result": "318 required, 37 excluded，临时 WebDAV 协议通过",
+      "exit": 0
+    },
+    {
+      "command": "docker build --network=none --pull=false -f docker/sync.Dockerfile . 及 docker build --network=none --pull=false -t dailyworkrecords-backend:t035-348d1064 -f Dockerfile.T035 .",
+      "result": "quality.copy_workspace 隔离副本。依赖未变，临时构建文件 FROM dailyworkrecords-backend:t033-a9a3d1c，COPY backend/app、frontend、plugins 到 /app/app、/app/static、/app/plugins。pip check 及 316 文件摘要通过。sha256:c3a3ee460d1785133e912f5e6d5c439386baa9e397c7c1b9a736e165321c1e2c",
+      "exit": 0
+    },
+    {
+      "command": "docker exec <isolated> python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "2026-12-27 06:50 +08:00，Linux arm64 Python 3.11，11 passed，22 warnings。另用 httpx 核对 51 条历史的集合、排序、跨页去重、筛选和重开及加密包下载验真",
+      "exit": 0
+    },
+    {
+      "command": "docker run --rm --network=none --read-only <image> python -B - <step>",
+      "result": "使用合成库依次运行 T-033、T-035、T-033、T-035。三条任务，新历史 3、旧历史 1、活跃均为 2，文件摘要、原加密备份和严格完整性检查均通过",
+      "exit": 0
+    }
+  ]
+}
