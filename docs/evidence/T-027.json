@@ -1,0 +1,104 @@
+{
+  "task": "T-027",
+  "requirement": "R-09",
+  "criterion": "SDK 受控读正文、ZIP 峰值与导航竞态回归、旧库兼容和依赖警告核验",
+  "implementation": "backend/app/plugins/manager.py",
+  "test": "tests/test_plugin_sdk_integration.py",
+  "run": {
+    "task": "T-027",
+    "time": "2026-12-26T12:23:47+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-027"
+    ],
+    "contract": "be16a91abf0db0c0202839cfc097944f55697943bd8141371b4b0f4c21d3bc14",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-027",
+    "fingerprint": "d7c65fef30c57d8f9616f347a711aff26ff260e8a30bd6a1f09d2d592e1f3fff",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "468 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "7db37067cdd11863a21499bd9a04d1c4727ba456",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/QUALITY.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "不承诺进程级插件隔离。内存指标仅为 multipart 暂存后到导入服务前的 Python 分配，不含浏览器、单文件读写及加密系统包。保留旧表与字节接口。导航保护覆盖登录状态下已挂载的 Markdown 编辑器，普通表单、会话失效与同页切换不在内。生产切换须配套插件和后端，并检查临时空间及硬链接支持。",
+  "review": "独立审查覆盖数据访问、历史关系、SQLite 日期格式及 ZIP 来源稳定性。原有插件分类映射和旧版 token 清理回归保留。未变更依赖锁或屏蔽警告。外部服务效果未验证。",
+  "gates": {
+    "G01": "PASS TD-026、029、032、033、036 分别有 SDK、ZIP、旧关系、浏览器和弃用警告的重现或对照。",
+    "G02": "PASS 内置入口和脚手架改用公共 SDK。三个原始直读点已切换，路由、备份、回读均执行真实操作。",
+    "G03": "PASS 复用只读连接代理、MarkdownRepo、服务和维护事务。过期判定共用 UTC 逻辑，保留旧导入接口。",
+    "G04": "PASS uiCtx.api.download 复用核心下载。HTTP ZIP 仍有文件名和长度。浏览器等待 Markdown 保存，过期路由不写入新页面。",
+    "G05": "PASS tests/business.html 真实浏览器重现旧响应覆盖。现验证慢页、失败留页、并发切页一次保存、润色稿取消及放弃，覆盖插件路由。",
+    "G06": "PASS 临时绑定卷上的下载和本地恢复、HTTP 上传分别经进程重启验证正文逐字节一致、API 回读和严格完整性。",
+    "G07": "PASS 覆盖流中断、来源变化、快照失败、超限、非法 ZIP、损坏正文标识、未授权读取和编辑保存失败。",
+    "G08": "PASS 合成 v0 升 v1 及重复重建后旧关系行 ID、类型、时间不变，外键无异常。日期显式序列化保留旧 SQLite 文本格式。",
+    "G09": "PASS SDK 固定业务域，仅活动实体，按实体验证路径与 ID。ZIP 复用策略校验。仅合成数据和临时密钥。",
+    "G10": "PASS 来源摘要复核在提交前，原有锁、故障注入与恢复冻结重验。临时表处于同一事务。快照同步后发布，断开时释放流。",
+    "G11": "PASS 468 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Linux arm64 隔离后端与 rclone、模型替身、合成数据库联合验收，独立 Python 3.11 专项兼容 9 项通过。",
+    "G13": "PASS 固定提交上重跑受影响测试集 89 项及完整离线回归，构建上下文与隔离 WebDAV 通过。",
+    "G14": "PASS 独立审查轮次复查所有业务插件导入、代理与查询、源文件变化、临时表与事务、路由竞争、未确认草稿、连接断开和回滚，未发现未处理阻断项。",
+    "G15": "PASS 需求、架构、开发 SDK、用户、运维和质量说明已修订。核对示例、边界、警告和历史兼容行为，make trace 通过。",
+    "G16": "PASS 任务、验收条件、命令与候选指纹绑定，记录独立容器边界和前后内存测量。",
+    "G17": "PASS 独立分支 codex/T027-engineering，基线 2ba78ec，路径清单、敏感项与 git diff --check 已核。",
+    "G18": "PASS 开发与技术验收，未部署、未推送、不代表用户签收。旧表不清退，未改现用插件与工作区。"
+  },
+  "initialFailures": [
+    "四项基线均失败（退出 1）。私有导入、慢页覆盖、ZIP 上传额外分配 17328983 字节、旧关系重建丢失。修复后基线 4 通过。",
+    "开发期测试脚本 draft 重名，限制块级作用域后通过。87 项执行中源码变化，门禁退出 1，废弃回执，最终固定提交同组扩至 89 项通过。"
+  ],
+  "checks": [
+    {
+      "command": "python -IB scripts/quality.py test tests/test_plugin_sdk_integration.py::test_plugins_have_zero_private_manager_or_service_coupling tests/test_zip_import_tx_and_recovery.py::test_upload_memory_budget tests/test_consistency_and_init_trash.py::test_legacy_relations_survive_rebuild tests/test_business_loops.py::test_business_browser",
+      "time": "2026-12-26 +08:00",
+      "result": "旧实现 4 failed，修复后 4 passed，最终候选再由完整回归覆盖。",
+      "exit": [
+        1,
+        0
+      ]
+    },
+    {
+      "command": "python -IB scripts/quality.py test tests/test_consistency_and_init_trash.py tests/test_zip_import_tx_and_recovery.py tests/test_mixed_recovery.py tests/test_batch5_plugins.py tests/test_plugin_sdk_integration.py",
+      "time": "2026-12-26T12:25+08:00",
+      "result": "89 passed, 0 skipped，源漂移 0；ZIP 事务故障注入与恢复、混合恢复和 SDK。",
+      "exit": 0
+    },
+    {
+      "command": "scripts/quality.py test tests/test_zip_import_tx_and_recovery.py::test_upload_memory_budget (pytest --capture=tee-sys)",
+      "time": "2026-12-26T12:24+08:00",
+      "result": "8 MiB ZIP，macOS Python 3.15.3 额外峰值 25407 字节。文件句柄同一且保持打开，预算 2 MiB。",
+      "exit": 0
+    },
+    {
+      "command": "make context webdav / docker build --pull=false --network=none -f Dockerfile.T027 .",
+      "time": "2026-12-26T12:24+08:00",
+      "result": "白名单构建 316 项必需、37 项排除。复用本地 v2.2.0 依赖，覆盖 backend/app、frontend、plugins。候选镜像 sha256:dc7ccd12bd88d1e231cfea90da7bd418d88db4db4d3723c4456b22844fbd22ab，314 个文件一致。隔离 WebDAV 预览、合并、锁与并发通过。",
+      "exit": 0
+    },
+    {
+      "command": "docker exec -i <isolated> python -Bu - / python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-writes --dwr-live-config /tmp/fixture.cfg -p no:cacheprovider --tb=short -q --disable-warnings",
+      "time": "2026-12-26T12:24+08:00",
+      "result": "无外网、回环 rclone 和模型替身。临时挂载实际内容 ZIP 创建、下载、CRC、长度、恢复和上传分别经重启比对。38 插件无加载错误。独立工作区 11 passed，22 warnings。",
+      "exit": 0
+    },
+    {
+      "command": "docker run --network=none --read-only <candidate> python -B -m pytest --capture=tee-sys --tb=short -p no:cacheprovider -q (9 selected)",
+      "time": "2026-12-26T12:25+08:00",
+      "result": "Python 3.11 绑定临时只读套件，SDK 权限、聚合、脱敏、旧库升级、关系重建、ZIP 峰值/篡改/中断/归档恢复共 9 passed。上传额外峰值 24747 字节。",
+      "exit": 0
+    }
+  ],
+  "warnings": "完整离线回归 479 收集、468 通过、另跑 11 项，354.05 秒、27 warnings。前次 T-032 为 253 warnings。显式日期适配后没有再出现 SQLite 默认日期适配警告，TestClient、pytest-asyncio、PyMuPDF 与绑定兼容性仍需跟踪。"
+}
