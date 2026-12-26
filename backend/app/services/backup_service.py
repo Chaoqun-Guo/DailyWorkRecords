@@ -6,13 +6,15 @@ import hashlib
 import io
 import logging
 import mimetypes
+import os
+import tempfile
 import re
 import shutil
 import time
 import zipfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.auth import ensure_auth_initialized
 from app.config import Settings, assert_safe_workspace_target
@@ -27,7 +29,7 @@ from app.repositories.report_repo import ReportRepo
 from app.repositories.tag_repo import TagRepo
 from app.repositories.task_repo import TaskRepo
 from app.repositories.wikilink_repo import WikilinkRepo
-from app.utils.file_utils import atomic_write_bytes, ensure_worklog_dirs, safe_join
+from app.utils.file_utils import ensure_worklog_dirs, fsync_dir, safe_join
 from app.utils.markdown_utils import extract_problem_sections, parse_markdown
 from app.utils.security_utils import DEFAULT_MIME_BY_EXT
 from app.utils.time_utils import get_tz, now_dt, now_iso
@@ -52,10 +54,15 @@ class BackupService:
         self.settings = settings
 
     def export_zip(self) -> tuple[str, bytes]:
+        """Compatibility API for callers that explicitly need a bytes object."""
+        buf = io.BytesIO()
+        filename = self.write_zip(buf)
+        return filename, buf.getvalue()
+
+    def write_zip(self, buf: BinaryIO) -> str:
         with self.db.maintenance_gate.writer_guard("backup.export_zip"):
             root = self.settings.root_path
             ensure_worklog_dirs(root)
-            buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(root.rglob("*")):
                     if not p.is_file():
@@ -67,11 +74,11 @@ class BackupService:
             ts_name = now_dt(self.settings.tz).strftime("%Y%m%d-%H%M%S")
             filename = f"worklog-backup-{ts_name}.zip"
             logger.info("Backup ZIP exported", extra={"data": {"filename": filename}})
-            return filename, buf.getvalue()
+            return filename
 
     def import_zip(
         self,
-        data: bytes,
+        data: bytes | BinaryIO,
         *,
         mode: str = "merge",
         confirm_replace: bool = False,
@@ -136,6 +143,9 @@ class BackupService:
 
             with (self.db.transaction() if transaction_conn is None else nullcontext(transaction_conn)) as conn:
                 previous = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM attachments")}
+                # Legacy links have no Markdown representation. Stage inside the same transaction.
+                conn.execute("""CREATE TEMP TABLE rebuild_legacy_links AS
+                                SELECT id, record_id, target_type, target_id, created_at FROM record_relations""")
                 # Clear rebuildable tables while preserving app_config and sync_status
                 for tbl in (
                     "wikilinks",
@@ -164,7 +174,14 @@ class BackupService:
                     if ".tmp" in p.name or ".conflict-" in p.name:
                         return None
                     try:
-                        return parse_markdown(p.read_text(encoding="utf-8"))
+                        meta, body = parse_markdown(p.read_text(encoding="utf-8"))
+                        # Match sqlite3's historical date/datetime encoding without implicit adapters.
+                        for key, value in meta.items():
+                            if isinstance(value, datetime):
+                                meta[key] = value.isoformat(" ")
+                            elif isinstance(value, date):
+                                meta[key] = value.isoformat()
+                        return meta, body
                     except Exception as exc:
                         errors.append({"file": p.relative_to(root).as_posix(), "error": str(exc)})
                         return None
@@ -545,6 +562,17 @@ class BackupService:
                     )
                     counts["versions"] += 1
 
+                # Preserve original identities only for surviving endpoints, never infer new links.
+                conn.execute("""
+                    INSERT INTO record_relations (id, record_id, target_type, target_id, created_at)
+                    SELECT l.id, l.record_id, l.target_type, l.target_id, l.created_at
+                    FROM temp.rebuild_legacy_links l JOIN records r ON r.id = l.record_id
+                    WHERE (l.target_type='task' AND EXISTS (SELECT 1 FROM tasks WHERE id=l.target_id))
+                       OR (l.target_type='project' AND EXISTS (SELECT 1 FROM projects WHERE id=l.target_id))
+                       OR (l.target_type='problem' AND EXISTS (SELECT 1 FROM problems WHERE id=l.target_id))
+                """)
+                conn.execute("DROP TABLE temp.rebuild_legacy_links")
+
             elapsed_ms = int((time.monotonic() - start_t) * 1000)
             logger.info("SQLite index rebuilt", extra={"data": {**counts, "duration_ms": elapsed_ms}})
             return {**counts, "errors": errors, "duration_ms": elapsed_ms,
@@ -566,7 +594,10 @@ class BackupService:
         """Validate archive filename format and resolve safely under backups_dir."""
         if not isinstance(filename, str) or not _ARCHIVE_NAME_RE.match(filename):
             raise AppError("E-4003", "非法备份文件名", status_code=400, detail=str(filename))
-        return safe_join(self._backups_dir(), filename)
+        root = self._backups_dir()
+        if root.is_symlink() or (root / filename).is_symlink():
+            raise AppError("E-4003", "备份路径不能包含符号链接", status_code=403)
+        return safe_join(root, filename)
 
     def _next_archive_path(self) -> Path:
         """Generate a unique, lexicographically monotonic archive path."""
@@ -615,9 +646,28 @@ class BackupService:
     def create_local_backup(self, max_keep: int | None = None) -> dict[str, Any]:
         """Export current worklog to a local ZIP archive and apply retention pruning."""
         with self.db.maintenance_gate.writer_guard("backup.create_local_backup"):
-            _, zip_bytes = self.export_zip()
-            target = self._next_archive_path()
-            atomic_write_bytes(target, zip_bytes)
+            # Publish only a complete, synced ZIP. A competing writer cannot replace it.
+            folder = self._backups_dir()
+            if folder.is_symlink():
+                raise AppError("E-4003", "备份目录不能是符号链接", status_code=403)
+            temp = tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False)
+            try:
+                with temp:
+                    self.write_zip(temp)
+                    temp.flush()
+                    os.fsync(temp.fileno())
+                for _ in range(10):
+                    target = self._next_archive_path()
+                    try:
+                        os.link(temp.name, target)
+                        break
+                    except FileExistsError:
+                        continue
+                else:
+                    raise AppError("E-4007", "备份目录写入冲突，请稍后重试", status_code=409)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
+            fsync_dir(target.parent)
             effective_keep = (
                 max_keep if max_keep is not None else self.get_backup_schedule()["auto_backup_keep"]
             )
@@ -628,21 +678,24 @@ class BackupService:
             )
             logger.info(
                 "Local backup archive created",
-                extra={"data": {"filename": target.name, "size_bytes": len(zip_bytes), "pruned": pruned}},
+                extra={"data": {"filename": target.name, "size_bytes": st.st_size, "pruned": pruned}},
             )
             return {
                 "filename": target.name,
-                "size_bytes": len(zip_bytes),
+                "size_bytes": st.st_size,
                 "created_at": created_at,
                 "pruned": pruned,
             }
 
     def read_local_backup(self, filename: str) -> tuple[str, bytes]:
-        """Read bytes of an existing local backup archive."""
+        with self.open_local_backup(filename) as stream:
+            return filename, stream.read()
+
+    def open_local_backup(self, filename: str) -> BinaryIO:
         target = self._validate_archive_name(filename)
         if not target.is_file():
             raise AppError("E-2001", "备份文件不存在", status_code=404, detail=filename)
-        return target.name, target.read_bytes()
+        return target.open("rb")
 
     def delete_local_backup(self, filename: str) -> None:
         """Delete an existing local backup archive."""
@@ -674,16 +727,16 @@ class BackupService:
             require_same_workspace=True,
             allow_production_overwrite=allow_production_overwrite,
         )
-        _, data = self.read_local_backup(filename)
-        return ImportTxService(self.db, self.settings).run_zip_import(
-            data,
-            mode=mode,
-            confirm_replace=confirm_replace,
-            tx_id=tx_id,
-            target_worklog_dir=eff_wl,
-            allow_production_overwrite=allow_production_overwrite,
-            operation="restore_local_backup",
-        )
+        with self.open_local_backup(filename) as data:
+            return ImportTxService(self.db, self.settings).run_zip_import(
+                data,
+                mode=mode,
+                confirm_replace=confirm_replace,
+                tx_id=tx_id,
+                target_worklog_dir=eff_wl,
+                allow_production_overwrite=allow_production_overwrite,
+                operation="restore_local_backup",
+            )
 
     def get_backup_schedule(self) -> dict[str, Any]:
         """Return persisted automatic backup schedule configuration."""

@@ -1220,3 +1220,97 @@ def test_failed_state_persistence_keeps_freeze(tmp_path, monkeypatch):
     with pytest.raises(AppError):
         svc.unlock_recovery()
     assert db.maintenance_gate.is_recovery_locked()
+
+
+def test_upload_memory_budget(client, tmp_path, monkeypatch):
+    """Measure incremental allocations after multipart spooling, before the import transaction."""
+    import asyncio
+    import tracemalloc
+    from types import SimpleNamespace
+    from fastapi import UploadFile
+    from app.routers.backup import import_backup
+
+    disk = tmp_path / "fixture.zip"
+    with zipfile.ZipFile(disk, "w") as archive:
+        archive.writestr("attachments/fixture.bin", b"x" * (8 * 1024 * 1024))
+    state = client.app.state
+    request = SimpleNamespace(app=client.app, query_params={})
+    received = []
+    def capture(self, data, **options):
+        received.append(data)
+        return {}
+
+    monkeypatch.setattr(BackupService, "import_zip", capture)
+    with disk.open("rb") as stream:
+        upload = UploadFile(file=stream, filename="fixture.zip")
+        tracemalloc.start()
+        try:
+            asyncio.run(import_backup(request, upload, "merge", None, False, None, None, None, state.db))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        print("ZIP upload peak", peak)
+        assert peak < 2 * 1024 * 1024
+        assert received == [stream] and not stream.closed
+
+
+def test_zip_stream_integrity_and_timestamp(client, tmp_path, monkeypatch):
+    import warnings
+    from app.utils.safe_archive import archive_digest, archive_size, ZipPolicy
+
+    state = client.app.state
+    tx = ImportTxService(state.db, state.settings)
+    raw = _zip_from_files({"records/2026-12/stream.md": _make_record_md("stream", "Stream", "read").encode()})
+    stream = io.BytesIO(raw)
+    size = archive_size(stream, ZipPolicy.for_worklog())
+    assert size == len(raw) and archive_digest(stream, size) == hashlib.sha256(raw).hexdigest()
+    stage = tx._stage_and_plan
+
+    def changed(*args):
+        plan = stage(*args)
+        stream.seek(0)
+        stream.write(b"X")
+        return plan
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tx, "_stage_and_plan", changed)
+        with pytest.raises(AppError) as exc:
+            tx.run_zip_import(stream)
+        assert exc.value.code == "E-4009"
+        assert not (state.settings.root_path / "records/2026-12/stream.md").exists()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", category=DeprecationWarning, message="The default .* adapter.*")
+        assert tx.run_zip_import(io.BytesIO(raw))["status"] == "COMMITTED"
+    with state.db.read_conn() as db:
+        value = db.execute("SELECT created_at FROM records WHERE id='stream'").fetchone()[0]
+        assert value == "2026-12-13 10:00:00+08:00"
+
+
+def test_archive_stream_closes_on_disconnect_and_failed_snapshot(client, monkeypatch):
+    import asyncio
+    from app.routers.backup import _ZipResponse
+
+    stream = io.BytesIO(b"X" * 100000)
+    response = _ZipResponse("fixture.zip", stream)
+
+    async def broken(message):
+        if message["type"] == "http.response.body":
+            assert len(message["body"]) == 65536
+            raise RuntimeError("disconnect")
+
+    with pytest.raises(RuntimeError, match="disconnect"):
+        asyncio.run(response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, broken))
+    assert stream.closed
+    state = client.app.state
+    svc = BackupService(state.db, state.settings)
+    before = svc.list_local_backups()
+
+    def interrupted(file):
+        file.write(b"partial")
+        raise OSError("fixture interruption")
+
+    monkeypatch.setattr(svc, "write_zip", interrupted)
+    with pytest.raises(OSError, match="interruption"):
+        svc.create_local_backup()
+    assert svc.list_local_backups() == before
+    assert not list((state.settings.data_path / "backups").glob("*.tmp"))

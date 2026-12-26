@@ -13,7 +13,7 @@ from fastapi import Body, Query
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.knowledge import KnowledgeCreate, KnowledgeUpdate
 from app.schemas.record import RecordCreate

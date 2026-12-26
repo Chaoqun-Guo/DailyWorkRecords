@@ -109,7 +109,13 @@ erDiagram
 
 本地插件调试入口通过 SDK 服务映射执行实体工具，外部 MCP 网关单独验证令牌和作用域。站内与外部剪藏均在保存后发出 clip.saved。订阅者与来源写入各自提交，流水线中途异常不重放前序动作。演示历史的读改写使用单进程锁与原子替换，异常文件留待核验。
 
+### 兼容与重建
+
+record_relations 为历史兼容表，现行关系来自记录外键和 wikilinks。重建在同一事务内用临时表暂存旧行，重建后仅回填记录及对应任务、项目或问题仍存在的原行，保留原始 ID 和时间，不推断或新建历史关系。无原库时，内容 ZIP 无法恢复这张表。当前库版本仍为 v1。重建时对 YAML 日期和时间显式采用原 SQLite 适配器格式，日期为 ISO，时间用空格分隔且保留时区。分享和 API 令牌统一按 UTC 判断到期，缺失时区按 UTC 解读。
+
 ## 浏览器、协议与接口索引
+
+每次路由渲染有独立 DOM 子树。导航序号和当前哈希校验排除迟到的保存结果，只有成功到达的路由更新最近使用。路由切换先检查挂载中 Markdown 编辑器的修订号，等待串行保存队列。旧页面的网络请求可能继续执行，隔离渲染不撤销已提交的写请求。
 
 [app.js](../frontend/js/app.js) 注册核心页面，[router.js](../frontend/js/router.js) 将 Hash 分为 route、param 和 URLSearchParams。页面使用 state.js 的共享查询数据。插件加载器合并导航、挂件、实体动作与偏好。Service Worker 的资源缓存不能保证断网写入。登录跳转只负责导航，权限由服务端执行。
 
@@ -140,6 +146,7 @@ erDiagram
 ## 身份、同步与故障边界
 
 - [auth.py](../backend/app/auth.py) 初始化管理员验证信息，JWT 使用 HS256 和版本检查，有效期七天。改密后检查旧会话失效。外部 Token 按摘要、有效期和作用域检查，受限入口也可接受管理员 JWT 的完整权限，采集令牌不能反向访问管理员接口。分享口令仅适用于指定分享。
+- 插件正文扫描通过 ctx.iter_markdown 的受限域查询和 MarkdownRepo 完成。目录、扩展名和正文 ID 必须与授权实体一致。
 - 插件连接在交付代理前安装 SQLite authorizer，按业务表白名单限制查询及写入。检索与 RAG 限定声明域。插件外呼经 SDK 在传输时核验所有解析地址，连接已核验 IP 并保留主机名及 TLS SNI。插件仍在同进程内运行，只安装可信代码。
 - [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](PLUGIN_SDK.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
 - [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。手动拉取先 GET remote-preview，再由用户输入 PULL。POST pull-merge 必须带 confirm_text，确认仅表示同意本次操作，不锁定预览快照。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。

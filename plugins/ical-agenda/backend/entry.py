@@ -18,7 +18,7 @@ from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.record import RecordCreate
 from app.utils.file_utils import atomic_write_text
 from app.utils.time_utils import get_tz, now_iso, parse_date, today_str

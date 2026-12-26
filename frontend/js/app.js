@@ -375,18 +375,16 @@ function bindGlobalEvents() {
 
 async function boot() {
   bindGlobalEvents();
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", async () => {
     closeMobileSidebar();
-    navigate();
-    recordRecentPluginByRoute(parseHash().route);
+    if (await navigate()) recordRecentPluginByRoute(parseHash().route);
   });
   if (isAuthenticated()) {
     await refreshLookups();
     await loadActivePlugins();
     refreshSyncIndicator();
   }
-  await navigate();
-  recordRecentPluginByRoute(parseHash().route);
+  if (await navigate()) recordRecentPluginByRoute(parseHash().route);
   setInterval(refreshSyncIndicator, 60000);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});

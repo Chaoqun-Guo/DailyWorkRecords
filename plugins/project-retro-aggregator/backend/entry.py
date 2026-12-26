@@ -11,8 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
-from app.repositories.markdown_repo import MarkdownRepo
+from app.plugins.sdk import PluginContext
 from app.schemas.knowledge import KnowledgeCreate
 from app.schemas.record import RecordCreate
 from app.utils.file_utils import atomic_write_text
@@ -125,13 +124,7 @@ def _compute_date_span(
     return {"start": start_d, "end": end_d, "days": span_days, "label": label}
 
 
-def _safe_read_excerpt(md_repo: MarkdownRepo, rel_path: str, limit: int = 160) -> str:
-    if not rel_path:
-        return ""
-    try:
-        _, body = md_repo.read_entity(rel_path)
-    except Exception:
-        return ""
+def _excerpt(body: str, limit: int = 160) -> str:
     compact = " ".join(line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith("#"))
     if len(compact) > limit:
         return compact[:limit].rstrip() + "…"
@@ -227,10 +220,10 @@ def _fetch_project_bundle(ctx: PluginContext, project_id: str) -> dict[str, Any]
     except (TypeError, ValueError):
         max_sec_items = 0
 
-    md_repo = MarkdownRepo(ctx.settings.root_path)
     rec_for_excerpt = records[:max_sec_items] if max_sec_items > 0 else records
-    for rec in rec_for_excerpt:
-        rec["excerpt"] = _safe_read_excerpt(md_repo, rec.get("file_path", ""), limit=300)
+    by_id = {rec["id"]: rec for rec in rec_for_excerpt}
+    for row in ctx.iter_markdown("records", list(by_id)):
+        by_id[row["id"]]["excerpt"] = _excerpt(row["content"], limit=300)
     if max_sec_items > 0:
         for rec in records[max_sec_items:]:
             rec["excerpt"] = ""

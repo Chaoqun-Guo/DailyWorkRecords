@@ -14,7 +14,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 from app.config import Settings, assert_safe_workspace_target
 from app.database import Database
@@ -31,7 +31,7 @@ from app.services.system_backup_service import (
 from app.utils.file_utils import atomic_write_bytes, atomic_write_json, ensure_worklog_dirs, fsync_dir, safe_join
 from app.utils.maintenance_gate import MaintenanceLease
 from app.utils.markdown_utils import parse_markdown
-from app.utils.safe_archive import ZipPolicy, validate_and_extract_zip
+from app.utils.safe_archive import ZipPolicy, archive_digest, archive_size, validate_and_extract_zip
 from app.utils.time_utils import now_iso
 
 logger = logging.getLogger("worklog.services.import_tx")
@@ -281,7 +281,7 @@ class ImportTxService:
     def _stage_and_plan(
         self,
         tx_id: str,
-        zip_data: bytes,
+        zip_data: bytes | BinaryIO,
         mode: str,
         root: Path,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
@@ -419,7 +419,7 @@ class ImportTxService:
 
     def run_zip_import(
         self,
-        zip_data: bytes,
+        zip_data: bytes | BinaryIO,
         *,
         mode: str = "merge",
         confirm_replace: bool = False,
@@ -469,7 +469,7 @@ class ImportTxService:
     def _run_locked(
         self,
         *,
-        zip_data: bytes,
+        zip_data: bytes | BinaryIO,
         tx_id: str | None,
         mode: str,
         confirm_replace: bool,
@@ -497,9 +497,8 @@ class ImportTxService:
         if os.path.lexists(self.tx_root / tx_id):
             raise AppError("E-4007", "该事务已登记，请刷新恢复状态", status_code=409)
         SystemBackupService(self.db, self.settings).verify_key_compatibility()
-        self._check_disk_space(len(zip_data) if zip_data else 0)
-        if not zip_data:
-            raise AppError("E-4004", "上传的 ZIP 文件为空", status_code=400)
+        size = archive_size(zip_data, ZipPolicy.for_worklog())
+        self._check_disk_space(size)
 
         ensure_worklog_dirs(root)
         ts = now_iso(self.settings.tz)
@@ -515,8 +514,8 @@ class ImportTxService:
             "prev_state": None,
             "created_at": ts,
             "updated_at": ts,
-            "archive_sha256": _sha256_bytes(zip_data),
-            "archive_bytes": len(zip_data),
+            "archive_sha256": archive_digest(zip_data, size),
+            "archive_bytes": size,
             "snapshot_filename": None,
             "snapshot_sha256": None,
             "snapshot_verified": False,
@@ -582,6 +581,8 @@ class ImportTxService:
                 _fault_hook("STAGING", state)
 
             staged_entries, commit_plan = self._stage_and_plan(tx_id, zip_data, mode, root)
+            if not isinstance(zip_data, bytes) and archive_digest(zip_data, size) != state["archive_sha256"]:
+                raise AppError("E-4009", "暂存过程中压缩包发生变化", status_code=409)
 
             state["prev_state"] = state["state"]
             state["state"] = "STAGING_VALIDATED"

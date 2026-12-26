@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Response
 from pydantic import BaseModel, Field
 
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.exceptions import AppError
 from app.routers.mcp import MCP_TOOLS, execute_entity_tool
 from app.schemas.common import ok_response

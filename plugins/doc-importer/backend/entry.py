@@ -20,7 +20,7 @@ from fastapi import File, Form, UploadFile
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.knowledge import KnowledgeCreate, ReadingStatus
 from app.schemas.record import RecordCreate
 from app.plugins.sdk import parse_json_object

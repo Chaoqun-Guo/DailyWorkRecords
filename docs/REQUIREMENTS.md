@@ -20,7 +20,7 @@
 |R-06|SPEC + AS_BUILT|管理员、受限采集、分享、MCP 和通知按权限执行，验证过期、撤销、脱敏及重复触发|auth.py、routers/mcp.py、test_auth、test_notifications_reliability。任务状态更新见 T-020|
 |R-07|CONFIRMED|内容交换、系统备份、恢复独立验收，失败可回退或冻结，原库与附件可核对|system_backup_service.py、test_system_backup、test_zip_import_tx_and_recovery。异地演练与界面见 T-004、T-011|
 |R-08|CONFIRMED|单写入环境，保护路径、索引和关联。同步异常阻断，上传不能误删或自动回填|sync.sh、sync_service.py、test_sync_safety、test_mixed_recovery。部署证据见 T-015、T-017|
-|R-09|SPEC + AS_BUILT|可信插件可发现、配置、停用和卸载，失败可恢复。应用中心、页面、挂件、实体动作和调度可追踪|manager.py、plugin-loader.js、test_plugin_sdk_integration、test_plugin_zip_tx。权限审计见 T-003，PDF 见 T-014|
+|R-09|SPEC + AS_BUILT|可信插件可发现、配置、停用和卸载，失败可恢复。应用中心、页面、挂件、实体动作和调度可追踪|manager.py、plugin-loader.js、test_plugin_sdk_integration、test_plugin_zip_tx。权限审计见 T-003，PDF 见 T-014，批量正文读取权限和跨页保护见 T-027|
 
 ## 核心流程及扩展
 

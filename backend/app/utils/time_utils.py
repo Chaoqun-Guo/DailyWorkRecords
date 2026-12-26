@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
+
+
+def is_expired(expires_at: str | None) -> bool:
+    """Return True if expires_at is set and current UTC time has reached it."""
+    if not expires_at:
+        return False
+    exp_dt = datetime.fromisoformat(expires_at)
+    if exp_dt.tzinfo is None:
+        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) >= exp_dt
 
 
 def get_tz(tz_name: str | None = None) -> ZoneInfo:

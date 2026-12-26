@@ -15,8 +15,7 @@ from fastapi import Query
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
-from app.repositories.markdown_repo import MarkdownRepo
+from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.knowledge import KnowledgeUpdate
 from app.schemas.record import RecordUpdate
@@ -505,7 +504,6 @@ def _run_vault_secret_scan(
     """Scan active records, knowledge articles, and problems without exposing raw secrets."""
     scanned_entities = 0
     all_findings: list[dict[str, Any]] = []
-    md_repo = MarkdownRepo(ctx.settings.root_path)
 
     # Trigger permission checks via PluginContext service properties before DB access.
     if entity_type in ("all", "record"):
@@ -552,21 +550,10 @@ def _run_vault_secret_scan(
 
     with ctx.db.read_conn() as conn:
         if entity_type in ("all", "record"):
-            rec_rows = conn.execute(
-                """
-                SELECT id, title, type, record_date, file_path
-                FROM records
-                WHERE is_deleted = 0
-                ORDER BY updated_at DESC
-                """
-            ).fetchall()
-            for r in rec_rows:
+            for r in ctx.iter_markdown("records"):
                 scanned_entities += 1
                 title = (r["title"] or "").strip() or f"工作记录 ({r['record_date'] or ''})"
-                try:
-                    _, body = md_repo.read_entity(r["file_path"])
-                except AppError:
-                    body = ""
+                body = r["content"]
                 _collect_field_findings(
                     etype="record",
                     eid=str(r["id"]),
@@ -587,21 +574,10 @@ def _run_vault_secret_scan(
                 )
 
         if entity_type in ("all", "knowledge"):
-            kn_rows = conn.execute(
-                """
-                SELECT id, title, type, file_path
-                FROM knowledge_articles
-                WHERE is_deleted = 0
-                ORDER BY updated_at DESC
-                """
-            ).fetchall()
-            for r in kn_rows:
+            for r in ctx.iter_markdown("knowledge"):
                 scanned_entities += 1
                 title = (r["title"] or "").strip() or "未命名知识文档"
-                try:
-                    _, body = md_repo.read_entity(r["file_path"])
-                except AppError:
-                    body = ""
+                body = r["content"]
                 _collect_field_findings(
                     etype="knowledge",
                     eid=str(r["id"]),

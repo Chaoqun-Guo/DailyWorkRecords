@@ -285,7 +285,7 @@ export async function renderReports(container, { param } = {}) {
             }
             editMode = true;
             renderDetail(currentReport);
-            editorInstance?.setValue(res.polished_content || "");
+            editorInstance?.setValue(res.polished_content || "", { requireConfirmation: true });
             showToast("已填入编辑器，请确认后保存", "success");
           };
           box.querySelector("#polish-save-version").onclick = async () => {

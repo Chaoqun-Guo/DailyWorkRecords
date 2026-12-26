@@ -14,7 +14,7 @@ import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.exceptions import AppError
 
@@ -217,22 +217,49 @@ def _assert_no_symlink_ancestors(base_dir: Path, target_path: Path) -> None:
             raise AppError("E-4004", "目标文件路径与目录发生冲突", status_code=400, detail=str(target_path))
 
 
+def archive_size(data: bytes | BinaryIO, policy: ZipPolicy) -> int:
+    """Inspect the actual seekable source, independent of request headers."""
+    if isinstance(data, bytes):
+        size = len(data)
+    else:
+        size = data.seek(0, os.SEEK_END)
+        data.seek(0)
+    if not size:
+        raise AppError("E-4004", "上传的 ZIP 文件为空", status_code=400)
+    if size > policy.max_archive_bytes:
+        raise AppError("E-4001", f"压缩包大小超出上限 ({policy.max_archive_bytes} bytes)", status_code=413)
+    return size
+
+
+def archive_digest(data: bytes | BinaryIO, size: int) -> str:
+    if isinstance(data, bytes):
+        return hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256()
+    remaining = size
+    data.seek(0)
+    try:
+        while remaining:
+            chunk = data.read(min(65536, remaining))
+            if not chunk:
+                raise AppError("E-4009", "读取过程中压缩包被截断", status_code=409)
+            remaining -= len(chunk)
+            digest.update(chunk)
+        if data.read(1):
+            raise AppError("E-4009", "读取过程中压缩包大小变化", status_code=409)
+        return digest.hexdigest()
+    finally:
+        data.seek(0)
+
+
 def validate_and_extract_zip(
-    zip_data: bytes,
+    zip_data: bytes | BinaryIO,
     dest_dir: Path,
     policy: ZipPolicy,
     *,
     chunk_size: int = 65536,
 ) -> ValidatedArchiveResult:
     """Validate ZIP security/structure and stream-extract entries safely into an isolated staging dir."""
-    if not zip_data:
-        raise AppError("E-4004", "上传的 ZIP 文件为空", status_code=400)
-    if len(zip_data) > policy.max_archive_bytes:
-        raise AppError(
-            "E-4001",
-            f"压缩包大小超出上限 ({policy.max_archive_bytes} bytes)",
-            status_code=413,
-        )
+    size = archive_size(zip_data, policy)
 
     started_at = time.monotonic()
     if Path(dest_dir).is_symlink():
@@ -243,7 +270,7 @@ def validate_and_extract_zip(
         raise AppError("E-4003", "拒绝向非空 staging 目录解包", status_code=403)
 
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_data), "r")
+        zf = zipfile.ZipFile(io.BytesIO(zip_data) if isinstance(zip_data, bytes) else zip_data, "r")
     except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError) as exc:
         raise AppError("E-4004", "无效或已损坏的 ZIP 压缩包", status_code=400, detail=str(exc)) from exc
 
@@ -426,7 +453,7 @@ def validate_and_extract_zip(
 
             return ValidatedArchiveResult(
                 policy_name=policy.name,
-                archive_bytes=len(zip_data),
+                archive_bytes=size,
                 total_uncompressed_bytes=total_uncompressed,
                 file_count=len(validated_entries),
                 entries=tuple(validated_entries),

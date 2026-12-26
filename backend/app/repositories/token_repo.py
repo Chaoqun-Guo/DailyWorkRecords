@@ -3,22 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
 from typing import Any
+
+from app.utils.time_utils import is_expired as is_token_expired
 
 _SAFE_COLUMNS = (
     "id, name, token_prefix, scope, expires_at, last_used_at, revoked_at, created_at"
 )
-
-
-def is_token_expired(expires_at: str | None) -> bool:
-    """Return True if expires_at is set and current UTC time has reached it."""
-    if not expires_at:
-        return False
-    exp_dt = datetime.fromisoformat(expires_at)
-    if exp_dt.tzinfo is None:
-        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) >= exp_dt
 
 
 def is_token_active(row: dict[str, Any]) -> bool:

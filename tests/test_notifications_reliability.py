@@ -286,3 +286,19 @@ def test_summary_over_a_hundred(notifier):
             [(str(i), f"sample-{i:03}", f"{i}.md") for i in range(105)])
     body = notifier.build_daily_summary("2026-11-01")[1]
     assert body.count("sample-") == 105
+
+
+def test_legacy_record_links_survive_schema_upgrade(legacy):
+    row = (301, "legacy-source", "task", "legacy-target", "2025-01-01")
+    with legacy.transaction() as db:
+        db.execute("""INSERT INTO records(id,record_date,created_at,updated_at,file_path)
+                      VALUES ('legacy-source','2025-01-01','a','b','records/legacy.md')""")
+        db.execute("""INSERT INTO tasks(id,title,created_at,updated_at,file_path)
+                      VALUES ('legacy-target','old','a','b','tasks/legacy.md')""")
+        db.execute("INSERT INTO record_relations VALUES (?,?,?,?,?)", row)
+    assert migrate.main(CLI) == 0
+    assert migrate.main(CLI + ["--verify-only"]) == 0
+    with legacy.read_conn() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert [tuple(r) for r in db.execute("SELECT * FROM record_relations")] == [row]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()

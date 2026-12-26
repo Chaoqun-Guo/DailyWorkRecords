@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import Query
 from pydantic import BaseModel, Field
 
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.knowledge import KnowledgeCreate
 from app.utils.time_utils import parse_date, today_str

@@ -1,6 +1,15 @@
 import { isAuthenticated } from "./auth.js";
+import { pendingMarkdownEditors } from "./markdown-editor.js";
 
 const routes = Object.create(null);
+let navigationId = 0;
+let displayedHash = "";
+
+window.addEventListener("beforeunload", event => {
+  if (!pendingMarkdownEditors(document.getElementById("main-content")).length) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
 
 export function registerRoute(name, handler) {
   routes[name] = handler;
@@ -21,6 +30,8 @@ export function parseHash() {
 }
 
 export async function navigate() {
+  const id = ++navigationId;
+  const hash = window.location.hash;
   const { route, param, query } = parseHash();
   const authed = isAuthenticated();
 
@@ -40,6 +51,19 @@ export async function navigate() {
     return;
   }
 
+  const main = document.getElementById("main-content");
+  if (!main) return false;
+  if (authed) {
+    for (const guard of pendingMarkdownEditors(main)) {
+      const ok = await guard.flush();
+      if (id !== navigationId || hash !== window.location.hash || !isAuthenticated()) return false;
+      if (!ok) {
+        history.replaceState(history.state, "", displayedHash || "#/dashboard");
+        return false;
+      }
+    }
+  }
+
   const showShell = authed && route !== "login" && route !== "share";
   [topbar, sidebar, statusbar, mobileNav, mobileFab].forEach((el) => {
     if (el) el.classList.toggle("hidden", !showShell);
@@ -52,13 +76,26 @@ export async function navigate() {
   sidebar?.classList.remove("mobile-open");
   document.getElementById("sidebar-backdrop")?.classList.add("hidden");
 
-  const main = document.getElementById("main-content");
+  displayedHash = hash;
   const handler = routes[route];
-  if (!handler && main) {
+  if (!handler) {
     main.innerHTML = '<p class="empty-state">页面不存在或应用未启用。<a href="#/dashboard">返回工作台</a></p>';
     return;
   }
-  if (handler && main) {
-    await handler(main, { route, param, query });
+  // A late response can only modify its own detached subtree.
+  const page = document.createElement("div");
+  main.replaceChildren(page);
+  try {
+    await handler(page, { route, param, query });
+    return id === navigationId && hash === window.location.hash;
+  } catch (err) {
+    if (id === navigationId && page.isConnected) {
+      const alert = document.createElement("p");
+      alert.setAttribute("role", "alert");
+      alert.textContent = "页面加载失败，请刷新后重试。";
+      page.replaceChildren(alert);
+      console.error("Route render failed", route, err?.name);
+    }
+    return false;
   }
 }

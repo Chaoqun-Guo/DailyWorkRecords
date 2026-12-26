@@ -12,7 +12,7 @@ from fastapi import Response
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 
 
 def _load_generator_module():

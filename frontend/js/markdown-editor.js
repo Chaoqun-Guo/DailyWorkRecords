@@ -3,6 +3,15 @@ import { updateSaveStatus } from "./state.js";
 import { debounce, escapeHtml, renderSafeMarkdown } from "./utils.js";
 import { showToast } from "./components/toast.js";
 
+// Only mounted editors participate. Detached pages must not retain drafts globally.
+const navigationGuards = new WeakMap();
+
+export function pendingMarkdownEditors(root) {
+  if (!root) return [];
+  return [...root.querySelectorAll(".md-editor")]
+    .map(node => navigationGuards.get(node)).filter(guard => guard?.dirty());
+}
+
 const ENTITY_TYPE_LABELS = {
   knowledge: "知识",
   record: "记录",
@@ -201,23 +210,39 @@ export function mountMarkdownEditor(
   let saveTimer;
   let saveQueue = Promise.resolve();
   let revision = 0;
+  let savedRevision = 0;
+  let queuedRevision = 0;
+  let unconfirmed = false;
+
+  if (onSave) navigationGuards.set(editor, {
+    dirty: () => revision !== savedRevision,
+    flush: async () => {
+      if (unconfirmed) return window.confirm("润色稿尚未确认保存，确定放弃并离开？");
+      const ok = await (queuedRevision === revision ? saveQueue : doSave());
+      return ok && revision === savedRevision;
+    },
+  });
 
   function doSave() {
     clearTimeout(saveTimer);
     if (!onSave) return Promise.resolve(true);
     const value = ta.value;
     const current = ++revision;
+    queuedRevision = current;
+    unconfirmed = false;
     saveLabel.textContent = "保存中…";
     updateSaveStatus("保存中…");
     saveQueue = saveQueue.then(async () => {
       try {
         await onSave(value);
+        savedRevision = current;
         if (current === revision) {
           saveLabel.textContent = "✓ 已保存";
           if (container.isConnected) updateSaveStatus("已保存");
         }
         return true;
       } catch (err) {
+        if (queuedRevision === current) queuedRevision = 0;
         saveLabel.textContent = "✕ 保存失败";
         if (container.isConnected) updateSaveStatus("保存失败");
         showToast(err.message || "保存失败", "error");
@@ -230,6 +255,7 @@ export function mountMarkdownEditor(
   function triggerChange() {
     refreshMetaAndPreview();
     if (onSave) {
+      unconfirmed = false;
       saveLabel.textContent = "未保存…";
       updateSaveStatus("编辑中");
       ++revision;
@@ -605,7 +631,13 @@ export function mountMarkdownEditor(
 
   return {
     getValue: () => ta.value,
-    setValue: (v) => {
+    setValue: (v, { requireConfirmation = false } = {}) => {
+      if (requireConfirmation) {
+        clearTimeout(saveTimer);
+        unconfirmed = true;
+        ++revision;
+        saveLabel.textContent = "待确认保存";
+      }
       ta.value = v || "";
       ++wikiSeq;
       closeWikiSuggest();

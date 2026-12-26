@@ -23,7 +23,9 @@ def test_plugins_have_zero_private_manager_or_service_coupling():
     for py_file in sorted((ROOT / "plugins").glob("*/backend/**/*.py")):
         txt = py_file.read_text(encoding="utf-8")
         for lineno, line in enumerate(txt.splitlines(), 1):
-            if "_manager" in line or "from app.services" in line:
+            if any(private in line for private in (
+                "_manager", "from app.services", "from app.repositories", "from app.plugins.manager",
+            )):
                 offenders.append(f"{py_file.relative_to(ROOT)}:{lineno}: {line.strip()}")
     assert not offenders, "Plugins must use public PluginContext / app.plugins.sdk:\n" + "\n".join(offenders)
 
@@ -334,3 +336,25 @@ def test_plugin_network_policy(tmp_path, client, monkeypatch):
     assert response.status_code == 302
     assert sent == [("93.184.216.34", "demo.invalid:8443", "demo.invalid")]
     assert response.request.url.host == "demo.invalid"
+
+
+def test_scoped_markdown_reader(tmp_path, client, auth_headers):
+    mgr = client.app.state.plugin_manager
+    ctx = PluginContext("probe", tmp_path, {"permissions": ["records:read"]}, mgr)
+    res = client.post("/api/v1/records", headers=auth_headers, json={"content": "SDK body"})
+    rid = res.json()["data"]["id"]
+    row, = ctx.iter_markdown("records", [str(i) for i in range(500)] + [rid, rid])
+    assert row["content"].strip() == "SDK body" and "file_path" not in row
+    assert not list(ctx.iter_markdown("records", []))
+    with pytest.raises(AppError) as exc:
+        list(ctx.iter_markdown("knowledge"))
+    assert exc.value.status_code == 403
+    source = mgr.settings.root_path / res.json()["data"]["file_path"]
+    original = source.read_bytes()
+    source.write_text("---\nid: another\n---\nprivate")
+    with pytest.raises(AppError) as mismatch:
+        list(ctx.iter_markdown("records"))
+    assert mismatch.value.status_code == 403
+    source.write_bytes(original)
+    assert client.delete("/api/v1/records/" + rid, headers=auth_headers).is_success
+    assert not list(ctx.iter_markdown("records"))

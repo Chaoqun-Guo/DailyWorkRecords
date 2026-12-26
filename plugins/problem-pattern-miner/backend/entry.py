@@ -11,7 +11,7 @@ from fastapi import Query
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.schemas.knowledge import KnowledgeCreate
 
 _ALNUM_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{1,31}")

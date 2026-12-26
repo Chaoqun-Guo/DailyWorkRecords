@@ -11,8 +11,7 @@ from fastapi import Query
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
-from app.repositories.markdown_repo import MarkdownRepo
+from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.knowledge import KnowledgeUpdate
 from app.schemas.record import RecordUpdate
@@ -145,22 +144,8 @@ def _tag_jaccard(tags_a: list[str], tags_b: list[str]) -> tuple[float, list[str]
     return len(inter) / len(union), shared
 
 
-def _safe_read_markdown_body(md: MarkdownRepo, file_path: str) -> str:
-    """Safely read Markdown body via MarkdownRepo if the file exists."""
-    if not file_path:
-        return ""
-    try:
-        _, body = md.read_entity(file_path)
-        return body or ""
-    except AppError:
-        return ""
-    except Exception:
-        return ""
-
-
 def _load_corpus(ctx: PluginContext) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
     """Load active records, knowledge articles, problems, tags, and bidirectional wikilink pairs."""
-    md = MarkdownRepo(ctx.settings.root_path)
     docs: list[dict[str, Any]] = []
     title_to_keys: dict[str, list[str]] = {}
     linked_pairs: set[tuple[str, str]] = set()
@@ -186,17 +171,10 @@ def _load_corpus(ctx: PluginContext) -> tuple[list[dict[str, Any]], set[tuple[st
         ).fetchall():
             know_tags_map.setdefault(row["article_id"], []).append(row["name"])
 
-        for row in conn.execute(
-            """
-            SELECT id, type, title, record_date, file_path, updated_at
-            FROM records
-            WHERE is_deleted = 0
-            ORDER BY updated_at DESC
-            """
-        ).fetchall():
+        for row in ctx.iter_markdown("records"):
             raw_title = (row["title"] or "").strip()
             display_title = raw_title or f"工作记录 ({row['record_date']})"
-            body = _safe_read_markdown_body(md, row["file_path"])
+            body = row["content"]
             key = f"record:{row['id']}"
             if raw_title:
                 title_to_keys.setdefault(raw_title, []).append(key)
@@ -214,16 +192,9 @@ def _load_corpus(ctx: PluginContext) -> tuple[list[dict[str, Any]], set[tuple[st
                 }
             )
 
-        for row in conn.execute(
-            """
-            SELECT id, type, title, file_path, updated_at
-            FROM knowledge_articles
-            WHERE is_deleted = 0
-            ORDER BY updated_at DESC
-            """
-        ).fetchall():
+        for row in ctx.iter_markdown("knowledge"):
             raw_title = (row["title"] or "").strip()
-            body = _safe_read_markdown_body(md, row["file_path"])
+            body = row["content"]
             key = f"knowledge:{row['id']}"
             if raw_title:
                 title_to_keys.setdefault(raw_title, []).append(key)

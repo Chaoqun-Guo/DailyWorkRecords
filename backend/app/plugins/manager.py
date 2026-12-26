@@ -28,6 +28,7 @@ from app.database import Database
 from app.exceptions import AppError
 from app.plugins import install_tx
 from app.plugins.install_tx import PLUGIN_ID_RE
+from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.tag_repo import TagRepo
 from app.services.attachment_service import AttachmentService
 from app.services.knowledge_service import KnowledgeService
@@ -773,6 +774,44 @@ class PluginContext:
     @property
     def db(self) -> _PluginDatabaseProxy:
         return _PluginDatabaseProxy(self._raw_db, self.plugin_id, self.permissions)
+
+    def iter_markdown(self, domain: str, ids: list[str] | None = None) -> Iterator[dict[str, Any]]:
+        """Stream active records/articles in a permitted domain. Never accept filesystem paths."""
+        if domain not in ("records", "knowledge"):
+            raise AppError("E-3001", "不支持的正文域", status_code=400)
+        self._require_any_perm({f"{domain}:read", f"{domain}:write"}, domain)
+        records = domain == "records"
+        table = "records" if records else "knowledge_articles"
+        fields = "id, title, type, updated_at, file_path" + (", record_date" if records else "")
+        folders = {"records", "inbox"} if records else {"knowledge"}
+        repo = MarkdownRepo(self.settings.root_path)
+        selected = list(dict.fromkeys(ids)) if ids is not None else None
+        with self.db.read_conn() as conn:
+            for start in range(0, len(selected) if selected is not None else 1, 400):
+                batch = selected[start:start + 400] if selected is not None else []
+                where = " AND id IN (" + ",".join("?" for _ in batch) + ")" if batch else ""
+                rows = conn.execute(
+                    f"SELECT {fields} FROM {table} WHERE is_deleted=0{where} ORDER BY updated_at DESC, id",
+                    tuple(batch),
+                )
+                for row in rows:
+                    item = dict(row)
+                    rel = item.pop("file_path")
+                    try:
+                        path = repo.resolve_rel(rel)
+                        if (path.suffix.lower() != ".md" or path != self.settings.root_path / rel
+                                or path.relative_to(self.settings.root_path).parts[0] not in folders):
+                            raise AppError("E-4003", "正文路径与权限域不一致", status_code=403)
+                        meta, body = repo.read_entity(rel)
+                        if str(meta.get("id")) != item["id"]:
+                            raise AppError("E-4003", "正文与实体标识不一致", status_code=403)
+                        item["content"] = body
+                    except (OSError, UnicodeError, AppError) as exc:
+                        if isinstance(exc, AppError) and exc.status_code == 403:
+                            raise
+                        self.logger.warning("Markdown unavailable for plugin scan")
+                        item["content"] = ""
+                    yield item
 
     def _scoped_service(self, domain: str, service_cls: type[Any]) -> Any:
         read_perm = f"{domain}:read"

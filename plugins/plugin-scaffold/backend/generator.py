@@ -320,7 +320,7 @@ def _render_backend_entry(spec: ScaffoldSpec) -> str:
         "",
         "from pydantic import BaseModel, Field",
         "",
-        "from app.plugins.manager import PluginContext",
+        "from app.plugins.sdk import PluginContext",
         "from app.utils.file_utils import atomic_write_text",
         "from app.utils.time_utils import now_iso",
         "",

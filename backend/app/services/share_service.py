@@ -21,19 +21,9 @@ from app.repositories.share_repo import ShareRepo
 from app.repositories.tag_repo import TagRepo
 from app.schemas.share import ShareCreateRequest
 from app.utils.security_utils import hash_password, verify_password
-from app.utils.time_utils import now_dt, now_iso
+from app.utils.time_utils import is_expired as _is_expired, now_dt, now_iso
 
 SHARE_TOKEN_EXPIRE_SECONDS = 12 * 3600
-
-
-def _is_expired(expires_at: str | None) -> bool:
-    """Return True if expires_at is set and current UTC time has reached it."""
-    if not expires_at:
-        return False
-    exp_dt = datetime.fromisoformat(expires_at)
-    if exp_dt.tzinfo is None:
-        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) >= exp_dt
 
 
 def _to_admin_dict(row: dict[str, Any]) -> dict[str, Any]:

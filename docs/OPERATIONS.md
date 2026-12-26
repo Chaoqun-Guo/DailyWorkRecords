@@ -66,6 +66,8 @@ curl --noproxy '*' -fsS http://127.0.0.1:8080/api/v1/system/health
 
 导入或从本地快照恢复前，核对可恢复系统包并演练。ZIP 限压缩 256 MiB、单文件 64 MiB、展开 512 MiB、10000 文件、压缩比 100、深度 16。拒绝越界和链接，嵌套归档仅允许特定附件路径。反代更小的限制会先拦截。merge 默认保留包外文件，replace 会删除包外内容，均需按界面输入 RESTORE。120 秒等待结束不代表事务终止，记录 tx_id 再查询恢复状态。
 
+内容 ZIP 上传和本地恢复直接使用可定位文件，在暂存前后分块校验摘要。遇到 E-4009 核对源文件和事务状态。HTTP 导出先生成临时文件，下载分块返回。本地快照先写同目录临时文件并刷盘，通过硬链接发布完整文件，成功后按原计划轮换。部署前检查临时目录容量、备份目录写入及同卷硬链接支持。备份目录与 ZIP 不接受符号链接。监测磁盘和内存时还要计入解压、单文件提交、浏览器下载 Blob 及加密系统包。
+
 **系统恢复点。** 管理员在 `/api/v1/backup/system-archives` 用 POST 创建、GET 列表。对返回文件名调用 `POST /api/v1/backup/system-archives/{filename}/verify` 和 `GET /api/v1/backup/system-archives/{filename}/download`。检查 data/backups/system 下产物和下载摘要。后端使用已挂载密钥，另行保存原签名密钥。不要把设置中的内容快照当作此接口。
 
 完整还原当前为服务层流程。按 [系统包测试](../tests/test_system_backup.py) 用 `SystemBackupService.restore_system_backup(blob, None, target_worklog_dir=..., target_data_dir=...)` 指向两个明确、空白、不重叠的隔离目录。核对文件摘要、数据库逻辑指纹、附件原名与时间、配置解密、插件版本、关键业务和重启读取。旧库按下节验证兼容。严禁将演练输出直接覆盖生产。切换、还原和密钥更改都需明确授权。

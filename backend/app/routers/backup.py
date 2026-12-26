@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+import os
+import tempfile
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import StreamingResponse
 
 from app.auth import require_auth
 from app.database import Database, get_db
@@ -15,7 +18,7 @@ from app.exceptions import AppError
 from app.schemas.backup import BackupScheduleUpdate
 from app.schemas.common import ok_response
 from app.services.backup_service import BackupService
-from app.utils.safe_archive import ZipPolicy, read_upload_bounded
+from app.utils.safe_archive import ZipPolicy, archive_size
 
 router = APIRouter(
     prefix="/api/v1/backup", tags=["Backup"], dependencies=[Depends(require_auth)]
@@ -26,14 +29,40 @@ def _svc(request: Request, db: Database) -> BackupService:
     return BackupService(db, request.app.state.settings)
 
 
+class _ZipResponse(StreamingResponse):
+    """Own the file descriptor through the last chunk, including client disconnects."""
+
+    def __init__(self, name: str, stream: BinaryIO):
+        self.stream = stream
+        try:
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(0)
+            super().__init__(
+                iter(lambda: stream.read(65536), b""),
+                media_type="application/zip",
+                headers={"Content-Length": str(size),
+                         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+            )
+        except BaseException:
+            stream.close()
+            raise
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.stream.close()
+
+
 @router.post("/export")
 def export_backup(request: Request, db: Database = Depends(get_db)) -> Response:
-    filename, zip_bytes = _svc(request, db).export_zip()
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
+    stream = tempfile.TemporaryFile()
+    try:
+        name = _svc(request, db).write_zip(stream)
+    except BaseException:
+        stream.close()
+        raise
+    return _ZipResponse(name, stream)
 
 
 def _reject_backup_key_header(x_backup_key: str | None) -> None:
@@ -64,10 +93,11 @@ async def import_backup(
         raise AppError("E-3001", "导入参数冲突，请重新确认", status_code=400)
     eff_mode = form_mode if form_mode is not None else mode
     eff_confirm = bool(form_confirm_replace if form_confirm_replace is not None else confirm_replace)
-    data = await read_upload_bounded(file, ZipPolicy.for_worklog().max_archive_bytes)
+    # Starlette already spooled the upload. Keep that handle alive through the worker.
+    await run_in_threadpool(archive_size, file.file, ZipPolicy.for_worklog())
     return ok_response(
         await run_in_threadpool(
-            _svc(request, db).import_zip, data,
+            _svc(request, db).import_zip, file.file,
             tx_id=tx_id,
             mode=eff_mode,
             confirm_replace=eff_confirm,
@@ -140,12 +170,7 @@ def download_archive(
     db: Database = Depends(get_db),
 ) -> Response:
     """Download a local backup ZIP archive by filename."""
-    name, zip_bytes = _svc(request, db).read_local_backup(filename)
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
-    )
+    return _ZipResponse(filename, _svc(request, db).open_local_backup(filename))
 
 
 @router.post("/archives/{filename:path}/restore")

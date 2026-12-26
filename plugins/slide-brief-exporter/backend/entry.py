@@ -14,7 +14,7 @@ from fastapi import Response
 from pydantic import BaseModel, Field
 
 from app.exceptions import AppError
-from app.plugins.manager import PluginContext
+from app.plugins.sdk import PluginContext
 from app.plugins.sdk import parse_json_object
 from app.utils.time_utils import now_iso, today_str
 from app.utils.file_utils import atomic_write_json

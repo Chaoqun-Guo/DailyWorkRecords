@@ -221,3 +221,18 @@ def test_corrupt_file_journal_freezes_restart(client, auth_headers):
         response = restarted.post(RECORDS, headers=auth_headers, json={"content": "blocked"})
         assert response.status_code == 503 and response.json()["code"] == "E-5003"
         assert marker.read_text() == '{"tx":'
+
+
+def test_legacy_relations_survive_rebuild(client, auth_headers):
+    state = client.app.state
+    rid = client.post(RECORDS, headers=auth_headers, json={"content": "source"}).json()["data"]["id"]
+    tid = client.post("/api/v1/tasks", headers=auth_headers, json={"title": "target"}).json()["data"]["id"]
+    original = (904, rid, "task", tid, "2025-03-01")
+    with state.db.transaction() as db:
+        db.execute("INSERT INTO record_relations VALUES (?,?,?,?,?)", original)
+    service = BackupService(state.db, state.settings)
+    for _ in range(2):
+        assert service.rebuild_index()["rebuilt"]
+        with state.db.read_conn() as db:
+            assert [tuple(x) for x in db.execute("SELECT * FROM record_relations")] == [original]
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()

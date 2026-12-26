@@ -700,6 +700,7 @@ function createPluginUiContext(plugin) {
       put: (path, body) => api.put(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, body),
       patch: (path, body) => api.patch(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, body),
       del: (path) => api.del(path.startsWith("/") ? path : `/plugins/${pid}/${path}`),
+      download: (path, method) => api.download(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, method),
       upload: (path, formData, opts) => api.upload(path.startsWith("/") ? path : `/plugins/${pid}/${path}`, formData, opts),
     },
     openModal,
@@ -723,12 +724,8 @@ function createPluginUiContext(plugin) {
         categoryLabel: plugin.category_label || "其他扩展",
         categoryIcon: plugin.category_icon || "🧩",
       });
-      // A stale plugin timer or delayed response must never replace the next page.
-      registerRoute(route, (main, params) => {
-        const page = document.createElement("div");
-        main.replaceChildren(page);
-        return opts.render(page, params);
-      });
+      // The router owns a fresh subtree for every page, including plugin routes.
+      registerRoute(route, (page, params) => opts.render(page, params));
       if (pluginsBootstrapped) {
         renderSidebarPlugins();
       }

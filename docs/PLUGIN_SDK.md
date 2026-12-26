@@ -119,6 +119,7 @@ export async function register(uiCtx) {
 
 |调用|最低条件及注意事项|
 |---|---|
+|ctx.iter_markdown(domain, ids=None)|仅 records 或 knowledge，须对应域 :read 或 :write。返回未软删实体的 id、title、type、updated_at 和 content，记录另有 record_date。|
 |ctx.records、tasks、projects、problems、knowledge、reports、attachments|对应域的 :read 只放行 _READ_ONLY_ALLOWED_METHODS 内方法，如 ctx.tasks.list_today。:write 可获得对应服务，未授权返回 403 E-1003|
 |ctx.search.search、ctx.rag.ask|搜索可用 search:read 或受支持实体的读取权限。RAG 同时需 llm:invoke 和记录或知识的读写权限之一|
 |ctx.llm.chat、ctx.llm.assist|需 llm:invoke。只发送必要上下文，响应按不可信内容处理|
@@ -166,10 +167,21 @@ const resources = [{ id: "plugins_data", targets: [
 
 agent-companion 的调试台只开放现有清单许可的任务、记录、知识和项目工具。写入需传布尔值 confirm_write=true，仍受 SDK 域权限约束。工具函数复用 execute_entity_tool 的参数转换，插件只通过 ctx 取服务。该入口不支持问题域或模型调用。扩展生成接口忽略旧 api_token 字段，ZIP 内不保存令牌。
 
+### 批量读取正文
+
+内置插件和脚手架使用 `from app.plugins.sdk import PluginContext`。例如清单声明 records:read 后，在请求处理函数中按 ID 读取。
+
+```python
+for row in ctx.iter_markdown("records", selected_ids):
+    excerpt = row["content"][:160]
+```
+
+省略 ids 表示全部有效实体，空列表返回空。ID 去重后每 400 个查询，批内按更新时间倒序，按 ID 对应结果，不依赖输入顺序。迭代期间占用只读连接，及时消费，勿跨请求保留。不得传路径。权限不足、域外路径、链接重定向或正文 ID 不符会拒绝访问。文件缺失或无法解析时记警告并返回空正文，不能据此判定原文为空或安全。扫描工具保持只读，修改仍须使用对应域写服务。
+
 ## 前端扩展
 
 - register 可返回清理函数，释放监听器、定时器和待处理请求。render 的首个参数是本次路由独立的页面容器，异步回写前检查 isConnected。第二参数含 route、param 和 query，query 为 URLSearchParams。同名路由可能覆盖旧处理器。见 [plugin-loader.js](../frontend/js/plugin-loader.js)。
-- uiCtx.api 支持 get、post、put、patch、del、upload。相对路径自动加插件前缀，开头带斜线则从核心 API 根解析。不要重复写 /api/v1。用 textContent、escapeHtml 或 renderSafeMarkdown 处理非可信文本。
+- uiCtx.api 支持 get、post、put、patch、del、upload、download。下载可用 `await uiCtx.api.download("export")` 获取 blob 和 contentDisposition，默认 GET。相对路径自动加插件前缀，开头带斜线则从核心 API 根解析。不要重复写 /api/v1。用 textContent、escapeHtml 或 renderSafeMarkdown 处理非可信文本。
 - registerDashboardWidget 接收 id、title、defaultHidden 和 render(el)。保持 id 稳定以保留布局。registerEntityAction 接收实体类名和含 id、label、onClick 的对象，按 record、task、project、problem、knowledge、report 核对注入位置。异步挂件与动作自行捕获异常并恢复按钮，卸载后不能回写旧页面。
 - 参考 focus-timer 挂件、project-retro-aggregator 项目动作和 pdf-toolkit 上传、等待取消及历史查询。必要时调用 refreshLookups 更新跨页选项。
 
