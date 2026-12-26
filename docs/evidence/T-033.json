@@ -1,0 +1,77 @@
+{
+  "task": "T-033",
+  "requirement": "R-02",
+  "criterion": "三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过",
+  "implementation": "backend/app/services/record_service.py",
+  "test": "tests/test_records.py",
+  "run": {
+    "task": "T-033",
+    "time": "2026-12-26T19:54:40+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-033"
+    ],
+    "contract": "2d4426f913b0ebef02ada2da66f6613a26cb71bae988ab32ac508c96c0c855e2",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-033",
+    "fingerprint": "dec936a14c1762cb924547cc5bf0ca09668af8bd848ba78da72d00d12acf3e73",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "472 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "a9a3d1cb2e8f21eeeeed92940304262ec2e9bd4f",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/DECISIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "隔离自动化验收。收集 483 项，离线选择 472 项，11 项实机未运行，27 条警告含依赖弃用。保存失败为浏览器替身，写失败在临时文件事务注入。未连接真实同步、模型或外部服务。独立目标保留正文快照，不复制附件文件。手改文件头或旧版写回不在防重保证范围。",
+  "review": "在初测后独立检查源与目标写入、归属冲突、重放、事件分发及删除路径。发现对端移入回收站后原跳转将失效，增加可用性检查与恢复测试。补充提交中阻止取消及草稿保存失败重试。T-026 其余规则未调整。",
+  "gates": {
+    "G01": "PASS R-02 F-08 D09。三选一、原记录保留、互查与防重均有 API 和页面断言。",
+    "G02": "PASS 真实创建、新旧文件路径、原记录内容、索引和插件事件载荷有断言。",
+    "G03": "PASS 沿用三个目标服务的创建路径、维护门控及 FileBatch，不改变 SQLite Schema。",
+    "G04": "PASS 浏览器调用受认证的 records/{id}/convert，目标路径和来源回读一致。",
+    "G05": "PASS tests/business.html 覆盖三类确认、取消、双击、新标题、草稿落盘、详情重开与来源链接。",
+    "G06": "PASS test_conversion_rebuild_and_trash 在合成工作区重建索引、检索并分别删除恢复两端。改名后保留来源。",
+    "G07": "PASS 非法类型、额外字段、空白标题、缺失来源、非收件箱、已转化和保存失败重试。",
+    "G08": "PASS 核对项目、已有任务、标签与附件归属、预留问题分段、转化后 FTS 和事件顺序。",
+    "G09": "PASS 未登录拒绝，目标类型白名单，使用独立密钥、数据库和工作区。仅提交工程文件。",
+    "G10": "PASS 两个并发请求仅一个成功。注入归档写失败后核对原件字节、目标文件、数据库和 FTS 回滚并重试成功。",
+    "G11": "PASS 472 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环桥接真实 TestClient 和临时 SQLite、Markdown。禁网 Linux 环境复验四模块。",
+    "G13": "PASS 完整离线回归覆盖原有分类、独立创建、版本、回收站和跨模块操作。",
+    "G14": "PASS 独立轮次反查事务边界、重复提交、删除重建及草稿保存。复测通过，无未关闭的阻断项。",
+    "G15": "PASS 实现提交修订 R-02、D09、用户手册、架构、SDK 及变更记录，核对 API 样例、事件时序和限制。",
+    "G16": "PASS 回执绑定任务契约、源码及手册指纹、依赖、时间、命令、退出码与实现提交。",
+    "G17": "PASS 核对暂存路径及敏感项。本地分支独立提交，父提交 a661321。无迁库，旧版写回目标文件可能丢失来源标记。",
+    "G18": "PASS 仅隔离开发验证，未推送、发布或操作现用容器和 WebDAV，用户未验收。"
+  },
+  "supplementary": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_records.py",
+      "result": "实现前 5 通过、3 失败，缺少新路由和事件工具。实现与补测后 9 通过。",
+      "exits": [
+        1,
+        0
+      ]
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser",
+      "result": "Chrome 隔离回环，三种转化及保存失败重试通过",
+      "exit": 0
+    },
+    {
+      "command": "docker run --rm --pull=never --no-healthcheck --network=none --cap-drop=ALL --read-only --security-opt=no-new-privileges --tmpfs /tmp:rw,size=320m -v <copy>/backend/app:/app/app:ro -v <copy>/frontend:/app/static:ro -v <copy>/tests:/suite/tests:ro -v <copy>/plugins:/app/plugins:ro -e WORKLOG_ENV=test -e WORKLOG_PLUGINS_DIR=/app/plugins -e SYNC_ENABLED=false -e TZ=Asia/Shanghai -e PYTHONPATH=/app:/suite dailyworkrecords-backend:t027-7db37067 python -B -m pytest /suite/tests/test_records.py /suite/tests/test_tasks.py /suite/tests/test_problems.py /suite/tests/test_knowledge_search_dashboard.py -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "2026-12-26 19:55 +08:00，quality.copy_workspace 隔离副本 395 文件，Linux Python 3.11，15 passed，3 warnings",
+      "exit": 0
+    }
+  ]
+}
