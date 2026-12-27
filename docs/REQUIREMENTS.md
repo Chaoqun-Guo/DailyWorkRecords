@@ -18,7 +18,7 @@
 |R-04|SPEC|从问题排查追溯证据，规则报告和修改历史可重读，AI 仅建议|problem_service.py、report_service.py、test_problems、test_reports。状态保存与回查见 T-020|
 |R-05|SPEC|知识、标签、双链、图谱、搜索与问答可定位来源，组合筛选、翻页一致|search_repo.py、rag_service.py、test_knowledge_graph。关键词跨页见 T-020，语义候选边界见 T-008|
 |R-06|SPEC + AS_BUILT|管理员、受限采集、分享、MCP 和通知按权限执行，验证过期、撤销、脱敏及重复触发|auth.py、routers/mcp.py、test_auth、test_notifications_reliability。任务状态更新见 T-020|
-|R-07|CONFIRMED|内容交换、系统备份、恢复独立验收，失败可回退或冻结，原库与附件可核对|system_backup_service.py、test_system_backup、test_zip_import_tx_and_recovery。异地演练与界面见 T-004、T-011|
+|R-07|CONFIRMED|内容交换、系统备份、恢复独立验收，失败可回退或冻结，原库与附件可核对|system_backup_service.py、test_system_backup、test_zip_import_tx_and_recovery。异地演练与界面见 T-004、T-011，定时 ZIP 补跑见 T-026|
 |R-08|CONFIRMED|单写入环境，保护路径、索引和关联。同步异常阻断，上传不能误删或自动回填|sync.sh、sync_service.py、test_sync_safety、test_mixed_recovery。部署证据见 T-015、T-017|
 |R-09|SPEC + AS_BUILT|可信插件可发现、配置、停用和卸载，失败可恢复。应用中心、页面、挂件、实体动作和调度可追踪|manager.py、plugin-loader.js、test_plugin_sdk_integration、test_plugin_zip_tx。权限审计见 T-003，PDF 见 T-014，批量正文读取权限和跨页保护见 T-027|
 
@@ -154,7 +154,7 @@
 |F-86|冲突文件查看与解决|P1|预览冲突双方，确认处理后检查剩余文件|
 |F-97|WebDAV 远端差异预览与双向拉取合并|—|先预览，再输入 PULL 确认。预览失败、取消、关闭不提交，接口拒绝缺失或错误确认。检查新增、同名差异和本地索引|
 |F-98|冲突文件逐行红绿 Diff 对比|—|文本冲突可逐行对比，二进制内容不按文本强解|
-|F-100|定时自动 ZIP 备份与轮转留存|—|按计划生成内容 ZIP，验证留存、下载、恢复及删除边界|
+|F-100|定时自动 ZIP 备份与轮转留存|—|按服务时区当日到点后执行，错过则当日补一次，成功去重，不跨日补旧账。手动和自动内容 ZIP 共用原留存份数，加密包独立。验证失败重试、下载、恢复及删除边界，见 D13|
 
 ### 身份与对外连接 · R-06
 

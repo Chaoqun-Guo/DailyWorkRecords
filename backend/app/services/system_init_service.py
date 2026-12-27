@@ -149,6 +149,7 @@ _BACKUP_CONFIG_KEYS = (
     "auto_backup_time",
     "auto_backup_keep",
     "last_auto_backup_date",
+    "auto_backup_pending_zip",
 )
 _NOTIFICATION_CONFIG_KEYS = (
     "daily_summary_enabled",

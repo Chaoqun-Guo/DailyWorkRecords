@@ -10,6 +10,7 @@ import os
 import tempfile
 import re
 import shutil
+import threading
 import time
 import zipfile
 from datetime import date, datetime, timedelta
@@ -40,6 +41,9 @@ _MILESTONE_LINE_RE = re.compile(
     r"^- \[(?P<mark>[ xX])\] (?P<title>.+?) \(id=(?P<id>[^,]+), status=(?P<status>[^,\)]+)(?:, src=(?P<src>[^,\)]+))?(?:, target=(?P<target>[^\)]+))?\)$"
 )
 _ARCHIVE_NAME_RE = re.compile(r"\Aworklog-backup-[A-Za-z0-9_-]+\.zip\Z")
+# One backend worker. Serialize schedule edits, local publication and rotation across requests.
+_LOCAL_BACKUP_LOCK = threading.RLock()
+_PENDING_ZIP = "auto_backup_pending_zip"
 _BACKUP_SCHEDULE_KEYS = [
     "auto_backup_enabled",
     "auto_backup_time",
@@ -599,12 +603,13 @@ class BackupService:
             raise AppError("E-4003", "备份路径不能包含符号链接", status_code=403)
         return safe_join(root, filename)
 
-    def _next_archive_path(self) -> Path:
+    def _next_archive_path(self, *, scheduled: bool = False) -> Path:
         """Generate a unique, lexicographically monotonic archive path."""
         stamp = now_dt(self.settings.tz).strftime("%Y%m%d-%H%M%S")
+        suffix = "-auto" if scheduled else ""
         counter = 1
         while True:
-            candidate = self._validate_archive_name(f"worklog-backup-{stamp}-{counter:03d}.zip")
+            candidate = self._validate_archive_name(f"worklog-backup-{stamp}-{counter:03d}{suffix}.zip")
             if not candidate.exists():
                 return candidate
             counter += 1
@@ -629,10 +634,12 @@ class BackupService:
             for mtime, name, size_bytes in entries
         ]
 
-    def prune_local_backups(self, max_keep: int) -> list[str]:
+    def prune_local_backups(self, max_keep: int, *, protect: str | None = None) -> list[str]:
         """Keep the newest max_keep archives and delete older ones."""
         keep_count = max(0, int(max_keep))
         archives = self.list_local_backups()
+        if protect is not None and not any(row["filename"] == protect for row in archives[:keep_count]):
+            raise AppError("E-4009", "新快照不在留存范围，请核对系统时间和备份目录", status_code=409)
         removed: list[str] = []
         for item in archives[keep_count:]:
             target = self._validate_archive_name(item["filename"])
@@ -645,7 +652,10 @@ class BackupService:
 
     def create_local_backup(self, max_keep: int | None = None) -> dict[str, Any]:
         """Export current worklog to a local ZIP archive and apply retention pruning."""
-        with self.db.maintenance_gate.writer_guard("backup.create_local_backup"):
+        return self._create_archive(max_keep)
+
+    def _create_archive(self, max_keep: int | None, scheduled_day: str | None = None) -> dict[str, Any]:
+        with self.db.maintenance_gate.writer_guard("backup.create_local_backup"), _LOCAL_BACKUP_LOCK:
             # Publish only a complete, synced ZIP. A competing writer cannot replace it.
             folder = self._backups_dir()
             if folder.is_symlink():
@@ -656,8 +666,18 @@ class BackupService:
                     self.write_zip(temp)
                     temp.flush()
                     os.fsync(temp.fileno())
+                if scheduled_day:
+                    with open(temp.name, "rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 for _ in range(10):
-                    target = self._next_archive_path()
+                    target = self._next_archive_path(scheduled=bool(scheduled_day))
+                    if scheduled_day:
+                        # Persist intent before publishing. A crash after link must not rotate a second ZIP.
+                        with self.db.transaction() as conn:
+                            NotificationRepo.set_config_values(
+                                conn, {_PENDING_ZIP: f"{scheduled_day}:{target.name}:{digest}"},
+                                now_iso(self.settings.tz),
+                            )
                     try:
                         os.link(temp.name, target)
                         break
@@ -671,7 +691,7 @@ class BackupService:
             effective_keep = (
                 max_keep if max_keep is not None else self.get_backup_schedule()["auto_backup_keep"]
             )
-            pruned = self.prune_local_backups(effective_keep)
+            pruned = self.prune_local_backups(effective_keep, protect=target.name if scheduled_day else None)
             st = target.stat()
             created_at = datetime.fromtimestamp(st.st_mtime, get_tz(self.settings.tz)).isoformat(
                 timespec="seconds"
@@ -699,7 +719,7 @@ class BackupService:
 
     def delete_local_backup(self, filename: str) -> None:
         """Delete an existing local backup archive."""
-        with self.db.maintenance_gate.writer_guard("backup.delete_local_backup"):
+        with self.db.maintenance_gate.writer_guard("backup.delete_local_backup"), _LOCAL_BACKUP_LOCK:
             target = self._validate_archive_name(filename)
             if not target.is_file():
                 raise AppError("E-2001", "备份文件不存在", status_code=404, detail=filename)
@@ -738,10 +758,13 @@ class BackupService:
                 operation="restore_local_backup",
             )
 
-    def get_backup_schedule(self) -> dict[str, Any]:
+    def get_backup_schedule(self, *, for_execution: bool = False) -> dict[str, Any]:
         """Return persisted automatic backup schedule configuration."""
         with self.db.read_conn() as conn:
             cfg = NotificationRepo.get_config_map(conn, _BACKUP_SCHEDULE_KEYS)
+        if for_execution and cfg.get("auto_backup_enabled", "false").lower() == "true":
+            if not re.fullmatch(r"[1-9]|[1-8][0-9]|90", cfg.get("auto_backup_keep", "7")):
+                raise AppError("E-4009", "自动备份保留份数无效，已暂停轮换", status_code=409)
         try:
             keep_val = max(1, min(90, int(cfg.get("auto_backup_keep", "7"))))
         except ValueError:
@@ -763,32 +786,66 @@ class BackupService:
             "auto_backup_time": backup_time,
             "auto_backup_keep": str(keep),
         }
-        with self.db.transaction() as conn:
+        with _LOCAL_BACKUP_LOCK, self.db.transaction() as conn:
             NotificationRepo.set_config_values(conn, pairs, ts)
         return self.get_backup_schedule()
 
+    def _recover_scheduled_zip(self, today: str, keep: int) -> bool:
+        with self.db.read_conn() as conn:
+            pending = NotificationRepo.get_config_map(conn, [_PENDING_ZIP]).get(_PENDING_ZIP)
+        if not pending:
+            return False
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}:worklog-backup-[0-9]{8}-[0-9]{6}-[0-9]{3,}-auto\.zip:[a-f0-9]{64}", pending):
+            raise AppError("E-4009", "自动备份发布记录无效，请核对备份目录", status_code=409)
+        day, name, digest = pending.split(":")
+        if day != today:
+            return False
+        target = self._validate_archive_name(name)
+        if not target.exists():
+            return False  # The intent was committed but the hard link was not published.
+        with self.open_local_backup(name) as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise AppError("E-4009", "待确认的自动备份摘要不符，已停止轮换", status_code=409)
+        fsync_dir(target.parent)
+        self.prune_local_backups(keep, protect=name)
+        return True
+
     def run_scheduled_backup(self, now_override: datetime | None = None) -> dict[str, Any]:
-        """Execute scheduled daily local backup if enabled, at target HH:MM, and not yet run today."""
+        """Run once on or after the configured minute, never backfilling prior days."""
         from app.plugins.install_tx import plugin_lock
+        from app.services.sync_service import SyncService
 
-        with self.db.maintenance_gate.writer_guard("backup.run_scheduled_backup"), plugin_lock(self.settings, shared=True):
-            sched = self.get_backup_schedule()
+        with (
+            self.db.maintenance_gate.writer_guard("backup.run_scheduled_backup"),
+            plugin_lock(self.settings, shared=True),
+            _LOCAL_BACKUP_LOCK,
+        ):
+            sched = self.get_backup_schedule(for_execution=True)
             dt = now_override or now_dt(self.settings.tz)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(get_tz(self.settings.tz))
             today = dt.date().isoformat()
-            hhmm = dt.strftime("%H:%M")
-
+            at = sched["auto_backup_time"]
             if (
-                sched["auto_backup_enabled"]
-                and hhmm == sched["auto_backup_time"]
-                and sched["last_auto_backup_date"] != today
+                not sched["auto_backup_enabled"]
+                or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", at)
+                or dt.strftime("%H:%M") < at
+                or sched["last_auto_backup_date"] >= today
             ):
-                backup_info = self.create_local_backup(max_keep=sched["auto_backup_keep"])
+                return {"triggered": False}
+
+            keep = sched["auto_backup_keep"]
+            with SyncService(self.db, self.settings)._sync_lock("backup.scheduled"):
+                if self._recover_scheduled_zip(today, keep):
+                    result = {"triggered": False, "recovered": True}
+                else:
+                    result = {"triggered": True, "backup": self._create_archive(keep, today)}
                 with self.db.transaction() as conn:
                     NotificationRepo.set_config_values(
                         conn, {"last_auto_backup_date": today}, now_iso(self.settings.tz)
                     )
-                return {"triggered": True, "backup": backup_info}
-            return {"triggered": False}
+                    conn.execute("DELETE FROM app_config WHERE key = ?", (_PENDING_ZIP,))
+                return result
 
     def list_system_backups(self) -> list[dict[str, Any]]:
         """List encrypted full-system backup archives ordered newest first."""

@@ -1202,8 +1202,8 @@ def test_backup_schedule_persistence_and_idempotent_runner(
     svc = BackupService(Database(settings.db_path), settings)
     tz = ZoneInfo(settings.tz)
 
-    # Non-matching time -> skipped
-    r_wrong_time = svc.run_scheduled_backup(now_override=datetime(2026, 11, 30, 3, 31, tzinfo=tz))
+    # Before the scheduled time -> skipped
+    r_wrong_time = svc.run_scheduled_backup(now_override=datetime(2026, 11, 30, 3, 29, tzinfo=tz))
     assert r_wrong_time["triggered"] is False
 
     # Matching time -> executes once
@@ -1226,6 +1226,142 @@ def test_backup_schedule_persistence_and_idempotent_runner(
     assert r_next["triggered"] is True
     assert client.get("/api/v1/backup/archives", headers=auth_headers).json()["data"]["total"] == 2
 
+    # D13: a missed minute is eligible on the same day only.
+    assert svc.run_scheduled_backup(datetime(2026, 12, 2, 3, 31, tzinfo=tz))["triggered"]
+    assert not svc.run_scheduled_backup(datetime(2026, 12, 2, 22, tzinfo=tz))["triggered"]
+
+
+def test_backup_catchup_retry_and_rotation(client, isolated_env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from app.services.backup_service import BackupService
+    from app.services.sync_service import SyncService
+    from app.exceptions import AppError
+
+    state = client.app.state
+    svc = BackupService(state.db, state.settings)
+    late = datetime(2026, 12, 2, 15, 59, tzinfo=timezone.utc)  # 23:59 in Shanghai
+    assert not svc.run_scheduled_backup(late)["triggered"]
+    svc.update_backup_schedule(True, "03:30", 2)
+    old = svc.create_local_backup()
+    manual = svc.create_local_backup()
+    before = svc.list_local_backups()
+    assert not svc.run_scheduled_backup(datetime(2026, 12, 1, 19, 29, tzinfo=timezone.utc))["triggered"]
+    with SyncService(state.db, state.settings)._sync_lock("test"):
+        with pytest.raises(AppError) as busy:
+            svc.run_scheduled_backup(late)
+        assert busy.value.status_code == 409
+    with monkeypatch.context() as patch:
+        def fail(buf):
+            buf.write(b"incomplete")
+            raise OSError("disk full")
+        patch.setattr(svc, "write_zip", fail)
+        with pytest.raises(OSError, match="disk full"):
+            svc.run_scheduled_backup(late)
+    assert svc.list_local_backups() == before and not svc.get_backup_schedule()["last_auto_backup_date"]
+    assert not list((isolated_env["data"] / "backups").glob("*.tmp"))
+
+    def tick(_):
+        return BackupService(state.db, state.settings).run_scheduled_backup(late)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(tick, range(2)))
+    assert sum(row["triggered"] for row in results) == 1
+    created = next(row["backup"] for row in results if row["triggered"])
+    assert created["pruned"] == [old["filename"]]
+    assert {r["filename"] for r in svc.list_local_backups()} == {manual["filename"], created["filename"]}
+    svc.update_backup_schedule(True, "02:00", 2)
+    assert not tick(0)["triggered"]
+    assert svc.get_backup_schedule()["last_auto_backup_date"] == "2026-12-02"
+    # No backfill for skipped days or an earlier clock reading.
+    assert not svc.run_scheduled_backup(datetime(2026, 12, 1, 23))["triggered"]
+    assert not svc.run_scheduled_backup(datetime(2026, 12, 5, 1, 59))["triggered"]
+    assert svc.run_scheduled_backup(datetime(2026, 12, 5, 2, 1))["triggered"]
+    assert svc.get_backup_schedule()["last_auto_backup_date"] == "2026-12-05"
+    assert len(svc.list_local_backups()) == 2
+
+
+def test_backup_reconciles_published_zip(client, isolated_env, monkeypatch):
+    from datetime import datetime
+    from app.database import Database
+    from app.exceptions import AppError
+    from app.repositories.notification_repo import NotificationRepo
+    from app.services.backup_service import BackupService
+
+    state = client.app.state
+    svc = BackupService(state.db, state.settings)
+    svc.update_backup_schedule(True, "03:30", 1)
+    svc.create_local_backup()
+    real = NotificationRepo.set_config_values
+
+    def interrupt(conn, pairs, ts):
+        if "last_auto_backup_date" in pairs:
+            raise OSError("date write interrupted")
+        return real(conn, pairs, ts)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NotificationRepo, "set_config_values", staticmethod(interrupt))
+        with pytest.raises(OSError, match="date write interrupted"):
+            svc.run_scheduled_backup(datetime(2026, 12, 1, 3, 30))
+    assert not svc.get_backup_schedule()["last_auto_backup_date"]
+    items = svc.list_local_backups()
+    assert len(items) == 1
+    path = isolated_env["data"] / "backups" / items[0]["filename"]
+    original = path.read_bytes()
+    path.write_bytes(b"bad")
+    restarted = BackupService(Database(state.settings.db_path), state.settings)
+    with pytest.raises(AppError) as invalid:
+        restarted.run_scheduled_backup(datetime(2026, 12, 1, 3, 32))
+    assert invalid.value.status_code == 409
+    assert path.read_bytes() == b"bad" and not svc.get_backup_schedule()["last_auto_backup_date"]
+    path.write_bytes(original)
+    result = restarted.run_scheduled_backup(datetime(2026, 12, 1, 4))
+    assert result["triggered"] is False and result["recovered"] is True
+    assert svc.get_backup_schedule()["last_auto_backup_date"] == "2026-12-01"
+    assert [r["filename"] for r in svc.list_local_backups()] == [path.name]
+    assert not svc.run_scheduled_backup(datetime(2026, 12, 1, 23))["triggered"]
+    with state.db.read_conn() as conn:
+        assert not NotificationRepo.get_config_map(conn, ["auto_backup_pending_zip"])
+
+
+def test_backup_unpublished_intent_and_retention_guards(client, monkeypatch, isolated_env):
+    import os
+    from datetime import datetime
+    from app.exceptions import AppError
+    from app.repositories.notification_repo import NotificationRepo
+    from app.services.backup_service import BackupService
+
+    state = client.app.state
+    svc = BackupService(state.db, state.settings)
+    svc.update_backup_schedule(True, "00:00", 1)
+    now = datetime(2026, 12, 1, 12)
+    old = svc.create_local_backup()
+    folder = isolated_env["data"] / "backups"
+    previous = folder / old["filename"]
+    with state.db.transaction() as conn:
+        NotificationRepo.set_config_values(conn, {"auto_backup_keep": "0"}, now.isoformat())
+    with pytest.raises(AppError, match="保留份数"):
+        svc.run_scheduled_backup(now)
+    svc.update_backup_schedule(True, "00:00", 1)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("publish failed")
+        patch.setattr(os, "link", fail)
+        with pytest.raises(OSError, match="publish failed"):
+            svc.run_scheduled_backup(now)
+    assert previous.exists() and len(svc.list_local_backups()) == 1
+    assert not svc.get_backup_schedule()["last_auto_backup_date"]
+    # A file dated in the future must not cause the newly published ZIP to delete itself.
+    future = previous.stat().st_mtime + 86400
+    os.utime(previous, (future, future))
+    with pytest.raises(AppError, match="留存范围"):
+        svc.run_scheduled_backup(now)
+    assert previous.exists() and len(svc.list_local_backups()) == 2
+    assert not svc.get_backup_schedule()["last_auto_backup_date"]
+    os.utime(previous, (1, 1))
+    assert svc.run_scheduled_backup(now)["recovered"]
+    assert not previous.exists() and len(svc.list_local_backups()) == 1
+    assert svc.get_backup_schedule()["last_auto_backup_date"] == "2026-12-01"
 
 
 def test_pull_requires_explicit_consent(client, auth_headers, monkeypatch):

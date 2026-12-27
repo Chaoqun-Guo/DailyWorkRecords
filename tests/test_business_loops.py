@@ -120,7 +120,8 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
             self.send_error(404)
 
         def forward(self):
-            if self.command != "GET" and not self.path.startswith((
+            schedule_put = self.command == "PUT" and self.path == "/api/v1/backup/schedule"
+            if self.command != "GET" and not schedule_put and not self.path.startswith((
                 "/api/v1/projects", "/api/v1/records", "/api/v1/tasks", "/api/v1/problems", "/api/v1/reports",
                 "/api/v1/knowledge/articles", "/api/v1/auth/verify-password", "/api/v1/system/initialize",
                 "/api/v1/sync/pull-merge", "/api/v1/plugins/preferences",

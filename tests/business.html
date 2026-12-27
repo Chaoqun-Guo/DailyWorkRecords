@@ -414,6 +414,18 @@ try {
     window.fetch = originalFetch;
   }
   await renderSettings(main);
+  step = "daily ZIP catch-up";
+  {
+    const save = $("#bk-sched-save");
+    check(main.textContent.includes("当天补跑一次") && main.textContent.includes("手动与自动 ZIP 共用"), "rotation notice");
+    $("#bk-sched-time").value = "23:59";
+    $("#bk-sched-keep").value = "3";
+    $("#bk-sched-en").checked = false;
+    save.click();
+    await until(() => !save.isConnected && $("#bk-sched-save"), "schedule reload");
+    check($("#bk-sched-time").value === "23:59" && $("#bk-sched-keep").value === "3" &&
+          !$("#bk-sched-en").checked && main.textContent.includes("当天补跑一次"), "schedule persistence");
+  }
   step = "encrypted system backups";
   const panel = $("#system-archives");
   const message = () => panel.querySelector("[role=status]").textContent;

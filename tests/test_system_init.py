@@ -158,6 +158,9 @@ def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
         json={"modules": [{"id": "core-briefing", "visible": False, "order": 0}]},
     )
 
+    from app.repositories.notification_repo import NotificationRepo
+    with client.app.state.db.transaction() as conn:
+        NotificationRepo.set_config_values(conn, {"auto_backup_pending_zip": "fixture"}, "2026-12-27")
     pdata_file = isolated_env["data"] / "plugins" / "web-clipper" / "history.json"
     pdata_file.parent.mkdir(parents=True, exist_ok=True)
     pdata_file.write_text('{"items":[1]}', encoding="utf-8")
@@ -195,6 +198,8 @@ def test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth(
     assert client.get("/api/v1/shares", headers=auth_headers).json()["data"]["total"] == 0
     assert client.get("/api/v1/backup/archives", headers=auth_headers).json()["data"]["total"] == 0
     assert not pdata_file.exists()
+    with client.app.state.db.read_conn() as conn:
+        assert not NotificationRepo.get_config_map(conn, ["auto_backup_pending_zip"])
     assert client.get("/api/v1/plugins/uninstalled", headers=auth_headers).json()["data"]["total"] == 0
 
     # Admin auth session remains valid

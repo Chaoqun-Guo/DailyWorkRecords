@@ -1308,11 +1308,9 @@ export async function renderSettings(container, { query } = {}) {
           </div>
         </div>
         <div class="settings-row-meta">
-          ${
-            bkSchedule.last_auto_backup_date
-              ? `上次自动备份: ${escapeHtml(bkSchedule.last_auto_backup_date)}`
-              : `按时区 (${escapeHtml(cfg.tz)}) 每日定时创建本地 ZIP 快照并自动清理旧档`
-          }
+          按 ${escapeHtml(cfg.tz)} 时间执行。错过计划时间后，当天补跑一次，不补往日。到点后启用也会触发。
+          手动与自动 ZIP 共用保留份数，超出后删除最旧的 ZIP。加密系统备份独立保留。
+          ${bkSchedule.last_auto_backup_date ? `<div>上次自动备份: ${escapeHtml(bkSchedule.last_auto_backup_date)}</div>` : ""}
         </div>
       </div>
       <div style="font-size:12px;font-weight:600;color:var(--color-text-secondary);margin-bottom:6px">
