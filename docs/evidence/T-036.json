@@ -1,0 +1,112 @@
+{
+  "task": "T-036",
+  "requirement": "R-03",
+  "criterion": "显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入",
+  "implementation": "backend/app/services/project_service.py",
+  "test": "tests/test_projects.py",
+  "run": {
+    "task": "T-036",
+    "time": "2026-12-27T13:10:11+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-036"
+    ],
+    "contract": "37b5ff2402df3cd08365d011e0de41b5740facfd928398e91b0c1f3fb1cd9d4f",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-036",
+    "fingerprint": "cc06a3e5684238f9bc8ab2f4dce92dfa04a37334eb08a8998dfb33fe265eb38d",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "476 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "15b2a8903f2fc29756ce5f4faa445cab3c8827c7",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/DECISIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "隔离写入，临时库与禁网容器，模型为协议替身。定时备份策略未改。现用系统仅做日常交付范围内的无损检查和备份。",
+  "review": "独立审查发现新增查询若沿用共享服务默认返回值，项目插件也会读到任务状态。已改为仅认证项目路由启用，补服务边界测试。刷新失败禁用过期按钮，保留输入草稿，无未闭阻断。",
+  "gates": {
+    "G01": "PASS R-03/F-151/D12。任务状态随查询刷新，里程碑仅在明确操作时对齐，创建时沿用旧默认值。",
+    "G02": "PASS 页面有真实 GET 和 POST。取消、无关联和失效任务不提供对齐，普通编辑保留。",
+    "G03": "PASS ProjectRepo 限定来源类型与归属，ProjectService 复用文件事务，HTTP 路由开启对齐。无表结构变化。",
+    "G04": "PASS 详情和列表状态相同，客户端仅提交两个已见状态，服务端决定目标，任务与里程碑不互相覆盖。",
+    "G05": "PASS tests/business.html 用真实浏览器验证聚焦刷新、输入保留、失败重试、点击、重开后主动对齐。",
+    "G06": "PASS 合成库在旧版创建任务和里程碑，新版对齐后旧版重开任务，新版保留里程碑，四次启动复验原备份。",
+    "G07": "PASS 拒绝重复、过期、非法参数、已删除、跨项目和无来源。旧时间线及未分配任务可读。",
+    "G08": "PASS SQLite 与 milestones.md 同步，对齐再改回文件字节一致。写文件阶段注入错误验证事务回滚。",
+    "G09": "PASS HTTP 未登录拒绝，项目服务默认隐藏联动字段并拒绝对齐。查询参数绑定，页面文案转义。",
+    "G10": "PASS BEGIN IMMEDIATE 内检查预期值。浏览器锁定重复点击，候选服务并发请求只一次 200，另一次 409。",
+    "G11": "PASS 476 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 禁网候选 HTTP 服务、真实回环 rclone 和协议替身，系统 11 项及单向对齐、并发、严格完整性、加密包验真。",
+    "G13": "PASS 完整离线、上下文、WebDAV 冲突与恢复、旧镜像读写兼容性验证。",
+    "G14": "PASS 独立复核状态竞争、页面失效及插件权限。收窄任务状态读取范围，增加插件服务和重复点击等反例并重验。",
+    "G15": "PASS 需求 F-151、D12、架构、SDK 及使用手册同步更新。追踪检查拦下重复编号，合并至原 F-151 后通过。",
+    "G16": "PASS 回执绑定任务、候选指纹、环境、测试和实现提交，额外验证及初次失败见 checks。",
+    "G17": "PASS 审查全部暂存路径与敏感项。回退基线 3a1a90b、T-035 镜像，插件未变。",
+    "G18": "PASS 验收时为隔离候选，现用环境仅预检。部署状态、加密恢复点和上线回查见 PROJECT_STATE。"
+  },
+  "checks": [
+    {
+      "command": "quality.copy_workspace + pytest tests/test_business_loops.py::test_business_browser，临时追加 5200ms 无焦点切换等待",
+      "result": "首次和诊断复跑超出原 12000ms Chrome 虚拟预算，诊断时已到后续插件。仅在临时副本将预算等量增加至 17200ms，保留全部原断言，验证定时更新为进行中且草稿不丢，1 通过。仓库测试时限未改",
+      "exits": [
+        1,
+        1,
+        0
+      ]
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_projects.py",
+      "result": "新接口实现前 405，1 失败 1 通过，初步实现后 2 通过",
+      "exits": [
+        1,
+        0
+      ]
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_projects.py tests/test_business_loops.py::test_business_browser tests/test_frontend_smoke.py",
+      "result": "初测 10 通过，补旧时间线、边界与双击后 11 通过，权限收口后复测 11 通过",
+      "exit": 0
+    },
+    {
+      "command": "make trace",
+      "result": "初次发现重复 F-151，合入原有条目后通过",
+      "exits": [
+        2,
+        0
+      ]
+    },
+    {
+      "command": "make context webdav",
+      "result": "构建输入与排除检查、隔离协议、冲突与锁检查通过",
+      "exit": 0
+    },
+    {
+      "command": "docker build --network=none --pull=false -f docker/sync.Dockerfile . 及 docker build --network=none --pull=false -f Dockerfile.T036 .",
+      "result": "quality.copy_workspace 副本，FROM dailyworkrecords-backend:t035-348d1064，复制 backend/app、frontend、plugins。依赖未变，pip check 与 316 文件摘要一致。sha256:6a9e0bc827c5e46045ca3d5efa50ce7bcb0c5edaaf944928b463a5f14a6e16d8",
+      "exit": 0
+    },
+    {
+      "command": "docker exec <isolated> python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "Linux arm64 Python 3.11，11 通过。另用 httpx 并发对齐、重开回读、验证加密包及下载摘要",
+      "exit": 0
+    },
+    {
+      "command": "docker run --rm --network=none --read-only <image> python -B - <step>",
+      "result": "首次演练脚本请求头写法有误，修正后用合成数据依次运行 T-035、T-036、T-035、T-036，文件、独立状态、严格一致性及原备份验证通过",
+      "exits": [
+        1,
+        0
+      ]
+    }
+  ]
+}

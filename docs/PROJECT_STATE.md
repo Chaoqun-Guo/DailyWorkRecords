@@ -47,6 +47,6 @@
 |T-033|R-02|FEATURE|P1|收件箱转为任务、问题或知识，保留原记录、可追溯并避免重复|记录与目标服务、FileBatch、记录页面|三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_records.py|T-033.json|旧版写回或手改文件头可能丢失来源|本项停止，等待新授权|release|
 |T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|CLOSED|NOT_REVIEWED|DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|T-034.json|回退旧版应避免写回转化来源|本项停止，等待新授权|release|
 |T-035|R-03|ENHANCEMENT|P2|历史任务显示所有已完成项，覆盖提前完成和无截止日|任务查询、历史视图与部署|两条查询入口默认按完成时间倒序，筛选分页、重新打开和看板列表兼容，验证后交付|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/task_repo.py|tests/test_tasks.py|T-035.json|历史和活跃任务允许重叠|本项停止，等待新授权|release|
-|T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|NONE|跨页操作可能过期|验证对齐与回读|release|
+|T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-036.json|跨页操作可能过期|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
