@@ -1,0 +1,91 @@
+{
+  "task": "T-002",
+  "requirement": "R-08",
+  "criterion": "升级和恢复演练后核对健康、业务与指纹",
+  "implementation": "backend/app/cli/migrate.py",
+  "test": "tests/test_notifications_reliability.py",
+  "run": {
+    "task": "T-002",
+    "time": "2026-12-27T18:24:53+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-002",
+      "T-004",
+      "T-013"
+    ],
+    "contract": "4cf8ac970c18a9dd3d4a0ba4ea51d90cf936bec98203bcec6f317e1a8fe7eb57",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-002 --task T-004 --task T-013",
+    "fingerprint": "762cd357c1795a93675b72dabf728f62b45f3cedf0773c99568888b9cd8f177b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "480 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "fc61a77cb49ade796dffc4b6c722579a86ad8223",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/QUALITY.md",
+    "docs/OPERATIONS.md"
+  ],
+  "image": "sha256:0378768e179b66ba3974726ace063651b883da9e2a5700bf49525bae81817a56",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_health.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_live_safety.py",
+      "result": "28 passed, 0 skipped. 合成旧库、备份、健康探针与实机保护。",
+      "exit": 0,
+      "window": "2026-12-27 18:22–18:24 +08:00"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_health.py tests/test_notifications_reliability.py::test_startup_and_cli_readonly tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "result": "13 passed, 6 warnings. 现用 Linux 镜像另启临时容器，禁网、只读根、仅挂质量副本 tests，数据在 tmpfs。",
+      "exit": 0,
+      "window": "2026-12-27 18:26 +08:00"
+    },
+    {
+      "command": "make context webdav",
+      "result": "构建输入 318、排除 37。rclone v1.76.0，断网 tmpfs，无宿主挂载。合并、锁、竞争保护与密文回环恢复通过，异地 NOT_RUN。",
+      "exit": 0,
+      "window": "2026-12-27 18:25 +08:00"
+    },
+    {
+      "command": "docker exec <isolated> python -B -m pip check && docker exec <isolated> python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "依赖正常，11 passed, 22 warnings。316 个运行文件 SHA-256 匹配。禁外网容器内 uvicorn + 共享回环 rclone，独立临时凭据与目录。再经 HTTP 核对补跑、轮换、下载内容、后续一轮无重复、严格一致、系统包 v1 验真与下载摘要。",
+      "exit": 0,
+      "window": "2026-12-27 18:25–18:26 +08:00"
+    },
+    {
+      "command": "docker top worklog-backend -eo pid,ppid,comm / docker inspect / docker compose config --format json / docker exec -i <backend> python -Bu -",
+      "result": "现用单 uvicorn，重启计数 0，恢复镜像、挂载与配置匹配，316 个运行文件摘要一致。health、401、登录、配置、38 插件、严格一致性及恢复状态正常，T-026 恢复点验真、v1 和下载摘要匹配。ZIP 计划仍关闭，清单未变。原 sync 与 WebDAV 在运行，SOURCE_EMPTY 保护阻止空源上传，无活动锁。",
+      "exit": 0,
+      "window": "2026-12-27 18:25 +08:00"
+    }
+  ],
+  "boundary": "复核既有发布。历史停写升级见 T-015，旧实机验证见 T-016，现用应用 2bd204e 见 T-026。此次合成副本可写，外部模型使用回环替身。现用仅无损核验，无新迁移、恢复、部署或同步。独立异地演练另见 T-004。",
+  "review": "独立复核原验收条款、迁移锁与快照、回滚、密钥挂载、镜像和运行文件差异。离线用实际迁移测试绑定，原实机套件单独全跑。未将旧版测试计为现版通过。",
+  "history": "T-015.json operations 与 G06、G10。2026-12-18 原 sync 暂停，停写备份，临时内存目录恢复及指纹复核，migrate-schema 和 verify-only 退出 0，v0→v1。后端验证后恢复原 sync。",
+  "gates": {
+    "G01": "PASS 升级恢复、健康、业务及指纹四类实证齐备",
+    "G02": "PASS 真实迁移入口与加密恢复服务执行成功",
+    "G03": "PASS 同运行镜像、单进程和受控密钥路径核对",
+    "G04": "PASS 静态资源、登录配置、API 和数据回读通过",
+    "G05": "PASS 实机 11 项含完整业务生命周期、检索和插件联动",
+    "G06": "PASS v0 还原指纹等于原库，再升级指纹等于 v1，多次迁移幂等",
+    "G07": "PASS 旧库启动拒绝、缺密钥及故障回退用例通过",
+    "G08": "PASS 两条日志与 14 条附件元数据保留。test_sqlite_wal_online_backup_and_full_isolated_restore 核对 WAL、全文索引、文件摘要及恢复后 FastAPI 健康、登录、记录与完整性",
+    "G09": "PASS 只读测试挂载、合成凭据、现用鉴权及备份验真",
+    "G10": "PASS 维护租约跨快照和升级，失败回滚，历史停写窗口见 T-015",
+    "G11": "PASS 480 passed, 0 skipped, system/e2e live NOT_RUN，另跑 Linux 13 项及隔离实机 11 项",
+    "G12": "PASS 同镜像 HTTP、DB、回环 DAV 和插件实测，模型替身",
+    "G13": "PASS 补跑、保留上限、二次调度和既有内容 ZIP 回归",
+    "G14": "PASS 独立审查无阻断，保留空源保护",
+    "G15": "PASS R-08、质量及运维手册区分本机、实机与异地",
+    "G16": "PASS 回执、镜像、既有部署记录和分环境实测可核",
+    "G17": "PASS 实现提交可回溯，运行差异为空，保留原镜像和恢复点",
+    "G18": "PASS 沿用既有部署，本次无生产变更，无用户签收推定"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "task": "T-004",
+  "requirement": "R-07",
+  "criterion": "接入、上传验真、异地恢复比对",
+  "implementation": "backend/app/services/system_backup_service.py",
+  "test": "tests/test_system_backup.py",
+  "run": {
+    "task": "T-004",
+    "time": "2026-12-27T18:24:53+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-002",
+      "T-004",
+      "T-013"
+    ],
+    "contract": "6a176302b539e41c8bb1dc0dd51058e3aa875043e32358bbc1d06bbb269badb2",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-002 --task T-004 --task T-013",
+    "fingerprint": "762cd357c1795a93675b72dabf728f62b45f3cedf0773c99568888b9cd8f177b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "480 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "fc61a77cb49ade796dffc4b6c722579a86ad8223",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/QUALITY.md",
+    "docs/OPERATIONS.md",
+    "docs/DECISIONS.md"
+  ],
+  "image": "sha256:0378768e179b66ba3974726ace063651b883da9e2a5700bf49525bae81817a56",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_health.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_live_safety.py",
+      "result": "28 passed, 0 skipped. 合成旧库、备份、健康探针与实机保护。",
+      "exit": 0,
+      "window": "2026-12-27 18:22–18:24 +08:00"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_health.py tests/test_notifications_reliability.py::test_startup_and_cli_readonly tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "result": "13 passed, 6 warnings. 现用 Linux 镜像另启临时容器，禁网、只读根、仅挂质量副本 tests，数据在 tmpfs。",
+      "exit": 0,
+      "window": "2026-12-27 18:26 +08:00"
+    },
+    {
+      "command": "make context webdav",
+      "result": "构建输入 318、排除 37。rclone v1.76.0，断网 tmpfs，无宿主挂载。合并、锁、竞争保护与密文回环恢复通过，异地 NOT_RUN。",
+      "exit": 0,
+      "window": "2026-12-27 18:25 +08:00"
+    }
+  ],
+  "boundary": "本机隔离演练通过。run 仅证明离线套件，不能据此关闭。D04 按用户决定保留阻塞。未连接独立异地目标、未外传任何备份或密钥。",
+  "review": "核对一次性密钥、独立空目录、仅限回环传输、锁清理、无条件覆盖防护与篡改拒绝。检查结果不涵盖同一宿主失效。",
+  "local": "scripts/check_webdav.py verify_local_recovery。合成包上传并下载核对密文 SHA-256，保留他人对象，清理本次对象。翻转一字节触发 E-4005，目标无残留。下载包验真后还原，SQLite 指纹、完整性、外键、正文、插件字节、记录回读和 FTS 一致。",
+  "offsite": {
+    "access": "NOT_RUN",
+    "uploadVerify": "NOT_RUN",
+    "recovery": "NOT_RUN",
+    "blocker": "缺独立目标和外传授权"
+  }
+}

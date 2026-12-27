@@ -1,0 +1,91 @@
+{
+  "task": "T-013",
+  "requirement": "R-08",
+  "criterion": "区分健康探针与其他变更，核实中断期间触发来源",
+  "implementation": "docker-compose.yml",
+  "test": "tests/test_health.py",
+  "run": {
+    "task": "T-013",
+    "time": "2026-12-27T18:24:53+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-002",
+      "T-004",
+      "T-013"
+    ],
+    "contract": "949347ac408e7f793e8fe28797056e9c42e1834058aa8c676c7351b0c2a37fe6",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-002 --task T-004 --task T-013",
+    "fingerprint": "762cd357c1795a93675b72dabf728f62b45f3cedf0773c99568888b9cd8f177b",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "480 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "fc61a77cb49ade796dffc4b6c722579a86ad8223",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/QUALITY.md",
+    "docs/OPERATIONS.md"
+  ],
+  "image": "sha256:0378768e179b66ba3974726ace063651b883da9e2a5700bf49525bae81817a56",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_health.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_live_safety.py",
+      "result": "28 passed, 0 skipped. 合成旧库、备份、健康探针与实机保护。",
+      "exit": 0,
+      "window": "2026-12-27 18:22–18:24 +08:00"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_health.py tests/test_notifications_reliability.py::test_startup_and_cli_readonly tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "result": "13 passed, 6 warnings. 现用 Linux 镜像另启临时容器，禁网、只读根、仅挂质量副本 tests，数据在 tmpfs。",
+      "exit": 0,
+      "window": "2026-12-27 18:26 +08:00"
+    },
+    {
+      "command": "git show 1014ce8:docs/PROJECT_STATE.md / git show e98638b:docker-compose.yml / docker logs --timestamps --since 2026-12-15T00:00:00+08:00 --until 2026-12-18T10:33:00+08:00 cb7327667533",
+      "result": "本机限时过滤启动事件，与 sync.log、host/com.docker.virtualization.log、host/install.log、vm/console.log.* 交叉核对，见时序。",
+      "exit": 0,
+      "window": "2026-12-27 18:18–18:28 +08:00"
+    },
+    {
+      "command": "docker run --rm -i --pull=never --network=none --no-healthcheck --read-only --tmpfs /tmp:rw,size=256m --cap-drop=ALL --security-opt=no-new-privileges --entrypoint python sha256:30dd97144acf55a5f38cd855e824e6ebcbafc66d5936dd025d06c6283daeda45 -IB -",
+      "result": "历史镜像无宿主挂载的 TestClient。空工作区启动 20 目录 0 文件，探针不变。移除空测试 tasks 目录后探针仍为 19，重启恢复 20，与现版 test_probe_does_not_recreate_workspace_children 相符。",
+      "exit": 0,
+      "window": "2026-12-27 18:18–18:23 +08:00"
+    }
+  ],
+  "boundary": "2026-12-15 至 18 日接手复核时点。技术归因限可核的平台与服务启动和目录机制。第一次启动的上游原因、具体操作者、旧后端逐次启动与各目录来源 UNKNOWN。未据此推断数据丢失或恢复。",
+  "review": "独立对齐 UTC 与北京时间、平台与两个服务时序、旧容器身份和 restart 策略。区分可复现机制与历史事实。docker events、系统日志和旧后端记录未补出逐次事件。",
+  "history": "1014ce8:docs/PROJECT_STATE.md 两次采样三服务 ID 及镜像未变。e98638b:docker-compose.yml 三者均 unless-stopped。T-001.json 记录启动时间变化、正文 0 文件，根目录修改距探针结束约 2 ms。",
+  "timelineAsiaShanghai": [
+    "12-15 10:28:52 虚拟机 watchdog 报告父进程消失。",
+    "19:09:37 running VM，19:09:42 sync 和 WebDAV 同秒启动。",
+    "19:25:49 Docker Desktop 安装日志出现更新检查，19:25:58–19:26:01 VM 控制台记录 POST /shutdown，19:26:02 安装从 4.102.0 更新至 4.103.0。",
+    "19:26:04 running VM，19:26:08 sync 和 WebDAV 再次同秒启动。两轮均与虚拟机启动相符，后一次有更新及关机记录。"
+  ],
+  "gates": {
+    "G01": "PASS 区分探针与启动，平台触发来源有时序与独立服务日志交叉印证",
+    "G02": "PASS 历史镜像与当前实现分别执行",
+    "G03": "PASS 对照 Compose 重启策略、main.start_business 与 system.health",
+    "G04": "N/A 运维审计无界面或契约变更",
+    "G05": "PASS 旧镜像实测启动、健康探针与再次启动",
+    "G06": "PASS 空工作区检查持久目录及探针文件清理",
+    "G07": "PASS 缺目录时探针不重建，启动补齐",
+    "G08": "PASS 比较目录集合及文件计数，不据时间推断作者",
+    "G09": "PASS 脱敏事件摘要，旧镜像断网，测试仅操作临时目录",
+    "G10": "N/A 无生产写入、事务或并发策略变更",
+    "G11": "PASS 480 passed, 0 skipped, system/e2e live NOT_RUN，现用镜像探针另测",
+    "G12": "PASS 真实历史镜像应用生命周期与文件系统联验",
+    "G13": "PASS 现版探针重启差异回归通过",
+    "G14": "PASS 审查通过，操作者及缺失日志边界已明示",
+    "G15": "PASS 运维手册新增时序核查和探针边界",
+    "G16": "PASS 历史提交、镜像、日志时序与本次指纹绑定",
+    "G17": "PASS 审计实现可回溯，未收录原始日志",
+    "G18": "PASS 无部署，无历史用户签收推定"
+  }
+}
