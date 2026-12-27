@@ -1,0 +1,86 @@
+{
+  "task": "T-037",
+  "requirement": "R-07",
+  "criterion": "重复正文可导回，坏包、异常配置和时钟不误删旧包",
+  "implementation": "backend/app/services/backup_service.py",
+  "test": "tests/test_audit_regression.py",
+  "run": {
+    "task": "T-037",
+    "time": "2026-12-28T05:09:41+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-037",
+      "T-038",
+      "T-039"
+    ],
+    "contract": "8388489e4763aadec3653f9cd8cec06b1e821ce84c36e009cdf96cc7a9850221",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-037 --task T-038 --task T-039",
+    "fingerprint": "c019da3c7108e02b532838c01cc7e8aee813300a72263dd209084a7cac0d8013",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "499 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "9a3e578403af3458ca37ff06f982343ee0278032",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "ZIP 验证限格式、暂存和已测还原场景。无法保证任意目标库合并成功。保护触发可能暂时超额。",
+  "review": "回查归档、导入、调度及删除顺序。早期定向回归发现历史版本重复 ID 误报，限定规范版本路径并重验。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 39 项任务追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "本机构建过滤、rclone 协议、密文往返与恢复通过。异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t039-f3c96bd0 -f Dockerfile.T039 .",
+      "exit": 0,
+      "result": "隔离白名单上下文，以 t026-90393c2d 为基底，仅覆盖 app、static 和 plugins。sha256:48d595fec0b319fa608959f2fd7f6db365e557b38b14aa0cee491bcd94ddef58，pip check 通过，316 文件匹配"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选容器与 rclone 共享断网回环，合成凭证及临时目录，模型替身。11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "exit": 0,
+      "result": "Linux 候选断网临时目录，含迁移、故障回滚、加密备份与恢复，29 通过，与离线范围有重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-100 重复正文可导回，坏包、异常配置和时钟不误删旧包",
+    "G02": "PASS 备份与导入共用安全暂存，对超高压缩比成员改用存储。",
+    "G03": "PASS 使用现有服务和门控，无新表或依赖。",
+    "G04": "PASS 手动、自动及直接下载沿用现有路由。",
+    "G05": "PASS 重复正文经手动和自动 ZIP 恢复及下载再导入后逐字回读。",
+    "G06": "PASS 原内容、历史版本与严格检查通过。",
+    "G07": "PASS 坏包、非法份数、未来时间及空包淘汰保护已注入验证。",
+    "G08": "PASS 发布前和轮换前复读，空包禁止替换非空工作区。",
+    "G09": "PASS 审查鉴权、路径、密钥及差异。写入测试仅隔离合成环境。",
+    "G10": "PASS 检查计划锁、同步锁与待确认摘要恢复。",
+    "G11": "PASS 499 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 浏览器回环及候选容器验证，详见 checks。",
+    "G13": "PASS 完整离线回归，候选 Linux 补测，范围重叠不累加。",
+    "G14": "PASS 回查归档、导入、调度及删除顺序。早期定向回归发现历史版本重复 ID 误报，限定规范版本路径并重验。",
+    "G15": "PASS 实现提交同步更新所列手册，核对操作、异常和回退，trace 通过。",
+    "G16": "PASS 回执记录命令、环境、时间和指纹，关联实现及用例。",
+    "G17": "PASS 基线 6c49a23，仅审查范围，保留 t026-90393c2d。",
+    "G18": "PASS 技术验收限隔离验证。本机部署单列项目状态，未执行迁库和真实 WebDAV 测试。"
+  }
+}

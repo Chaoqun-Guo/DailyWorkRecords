@@ -1,0 +1,91 @@
+{
+  "task": "T-039",
+  "requirement": "R-02",
+  "criterion": "批量整理及其追加标签原子提交，失败反馈与刷新正确",
+  "implementation": "backend/app/services/record_service.py",
+  "test": "tests/test_audit_regression.py",
+  "run": {
+    "task": "T-039",
+    "time": "2026-12-28T05:09:41+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-037",
+      "T-038",
+      "T-039"
+    ],
+    "contract": "9a3df20667fcb7ab54b43089256d0771fda73281ecee0c040acf3868873d3d2b",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-037 --task T-038 --task T-039",
+    "fingerprint": "c019da3c7108e02b532838c01cc7e8aee813300a72263dd209084a7cac0d8013",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "499 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "9a3e578403af3458ca37ff06f982343ee0278032",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "保证单请求原子性。旧网页需刷新，超时须先核实状态。没有改动现用记录。",
+  "review": "从界面选择、草稿保存、请求到 SQL 和磁盘逆查。覆盖删除、恢复与整理，核对回读结果。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 39 项任务追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "本机构建过滤、rclone 协议、密文往返与恢复通过。异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t039-f3c96bd0 -f Dockerfile.T039 .",
+      "exit": 0,
+      "result": "隔离白名单上下文，以 t026-90393c2d 为基底，仅覆盖 app、static 和 plugins。sha256:48d595fec0b319fa608959f2fd7f6db365e557b38b14aa0cee491bcd94ddef58，pip check 通过，316 文件匹配"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选容器与 rclone 共享断网回环，合成凭证及临时目录，模型替身。11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "exit": 0,
+      "result": "Linux 候选断网临时目录，含迁移、故障回滚、加密备份与恢复，29 通过，与离线范围有重叠"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_audit_regression.py::test_denied_after_commit tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "仅临时工程注入提交后严格校验失败、勾选后第二条删除。首次动态变更测试副本触发漂移拒绝，先固定临时工程后复验 2 通过，输入 da33d8ecc07c162714733cfede97b53e54eb385e289e2fcd9b06ceb8f5727192。未替代正式回归。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-12 批量整理及其追加标签原子提交，失败反馈与刷新正确",
+    "G02": "PASS 批量和单条修改共用暂存逻辑，一批使用同一文件事务。",
+    "G03": "PASS 使用现有服务和门控，无新表或依赖。",
+    "G04": "PASS 页面一次提交整理、项目与追加标签。Chrome 核对列表和详情接口。",
+    "G05": "PASS 两条收件箱记录批量整理后从原列表消失，核对项目、新旧标签及状态。",
+    "G06": "PASS 中间失效和第二条写盘出错时核对 Markdown、标签与数据库。",
+    "G07": "PASS 五种动作均覆盖中间失效，浏览器另测失败提示及刷新。",
+    "G08": "PASS 整批回滚无部分更新，注入写盘故障后无遗留事务标记。",
+    "G09": "PASS 审查鉴权、路径、密钥及差异。写入测试仅隔离合成环境。",
+    "G10": "PASS 同一同步锁、FileBatch 和 SQLite 事务提交或回滚。",
+    "G11": "PASS 499 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 浏览器回环及候选容器验证，详见 checks。",
+    "G13": "PASS 完整离线回归，候选 Linux 补测，范围重叠不累加。",
+    "G14": "PASS 从界面选择、草稿保存、请求到 SQL 和磁盘逆查。覆盖删除、恢复与整理，核对回读结果。",
+    "G15": "PASS 实现提交同步更新所列手册，核对操作、异常和回退，trace 通过。",
+    "G16": "PASS 回执记录命令、环境、时间和指纹，关联实现及用例。",
+    "G17": "PASS 基线 6c49a23，仅审查范围，保留 t026-90393c2d。",
+    "G18": "PASS 技术验收限隔离验证。本机部署单列项目状态，未执行迁库和真实 WebDAV 测试。"
+  }
+}

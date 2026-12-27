@@ -1,0 +1,92 @@
+{
+  "task": "T-038",
+  "requirement": "R-07",
+  "criterion": "中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享",
+  "implementation": "backend/app/services/system_init_service.py",
+  "test": "tests/test_audit_regression.py",
+  "run": {
+    "task": "T-038",
+    "time": "2026-12-28T05:09:41+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-037",
+      "T-038",
+      "T-039"
+    ],
+    "contract": "6ce4160cbb56f8cf1b9b942109bff4650d4608643b6d8e4161adadc2407f6b49",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-037 --task T-038 --task T-039",
+    "fingerprint": "c019da3c7108e02b532838c01cc7e8aee813300a72263dd209084a7cac0d8013",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "499 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "9a3e578403af3458ca37ff06f982343ee0278032",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/DECISIONS.md"
+  ],
+  "boundary": "文件与插件可能已经部分改变。冻结后须保留现场和恢复点，人工隔离核对。没有在现用环境执行初始化。",
+  "review": "逆查预览、初始化、文件及重挂、启动恢复。补充零记录未绑定上传数量提示和错误处理。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 39 项任务追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "本机构建过滤、rclone 协议、密文往返与恢复通过。异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t039-f3c96bd0 -f Dockerfile.T039 .",
+      "exit": 0,
+      "result": "隔离白名单上下文，以 t026-90393c2d 为基底，仅覆盖 app、static 和 plugins。sha256:48d595fec0b319fa608959f2fd7f6db365e557b38b14aa0cee491bcd94ddef58，pip check 通过，316 文件匹配"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选容器与 rclone 共享断网回环，合成凭证及临时目录，模型替身。11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "exit": 0,
+      "result": "Linux 候选断网临时目录，含迁移、故障回滚、加密备份与恢复，29 通过，与离线范围有重叠"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_audit_regression.py::test_denied_after_commit tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "仅临时工程注入提交后严格校验失败、勾选后第二条删除。首次动态变更测试副本触发漂移拒绝，先固定临时工程后复验 2 通过，输入 da33d8ecc07c162714733cfede97b53e54eb385e289e2fcd9b06ceb8f5727192。未替代正式回归。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-85 中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享",
+    "G02": "PASS 文件标记、初始化服务、严格检查和已有恢复门联合保护。",
+    "G03": "PASS 使用现有服务和门控，无新表或依赖。",
+    "G04": "PASS 预览说明未绑定上传，前端核对严格检查结果。",
+    "G05": "PASS 记录转任务、问题和知识后初始化来源，目标附件下载仍正确。回收站仅清对应分享。",
+    "G06": "PASS 中断后重启仍拒写，恢复点关联可查，零记录也清无引用上传。",
+    "G07": "PASS 磁盘、第二个插件、遗留标记及提交后异常均检查冻结。",
+    "G08": "PASS 删除前捕获归属，扫描保留引用，核对附件文件、数据库、分享及严格检查。",
+    "G09": "PASS 审查鉴权、路径、密钥及差异。写入测试仅隔离合成环境。",
+    "G10": "PASS 检查维护门、导入锁、同步锁、SQL 回滚与持久标记。",
+    "G11": "PASS 499 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 浏览器回环及候选容器验证，详见 checks。",
+    "G13": "PASS 完整离线回归，候选 Linux 补测，范围重叠不累加。",
+    "G14": "PASS 逆查预览、初始化、文件及重挂、启动恢复。补充零记录未绑定上传数量提示和错误处理。",
+    "G15": "PASS 实现提交同步更新所列手册，核对操作、异常和回退，trace 通过。",
+    "G16": "PASS 回执记录命令、环境、时间和指纹，关联实现及用例。",
+    "G17": "PASS 基线 6c49a23，仅审查范围，保留 t026-90393c2d。",
+    "G18": "PASS 技术验收限隔离验证。本机部署单列项目状态，未执行迁库和真实 WebDAV 测试。"
+  }
+}

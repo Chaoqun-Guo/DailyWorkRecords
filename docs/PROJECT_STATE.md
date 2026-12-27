@@ -48,8 +48,8 @@
 |T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|CLOSED|NOT_REVIEWED|DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|T-034.json|回退旧版应避免写回转化来源|本项停止，等待新授权|release|
 |T-035|R-03|ENHANCEMENT|P2|历史任务显示所有已完成项，覆盖提前完成和无截止日|任务查询、历史视图与部署|两条查询入口默认按完成时间倒序，筛选分页、重新打开和看板列表兼容，验证后交付|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/task_repo.py|tests/test_tasks.py|T-035.json|历史和活跃任务允许重叠|本项停止，等待新授权|release|
 |T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-036.json|跨页操作可能过期|本项停止，等待新授权|release|
-|T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|NONE|内容包不替代系统包|联合回归并核对镜像|release|
-|T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|NONE|冻结后需人工核验|联合回归并核对镜像|release|
-|T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|NONE|旧页面可能仍分次请求，超时先回读|联合回归并核对镜像|release|
+|T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|T-037.json|内容包不替代系统包|本项停止，等待新授权|release|
+|T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|T-038.json|冻结后需人工核验|本项停止，等待新授权|release|
+|T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|T-039.json|旧页面可能仍分次请求，超时先回读|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
