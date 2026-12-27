@@ -50,6 +50,8 @@ TX_STATES = (
     "FAILED_NEEDS_MANUAL_RECOVERY",
 )
 
+EMPTY_SNAPSHOT = "DWR-EMPTY.json"
+EMPTY_CONTENT = b'{"format":"DailyWorkRecords","files":0}'
 _IN_PROC_IMPORT_TX_LOCK = threading.Lock()
 _DEFAULT_MIN_FREE_BYTES = 64 * 1024 * 1024
 
@@ -67,6 +69,15 @@ def _sha256_file(path: Path) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def _entity_group(parts, entity_id):
+    # Historical revisions carry the same ID as their parent. Only canonical
+    # version paths qualify, and the original duplicate checks still apply.
+    if (len(parts) == 3 and parts[:2] == ["versions", entity_id]
+            and re.fullmatch(r"v[0-9]+[.]md", parts[2])):
+        return "versions:" + parts[2]
+    return f"trash:{parts[1]}" if parts[0] == "trash" and len(parts) >= 3 else parts[0]
 
 
 class ImportTxService:
@@ -278,22 +289,21 @@ class ImportTxService:
             }
         return out
 
-    def _stage_and_plan(
-        self,
-        tx_id: str,
-        zip_data: bytes | BinaryIO,
-        mode: str,
-        root: Path,
-    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-        raw_stage = self._staging_dir(tx_id)
+    @staticmethod
+    def stage_content(zip_data: bytes | BinaryIO, raw_stage: Path, norm_stage: Path):
+        """Shared by import and publication. Callers supply private scratch directories."""
         if raw_stage.exists():
             shutil.rmtree(raw_stage)
         raw_stage.mkdir(parents=True, exist_ok=True)
 
         extracted = validate_and_extract_zip(zip_data, raw_stage, ZipPolicy.for_worklog())
 
+        # A generated empty snapshot carries metadata only. Never restore it as user content.
+        if extracted.file_count == 1 and extracted.entries[0].rel_path == EMPTY_SNAPSHOT:
+            if (raw_stage / EMPTY_SNAPSHOT).read_bytes() == EMPTY_CONTENT:
+                return {}, {}
+
         # Normalize optional top-level worklog/ prefix consistently and reject intra-zip collisions
-        norm_stage = safe_join(self.tx_root, tx_id, "normalized_staging")
         if norm_stage.exists():
             shutil.rmtree(norm_stage)
         norm_stage.mkdir(parents=True, exist_ok=True)
@@ -341,7 +351,7 @@ class ImportTxService:
             ent_id = str(fm.get("id") or "").strip()
             if not ent_id:
                 continue
-            group = f"trash:{parts[1]}" if sub == "trash" and len(parts) >= 3 else sub
+            group = _entity_group(parts, ent_id)
             if (group, ent_id) in staged_ids:
                 raise AppError(
                     "E-4004",
@@ -351,8 +361,22 @@ class ImportTxService:
                 )
             staged_ids[(group, ent_id)] = rel
 
+        return staged_entries, staged_ids
+
+    def _stage_and_plan(
+        self,
+        tx_id: str,
+        zip_data: bytes | BinaryIO,
+        mode: str,
+        root: Path,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        staged_entries, staged_ids = self.stage_content(
+            zip_data, self._staging_dir(tx_id), safe_join(self.tx_root, tx_id, "normalized_staging")
+        )
         live_files = self._list_live_worklog_files(root)
 
+        if not staged_entries and live_files and mode == "replace":
+            raise AppError("E-4009", "空内容快照不能替换已有工作区", status_code=409)
         if mode == "merge":
             # Detect same entity ID residing at a different path in live workspace
             for rel, meta in live_files.items():
@@ -369,7 +393,7 @@ class ImportTxService:
                 ent_id = str(fm.get("id") or "").strip()
                 if not ent_id:
                     continue
-                group = f"trash:{parts[1]}" if sub == "trash" and len(parts) >= 3 else sub
+                group = _entity_group(parts, ent_id)
                 if (group, ent_id) in staged_ids and staged_ids[(group, ent_id)] != rel:
                     raise AppError(
                         "E-4009",

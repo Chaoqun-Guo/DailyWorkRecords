@@ -129,6 +129,25 @@ try {
   $("#share-pw-input").value = " example ";
   await $("#share-unlock-form").onsubmit({preventDefault() {}});
   check(main.textContent.includes("Original"), "protected share did not unlock");
+  step = "batch organize";
+  {
+    const selected = [];
+    for (const content of ["bulk-one", "bulk-two"]) {
+      selected.push(await api.post("/records", {source:"inbox", content, tags:["kept"]}));
+    }
+    await refreshLookups();
+    await renderNotes(main, {query:new URLSearchParams({tab:"inbox"})});
+    for (const item of selected) $(`[data-check-id="${item.id}"]`).click();
+    $("#batch-organize-btn").click();
+    $("#bo-tags").value = "bulk";
+    $("#bo-proj").value = project_id;
+    await $("#bo-ok").onclick();
+    for (const item of selected) {
+      const result = await api.get("/records/" + item.id);
+      check(result.status === "organized" && result.tags.includes("bulk") && result.tags.includes("kept") &&
+            result.project_id === project_id && !$(`[data-check-id="${item.id}"]`), "batch readback");
+    }
+  }
   step = "records filters";
   await refreshLookups();
   await renderNotes(main, {query:new URLSearchParams({project_id})});

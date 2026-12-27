@@ -58,7 +58,7 @@ class _ZipResponse(StreamingResponse):
 def export_backup(request: Request, db: Database = Depends(get_db)) -> Response:
     stream = tempfile.TemporaryFile()
     try:
-        name = _svc(request, db).write_zip(stream)
+        name = _svc(request, db).write_verified_zip(stream)
     except BaseException:
         stream.close()
         raise

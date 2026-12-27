@@ -620,19 +620,56 @@ export async function renderNotes(container, { param, query }) {
     cnt.textContent = `已选 ${selectedIds.size} 项`;
   }
 
-  container.querySelector("#batch-del-btn").onclick = async () => {
+  async function runBatch(button, ids, action, payload, close) {
+    if (!button?.isConnected || button.disabled) return;
+    const panel = container.querySelector("#notes-detail-panel");
+    const current = selectedId;
+    const refreshDetail = panel && ids.includes(current);
+    button.disabled = true;
+    if (refreshDetail) panel.inert = true;
+    try {
+      if (refreshDetail) {
+        for (const editor of pendingMarkdownEditors(panel)) {
+          if (!(await editor.flush())) {
+            showToast("当前草稿保存失败，未提交批量操作", "error");
+            return;
+          }
+        }
+      }
+      if (!button.isConnected) return;
+      await api.post("/records/batch", { ids, action, payload });
+      showToast(action === "delete" ? "已批量移入回收站" : "批量整理完成", "success");
+      if (refreshDetail && panel.isConnected && selectedId === current) {
+        if (action === "delete") {
+          selectedId = null;
+          panel.innerHTML = emptyState("📝", "请选择工作记录");
+        } else {
+          await loadDetail(current);
+        }
+      }
+    } catch (err) {
+      showToast(`批量操作未确认，请核对刷新结果：${err.message}`, "error");
+    } finally {
+      if (refreshDetail) panel.inert = false;
+      button.disabled = false;
+      if (button.isConnected) close?.();
+      if (panel?.isConnected) await loadList();
+    }
+  }
+
+  container.querySelector("#batch-del-btn").onclick = async (event) => {
+    const button = event.currentTarget;
+    const ids = [...selectedIds];
     const ok = await confirmDialog({
       title: "批量删除",
-      message: `确认将选中的 ${selectedIds.size} 条记录移入回收站？`,
+      message: `确认将选中的 ${ids.length} 条记录移入回收站？`,
       confirmText: "移入回收站",
     });
-    if (!ok) return;
-    await api.post("/records/batch", { ids: Array.from(selectedIds), action: "delete", payload: {} });
-    showToast("已批量移入回收站", "success");
-    loadList();
+    if (ok) await runBatch(button, ids, "delete", {});
   };
 
   container.querySelector("#batch-organize-btn").onclick = () => {
+    const ids = [...selectedIds];
     openModal({
       title: `批量整理 (${selectedIds.size} 条)`,
       bodyHtml: `
@@ -651,16 +688,9 @@ export async function renderNotes(container, { param, query }) {
       footerHtml: `<button class="btn btn-primary" id="bo-ok">应用批量整理</button>`,
       onMount: (box, close) => {
         box.querySelector("#bo-ok").onclick = async () => {
-          const ids = Array.from(selectedIds);
           const pid = box.querySelector("#bo-proj").value || null;
           const tags = box.querySelector("#bo-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-          await api.post("/records/batch", { ids, action: "organize", payload: { project_id: pid } });
-          if (tags.length) {
-            await api.post("/records/batch", { ids, action: "add_tags", payload: { tags } });
-          }
-          close();
-          showToast("批量整理完成", "success");
-          loadList();
+          await runBatch(box.querySelector("#bo-ok"), ids, "organize", { project_id: pid, tags }, close);
         };
       },
     });

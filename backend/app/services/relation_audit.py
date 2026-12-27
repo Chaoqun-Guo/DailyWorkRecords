@@ -11,6 +11,7 @@ from app.utils.markdown_utils import parse_markdown
 from app.utils.time_utils import now_iso
 
 logger = logging.getLogger("worklog.services.relations")
+ATT_PATH_REF = re.compile(r"(?<![A-Za-z0-9_])(attachments/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,16})")
 ATT_URL = re.compile(r"/api/v1/attachments/([A-Za-z0-9_-]+)")
 TYPES = {"tasks": "task", "problems": "problem", "projects": "project",
          "inbox": "record", "records": "record", "knowledge": "knowledge", "reports": "report"}

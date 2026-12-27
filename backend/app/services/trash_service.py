@@ -80,40 +80,44 @@ class TrashService:
             return self.move_project(entity_id, restore=True)
         if entity_type not in self.TABLES:
             raise AppError("E-3001", "未知实体类型", status_code=422)
-        table, _ = self.TABLES[entity_type]
         with mutation(self, "trash.restore") as batch, batch.transaction() as conn:
-            row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
-            if not row:
-                raise AppError("E-2001", "回收站对象不存在", status_code=404)
-            if not row["is_deleted"]:
-                raise AppError("E-2003", "对象未处于回收站中", status_code=400)
-            target = f"{table}/{entity_id}.md"
-            if entity_type == "record":
-                target = _compute_record_path(row["status"], row["record_date"], entity_id)
-            if entity_type == "knowledge":
-                folder = "memory" if row["type"] == "memory" else "articles"
-                target = f"knowledge/{folder}/{entity_id}.md"
-            meta, body = self.md.read_entity(row["file_path"])
-            if batch.target(target).exists() or meta.get("id") != entity_id:
-                raise AppError("E-4007", "恢复目标冲突或文件标识不符", status_code=409)
-            batch.put(target, batch.target(row["file_path"]).read_bytes())
-            batch.put(row["file_path"], None)
-            conn.execute(f"UPDATE {table} SET is_deleted=0,deleted_at=NULL,file_path=?,updated_at=? WHERE id=?",
-                         (target, now_iso(self.settings.tz), entity_id))
-            if entity_type in ("record", "knowledge", "problem"):
-                WikilinkRepo.sync_links(conn, entity_type, entity_id, body, now_iso(self.settings.tz))
-            if entity_type == "record":
-                RecordRepo.sync_fts(conn, entity_id, row["title"], body, TagRepo.get_record_tag_names(conn, entity_id))
-            elif entity_type == "knowledge":
-                KnowledgeRepo.sync_fts(conn, entity_id, row["title"], body, KnowledgeRepo.get_tag_names(conn, entity_id))
-            elif entity_type == "task":
-                TaskRepo.sync_fts(conn, entity_id, row["title"], row["description"], body)
-            else:
-                secs = extract_problem_sections(body)
-                ProblemRepo.sync_fts(conn, entity_id, row["title"], secs["phenomenon"], secs["root_cause"], secs["solution"])
+            target = self.stage_restore(batch, conn, entity_type, entity_id)
         if entity_type == "record":
             return RecordService(self.db, self.settings).get_record(entity_id)
         return {"entity_type": entity_type, "id": entity_id, "file_path": target}
+
+    def stage_restore(self, batch, conn, entity_type, entity_id):
+        table, _ = self.TABLES[entity_type]
+        row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
+        if not row:
+            raise AppError("E-2001", "回收站对象不存在", status_code=404)
+        if not row["is_deleted"]:
+            raise AppError("E-2003", "对象未处于回收站中", status_code=400)
+        target = f"{table}/{entity_id}.md"
+        if entity_type == "record":
+            target = _compute_record_path(row["status"], row["record_date"], entity_id)
+        if entity_type == "knowledge":
+            folder = "memory" if row["type"] == "memory" else "articles"
+            target = f"knowledge/{folder}/{entity_id}.md"
+        meta, body = self.md.read_entity(row["file_path"])
+        if batch.target(target).exists() or meta.get("id") != entity_id:
+            raise AppError("E-4007", "恢复目标冲突或文件标识不符", status_code=409)
+        batch.put(target, batch.target(row["file_path"]).read_bytes())
+        batch.put(row["file_path"], None)
+        conn.execute(f"UPDATE {table} SET is_deleted=0,deleted_at=NULL,file_path=?,updated_at=? WHERE id=?",
+                     (target, now_iso(self.settings.tz), entity_id))
+        if entity_type in ("record", "knowledge", "problem"):
+            WikilinkRepo.sync_links(conn, entity_type, entity_id, body, now_iso(self.settings.tz))
+        if entity_type == "record":
+            RecordRepo.sync_fts(conn, entity_id, row["title"], body, TagRepo.get_record_tag_names(conn, entity_id))
+        elif entity_type == "knowledge":
+            KnowledgeRepo.sync_fts(conn, entity_id, row["title"], body, KnowledgeRepo.get_tag_names(conn, entity_id))
+        elif entity_type == "task":
+            TaskRepo.sync_fts(conn, entity_id, row["title"], row["description"], body)
+        else:
+            secs = extract_problem_sections(body)
+            ProblemRepo.sync_fts(conn, entity_id, row["title"], secs["phenomenon"], secs["root_cause"], secs["solution"])
+        return target
 
     TABLES = {"record": ("records", "records_fts"), "task": ("tasks", "tasks_fts"),
               "problem": ("problems", "problems_fts"), "project": ("projects", None),

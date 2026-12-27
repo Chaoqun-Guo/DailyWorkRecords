@@ -28,6 +28,12 @@ dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时�
 4. 影响正文时同时核对 Frontmatter、版本、关联、附件、双链及搜索。使用现有 mutation、FileBatch 和连接上下文。变更 Schema 时同步维护新建与旧库迁移、回读和失败恢复。不要在普通启动中自动修改旧库。
 5. 用真实页面、授权 API 和存储回读完成一轮，再测无权限、重复操作与注入失败。任务关闭前按[文档联动](DEVELOPMENT.md#doc-sync)修订手册。
 
+### 批量记录及维护错误
+
+管理员调用 `POST /api/v1/records/batch`，例如 `{"ids":["记录ID一","记录ID二"],"action":"organize","payload":{"project_id":null,"tags":["复核"]}}`。null 保留原项目，标签去重追加。一次请求内共同提交，成功回读 affected 和记录详情。重复 ID 返回 422，目标失效先刷新。不要用另一次 add_tags 拼接同一整理操作。
+
+生成 ZIP 若因留存保护返回 409，先检查现有文件。初始化中断冻结后写请求返回 503，插件停止写入和重试，按运维手册核对恢复状态。
+
 ### 每日内容 ZIP 计划
 
 认证后使用 `GET /api/v1/backup/schedule` 查询。更新时用 PUT 发送完整配置，例如 `{"auto_backup_enabled":true,"auto_backup_time":"03:30","auto_backup_keep":7}`。保存成功只说明计划已生效。服务时区当天已到计划点且未成功时，调度器会在可用时补一次，并按原上限轮换手动与自动 ZIP。通过 last_auto_backup_date 和 `GET /api/v1/backup/archives` 回查。非法时间和超出 1 至 90 的份数返回 422。插件不要另行定时调用手动快照接口补跑。

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 from pathlib import Path
 from typing import Any
 
 from app.config import Settings
-from app.services.relation_audit import ATT_URL, scan
+from app.services.relation_audit import ATT_PATH_REF, ATT_URL, scan
 from app.database import Database
 from app.utils.markdown_utils import parse_markdown
 
-_ATT_PATH_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(attachments/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,16})")
 
 
 def _sha256_file(path: Path) -> str:
@@ -307,7 +305,7 @@ class IntegrityService:
                     if aid not in att_id_to_path:
                         broken_attachment_refs.append(
                             {"file_path": rel, "ref": aid, "reason": "missing_attachment_id"})
-                for match in _ATT_PATH_REF_RE.findall(body):
+                for match in ATT_PATH_REF.findall(body):
                     ref_full = (root / match).resolve()
                     if not ref_full.is_relative_to(root) or not ref_full.is_file():
                         broken_attachment_refs.append(

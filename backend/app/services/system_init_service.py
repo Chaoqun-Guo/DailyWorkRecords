@@ -16,7 +16,9 @@ from app.database import Database
 from app.exceptions import AppError
 from app.plugins.reset import PluginDataSelection, prepare_plugins, preview_plugins
 from app.repositories.markdown_repo import MarkdownRepo
+from app.services.file_batch import FileBatch
 from app.services.integrity_service import IntegrityService
+from app.services.relation_audit import ATT_URL, ATT_PATH_REF
 
 logger = logging.getLogger("worklog.services.system_init")
 
@@ -39,7 +41,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "records",
         "label": "工作记录与附件",
-        "description": "清空活跃工作记录、收件箱、上传附件与记录历史版本",
+        "description": "清空活跃工作记录、收件箱、未被保留内容引用的上传附件（含未绑定）与记录历史版本",
         "category": "business",
         "danger_level": "high",
         "unit": "条记录",
@@ -87,7 +89,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "trash",
         "label": "回收站",
-        "description": "彻底清空已软删除的文件、附件快照与索引残留",
+        "description": "彻底清空已软删除的文件及对应分享、索引，保留仍被引用的附件",
         "category": "business",
         "danger_level": "medium",
         "unit": "条待清",
@@ -206,7 +208,7 @@ def _remove_version_dirs(versions_root: Path, entity_ids: list[str]) -> None:
     for eid in entity_ids:
         vdir = versions_root / eid
         if vdir.is_dir():
-            shutil.rmtree(vdir, ignore_errors=True)
+            shutil.rmtree(vdir)
 
 
 def _strip_frontmatter_keys(md: MarkdownRepo, rel_paths: list[str], keys: dict[str, set[str]]) -> None:
@@ -245,6 +247,7 @@ class SystemInitService:
     def preview(self, plugin_manager=None) -> dict[str, Any]:
         """Return resource definitions enriched with current live item counts."""
         with self.db.read_conn() as conn:
+            unbound = conn.execute("SELECT COUNT(*) FROM attachments WHERE record_id IS NULL").fetchone()[0]
             counts: dict[str, int] = {
                 "records": conn.execute("SELECT COUNT(*) FROM records WHERE is_deleted = 0").fetchone()[0],
                 "tasks": conn.execute("SELECT COUNT(*) FROM tasks WHERE is_deleted = 0").fetchone()[0],
@@ -301,6 +304,9 @@ class SystemInitService:
         )
 
         items = [{**defn, "count": int(counts.get(defn["id"], 0))} for defn in RESOURCE_DEFINITIONS]
+        if unbound:
+            records = next(item for item in items if item["id"] == "records")
+            records["description"] += f"。另有 {unbound} 个未绑定上传，记录为零时仍清理其中没有引用的附件"
         if plugin_manager is not None:
             row = next(item for item in items if item["id"] == "plugins_data")
             row["plugins"] = preview_plugins(plugin_manager)
@@ -361,7 +367,8 @@ class SystemInitService:
                     verified = backup.inspect_system_backup(blob)
                     if not verified.get("valid") or not verified.get("logical_sha256"):
                         raise AppError("E-5003", "恢复点无法通过完整性核验", status_code=503)
-                result = self._reset(selected, root, plugin_manager, t0, plans)
+                with FileBatch(self.db, self.settings).initialization(recovery_point):
+                    result = self._reset(selected, root, plugin_manager, t0, plans)
                 if plans:
                     result["plugin_data_ids"] = list(plans)
                 result["recovery_point"] = recovery_point
@@ -386,6 +393,26 @@ class SystemInitService:
                             "OR key LIKE 'overdue_reminder_%' LIMIT 1").fetchone():
                 return True
         return any(p.is_file() for p in root.rglob("*") if p.name != ".gitkeep")
+
+    def _remove_unreferenced(self, conn, candidates):
+        """Preserve attachments used by surviving Markdown, including versions and trash."""
+        ids, paths = set(), set()
+        for table in ("records", "tasks", "problems", "projects", "knowledge_articles",
+                      "report_metadata", "record_versions"):
+            for row in conn.execute(f"SELECT file_path FROM {table}"):
+                meta, body = self.md.read_entity(row[0])
+                ids.update(ATT_URL.findall(body))
+                paths.update(ATT_PATH_REF.findall(body))
+                if isinstance(meta.get("attachments"), list):
+                    ids.update(str(a).strip() for a in meta["attachments"])
+        for aid, rel in candidates:
+            if aid in ids or rel in paths:
+                continue
+            target = self.md.resolve_rel(rel)
+            if target != self.md.root / rel or not target.is_relative_to(self.md.root / "attachments"):
+                raise AppError("E-4003", "附件清理路径异常", 409)
+            target.unlink(missing_ok=True)
+            conn.execute("DELETE FROM attachments WHERE id=?", (aid,))
 
     def _reset(self, selected, root, plugin_manager, t0, plans):
         sel_set = set(selected)
@@ -415,10 +442,18 @@ class SystemInitService:
         rec_ids_to_clean: list[str] = []
         know_ids_to_clean: list[str] = []
         rep_ids_to_clean: list[str] = []
-        att_files_to_unlink: list[str] = []
         deleted = {}
         report_files = []
         with self.db.transaction() as conn:
+            candidates = []
+            if sel_set & {"records", "trash"}:
+                # Capture ownership before ON DELETE SET NULL. Include unbound uploads
+                # even if there are no active records to remove.
+                candidates = conn.execute(
+                    "SELECT a.id, a.file_path FROM attachments a LEFT JOIN records r ON r.id=a.record_id "
+                    "WHERE (? AND (a.record_id IS NULL OR r.is_deleted=0)) OR (? AND r.is_deleted=1)",
+                    ("records" in sel_set, "trash" in sel_set),
+                ).fetchall()
             for kind in ("task", "problem", "project"):
                 table = kind + "s"
                 deleted[kind + "_id"] = {r["id"] for r in conn.execute(f"SELECT id, is_deleted FROM {table}")
@@ -444,25 +479,6 @@ class SystemInitService:
                 ]
                 removed_counts["records"] = len(rec_ids_to_clean)
                 if rec_ids_to_clean:
-                    att_rows = conn.execute(
-                        "SELECT id, file_path FROM attachments WHERE record_id IS NULL OR record_id IN ("
-                        + ",".join("?" for _ in rec_ids_to_clean)
-                        + ")" if len(rec_ids_to_clean) <= 500 else "SELECT id, file_path FROM attachments WHERE record_id IS NULL",
-                        rec_ids_to_clean if len(rec_ids_to_clean) <= 500 else [],
-                    ).fetchall()
-                    if len(rec_ids_to_clean) > 500:
-                        for i in range(0, len(rec_ids_to_clean), 500):
-                            ch = rec_ids_to_clean[i : i + 500]
-                            ph = ",".join("?" for _ in ch)
-                            att_rows.extend(
-                                conn.execute(
-                                    f"SELECT id, file_path FROM attachments WHERE record_id IN ({ph})",
-                                    ch,
-                                ).fetchall()
-                            )
-                    att_files_to_unlink.extend(r["file_path"] for r in att_rows)
-                    att_ids = [r["id"] for r in att_rows]
-                    _chunked_exec(conn, "DELETE FROM attachments WHERE id IN ({ph})", att_ids)
                     _chunked_exec(conn, "DELETE FROM record_tags WHERE record_id IN ({ph})", rec_ids_to_clean)
                     _chunked_exec(conn, "DELETE FROM record_relations WHERE record_id IN ({ph})", rec_ids_to_clean)
                     _chunked_exec(conn, "DELETE FROM records_fts WHERE id IN ({ph})", rec_ids_to_clean)
@@ -636,6 +652,13 @@ class SystemInitService:
                     + len(trash_prob_ids)
                     + len(trash_know_ids)
                 )
+                for kind, ids in (("record", trash_rec_ids), ("task", trash_task_ids),
+                                  ("project", trash_proj_ids), ("problem", trash_prob_ids),
+                                  ("knowledge", trash_know_ids)):
+                    _chunked_exec(conn, f"DELETE FROM share_links WHERE entity_type='{kind}' AND entity_id IN ({{ph}})", ids)
+                    for side in ("source", "target"):
+                        _chunked_exec(conn, f"DELETE FROM wikilinks WHERE {side}_type='{kind}' AND {side}_id IN ({{ph}})", ids)
+                    _chunked_exec(conn, f"DELETE FROM record_relations WHERE target_type='{kind}' AND target_id IN ({{ph}})", ids)
                 if trash_rec_ids:
                     _chunked_exec(conn, "DELETE FROM record_tags WHERE record_id IN ({ph})", trash_rec_ids)
                     _chunked_exec(conn, "DELETE FROM record_relations WHERE record_id IN ({ph})", trash_rec_ids)
@@ -645,14 +668,6 @@ class SystemInitService:
                         "DELETE FROM record_versions WHERE entity_type = 'record' AND record_id IN ({ph})",
                         trash_rec_ids,
                     )
-                    for i in range(0, len(trash_rec_ids), 500):
-                        ch = trash_rec_ids[i : i + 500]
-                        ph = ",".join("?" for _ in ch)
-                        for arow in conn.execute(
-                            f"SELECT file_path FROM attachments WHERE record_id IN ({ph})", ch
-                        ).fetchall():
-                            att_files_to_unlink.append(arow["file_path"])
-                    _chunked_exec(conn, "DELETE FROM attachments WHERE record_id IN ({ph})", trash_rec_ids)
                     rec_ids_to_clean.extend(trash_rec_ids)
                 _chunked_exec(conn, "DELETE FROM tasks_fts WHERE id IN ({ph})", trash_task_ids)
                 _chunked_exec(conn, "DELETE FROM milestones WHERE project_id IN ({ph})", trash_proj_ids)
@@ -716,54 +731,43 @@ class SystemInitService:
                     ).rowcount
                 )
 
-        # 2. Disk cleanup for selected directories
-        if "records" in sel_set:
-            _clear_dir_contents(root / "records", recreate=True)
-            _clear_dir_contents(root / "inbox", recreate=True)
+            # Files and plugin plans run before the SQLite commit. Any failure rolls
+            # back this transaction and keeps the journal for offline reconciliation.
+            if candidates:
+                self._remove_unreferenced(conn, candidates)
+            if "records" in sel_set:
+                _clear_dir_contents(root / "records", recreate=True)
+                _clear_dir_contents(root / "inbox", recreate=True)
+            _remove_version_dirs(versions_root, rec_ids_to_clean)
+
+            if "tasks" in sel_set:
+                _clear_dir_contents(root / "tasks", recreate=True)
+            if "projects" in sel_set:
+                _clear_dir_contents(root / "projects", recreate=True)
+            if "problems" in sel_set:
+                _clear_dir_contents(root / "problems", recreate=True)
+            if "knowledge" in sel_set:
+                _clear_dir_contents(root / "knowledge", recreate=True)
+                (root / "knowledge" / "memory").mkdir(parents=True, exist_ok=True)
+                (root / "knowledge" / "articles").mkdir(parents=True, exist_ok=True)
+                _remove_version_dirs(versions_root, know_ids_to_clean)
+            if "reports" in sel_set:
+                _clear_dir_contents(root / "reports", recreate=True)
             if "trash" in sel_set:
-                _clear_dir_contents(root / "attachments", recreate=True)
-            else:
-                for rel in att_files_to_unlink:
-                    p = root / rel
-                    if p.is_file():
-                        p.unlink(missing_ok=True)
-            _remove_version_dirs(versions_root, rec_ids_to_clean)
-        elif "trash" in sel_set:
-            for rel in att_files_to_unlink:
-                p = root / rel
-                if p.is_file():
-                    p.unlink(missing_ok=True)
-            _remove_version_dirs(versions_root, rec_ids_to_clean)
+                _clear_dir_contents(root / "trash", recreate=True)
+                _remove_version_dirs(versions_root, know_ids_to_clean)
 
-        if "tasks" in sel_set:
-            _clear_dir_contents(root / "tasks", recreate=True)
-        if "projects" in sel_set:
-            _clear_dir_contents(root / "projects", recreate=True)
-        if "problems" in sel_set:
-            _clear_dir_contents(root / "problems", recreate=True)
-        if "knowledge" in sel_set:
-            _clear_dir_contents(root / "knowledge", recreate=True)
-            (root / "knowledge" / "memory").mkdir(parents=True, exist_ok=True)
-            (root / "knowledge" / "articles").mkdir(parents=True, exist_ok=True)
-            _remove_version_dirs(versions_root, know_ids_to_clean)
-        if "reports" in sel_set:
-            _clear_dir_contents(root / "reports", recreate=True)
-        if "trash" in sel_set:
-            _clear_dir_contents(root / "trash", recreate=True)
-            _remove_version_dirs(versions_root, know_ids_to_clean)
-
-        for path in report_files:
-            path.unlink(missing_ok=True)
-        if rep_ids_to_clean:
-            _remove_version_dirs(versions_root, rep_ids_to_clean)
-        if any(deleted.values()):
-            with self.db.read_conn() as conn:
+            for path in report_files:
+                path.unlink(missing_ok=True)
+            if rep_ids_to_clean:
+                _remove_version_dirs(versions_root, rep_ids_to_clean)
+            if any(deleted.values()):
                 paths = [row[0] for table in ("records", "tasks", "problems", "knowledge_articles", "report_metadata")
                          for row in conn.execute(f"SELECT file_path FROM {table}")]
-            _strip_frontmatter_keys(self.md, paths, deleted)
+                _strip_frontmatter_keys(self.md, paths, deleted)
 
-        if plans:
-            removed_counts["plugins_data"] += sum(plan.apply() for plan in plans.values())
+            if plans:
+                removed_counts["plugins_data"] += sum(plan.apply() for plan in plans.values())
 
         if plugin_manager is not None and (plans or "plugins_config" in sel_set):
             plugin_manager.reset_runtime(data_ids=set(plans), reload_all="plugins_config" in sel_set)
@@ -787,7 +791,9 @@ class SystemInitService:
                 if fpath.is_file():
                     fpath.unlink(missing_ok=True)
 
-        integrity = IntegrityService(self.db, self.settings).check()
+        integrity = IntegrityService(self.db, self.settings).check_strict()
+        if not integrity["is_consistent"]:
+            raise AppError("E-5003", "初始化后的严格完整性核验失败", 503)
         duration_ms = int((time.monotonic() - t0) * 1000)
         logger.info(
             "Selective system initialization completed",

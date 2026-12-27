@@ -60,25 +60,61 @@ class BackupService:
     def export_zip(self) -> tuple[str, bytes]:
         """Compatibility API for callers that explicitly need a bytes object."""
         buf = io.BytesIO()
-        filename = self.write_zip(buf)
+        filename = self.write_verified_zip(buf)
         return filename, buf.getvalue()
+
+    def write_verified_zip(self, buf: BinaryIO) -> str:
+        name = self.write_zip(buf)
+        buf.flush()
+        self._check_content(buf)
+        return name
 
     def write_zip(self, buf: BinaryIO) -> str:
         with self.db.maintenance_gate.writer_guard("backup.export_zip"):
             root = self.settings.root_path
             ensure_worklog_dirs(root)
-            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for p in sorted(root.rglob("*")):
-                    if not p.is_file():
-                        continue
-                    if ".tmp" in p.name or ".sync" in p.parts:
-                        continue
-                    rel = p.relative_to(root).as_posix()
-                    zf.write(p, arcname=rel)
+            from app.services.import_tx_service import EMPTY_CONTENT, EMPTY_SNAPSHOT
+            from app.utils.safe_archive import ZipPolicy
+
+            policy = ZipPolicy.for_worklog()
+            members = {}
+            for path in sorted(root.rglob("*")):
+                if path.is_symlink():
+                    raise AppError("E-4003", "内容快照不支持符号链接", 409)
+                if not path.is_file() or ".tmp" in path.name or ".sync" in path.parts or path.name == ".DS_Store":
+                    continue
+                rel = path.relative_to(root).as_posix()
+                if rel == EMPTY_SNAPSHOT or rel.startswith("worklog/"):
+                    raise AppError("E-4009", "内容路径与归档保留名称冲突", 409)
+                members[rel] = path
+            # Only re-encode when needed. Bounding every member also bounds the global ratio.
+            store = set()
+            for _ in range(2):
+                buf.seek(0)
+                buf.truncate()
+                with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    if not members:
+                        zf.writestr(EMPTY_SNAPSHOT, EMPTY_CONTENT)
+                    for rel, path in members.items():
+                        zf.write(path, rel, compress_type=zipfile.ZIP_STORED if rel in store else None)
+                    store = {i.filename for i in zf.infolist()
+                             if i.file_size > policy.max_compression_ratio * max(i.compress_size, 1)}
+                if not store:
+                    break
             ts_name = now_dt(self.settings.tz).strftime("%Y%m%d-%H%M%S")
             filename = f"worklog-backup-{ts_name}.zip"
             logger.info("Backup ZIP exported", extra={"data": {"filename": filename}})
             return filename
+
+    @staticmethod
+    def _check_content(stream):
+        from app.services.import_tx_service import ImportTxService
+
+        with tempfile.TemporaryDirectory(prefix="dwr-content-") as scratch:
+            root = Path(scratch)
+            entries, _ = ImportTxService.stage_content(stream, root / "raw", root / "normalized")
+        stream.seek(0)
+        return bool(entries)
 
     def import_zip(
         self,
@@ -640,6 +676,14 @@ class BackupService:
         archives = self.list_local_backups()
         if protect is not None and not any(row["filename"] == protect for row in archives[:keep_count]):
             raise AppError("E-4009", "新快照不在留存范围，请核对系统时间和备份目录", status_code=409)
+        if protect is not None:
+            with self.open_local_backup(protect) as stream:
+                has_content = self._check_content(stream)
+            if not has_content:
+                for item in archives[keep_count:]:
+                    with self.open_local_backup(item["filename"]) as old:
+                        if self._check_content(old):
+                            raise AppError("E-4009", "空快照不能轮换有内容的旧包", 409)
         removed: list[str] = []
         for item in archives[keep_count:]:
             target = self._validate_archive_name(item["filename"])
@@ -652,10 +696,18 @@ class BackupService:
 
     def create_local_backup(self, max_keep: int | None = None) -> dict[str, Any]:
         """Export current worklog to a local ZIP archive and apply retention pruning."""
-        return self._create_archive(max_keep)
+        from app.services.sync_service import SyncService
+
+        with _LOCAL_BACKUP_LOCK, SyncService(self.db, self.settings)._sync_lock("backup.manual"):
+            return self._create_archive(max_keep)
 
     def _create_archive(self, max_keep: int | None, scheduled_day: str | None = None) -> dict[str, Any]:
         with self.db.maintenance_gate.writer_guard("backup.create_local_backup"), _LOCAL_BACKUP_LOCK:
+            effective_keep = max_keep if max_keep is not None else self.get_backup_schedule(
+                for_execution=True
+            )["auto_backup_keep"]
+            if type(effective_keep) is not int or not 1 <= effective_keep <= 90:
+                raise AppError("E-4009", "备份保留份数无效，已停止轮换", 409)
             # Publish only a complete, synced ZIP. A competing writer cannot replace it.
             folder = self._backups_dir()
             if folder.is_symlink():
@@ -663,8 +715,7 @@ class BackupService:
             temp = tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False)
             try:
                 with temp:
-                    self.write_zip(temp)
-                    temp.flush()
+                    self.write_verified_zip(temp)
                     os.fsync(temp.fileno())
                 if scheduled_day:
                     with open(temp.name, "rb") as stream:
@@ -688,10 +739,7 @@ class BackupService:
             finally:
                 Path(temp.name).unlink(missing_ok=True)
             fsync_dir(target.parent)
-            effective_keep = (
-                max_keep if max_keep is not None else self.get_backup_schedule()["auto_backup_keep"]
-            )
-            pruned = self.prune_local_backups(effective_keep, protect=target.name if scheduled_day else None)
+            pruned = self.prune_local_backups(effective_keep, protect=target.name)
             st = target.stat()
             created_at = datetime.fromtimestamp(st.st_mtime, get_tz(self.settings.tz)).isoformat(
                 timespec="seconds"
@@ -762,7 +810,7 @@ class BackupService:
         """Return persisted automatic backup schedule configuration."""
         with self.db.read_conn() as conn:
             cfg = NotificationRepo.get_config_map(conn, _BACKUP_SCHEDULE_KEYS)
-        if for_execution and cfg.get("auto_backup_enabled", "false").lower() == "true":
+        if for_execution:
             if not re.fullmatch(r"[1-9]|[1-8][0-9]|90", cfg.get("auto_backup_keep", "7")):
                 raise AppError("E-4009", "自动备份保留份数无效，已暂停轮换", status_code=409)
         try:

@@ -2847,8 +2847,11 @@ export async function renderSettings(container, { query } = {}) {
           if (chosen.some(key => ["plugins_data", "plugins_config", "custom_plugins", "system_prefs"].includes(key))) {
             await loadActivePlugins();
           }
-          const consistent = res?.integrity?.is_consistent ? "数据一致性正常" : "请检查完整性";
-          showToast(`已完成 ${chosen.length} 项资源初始化（${consistent}）`, "success");
+          if (!res?.integrity?.is_consistent) {
+            showToast("初始化后未通过完整性核验，请停止写入并检查恢复状态", "error");
+            return;
+          }
+          showToast(`已完成 ${chosen.length} 项资源初始化（数据一致性正常）`, "success");
           if (container.isConnected) {
             renderSettings(container);
           }

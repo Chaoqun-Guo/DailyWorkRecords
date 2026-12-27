@@ -118,12 +118,47 @@ class FileBatch:
         conn.execute("INSERT OR REPLACE INTO app_config(key,value,updated_at) VALUES (?,?,?)",
                      (KEY, self.tx, now_iso(self.settings.tz)))
 
+    def _freeze_initialization(self, journal):
+        self.db.maintenance_gate.freeze()
+        lock = self.settings.data_path / "import_tx/RECOVERY_REQUIRED.lock"
+        if not os.path.lexists(lock):
+            atomic_write_json(lock, {
+                "operation": "system.initialize", "state": "FAILED_NEEDS_MANUAL_RECOVERY",
+                "snapshot_filename": journal.get("snapshot_filename"),
+                "reason": "初始化未完成，请保留现场和加密恢复点并在隔离环境核对",
+            })
+
+    @contextmanager
+    def initialization(self, snapshot):
+        """L0-M, import and sync locks held. sync.sh also honors this durable barrier."""
+        if os.path.lexists(self.marker):
+            raise AppError("E-5003", "有未完成的文件操作，禁止初始化", 503)
+        journal = {"operation": "system.initialize", "tx": self.tx, "snapshot_filename": snapshot}
+        try:
+            atomic_write_json(self.marker, journal)
+            yield
+            if json.loads(read(self.marker)) != journal:
+                raise ValueError("initialization journal changed")
+            self.marker.unlink()
+            fsync_dir(self.marker.parent)
+        except BaseException as exc:
+            # An uncertain outcome must survive both a process restart and the next sync tick.
+            self._freeze_initialization(journal)
+            if not os.path.lexists(self.marker):
+                atomic_write_json(self.marker, journal)
+            if not isinstance(exc, Exception):
+                raise
+            raise AppError("E-5003", "初始化未完成，写入已冻结。请保留现场与恢复点，切勿重复执行", 503) from exc
+
     def recover(self):
         try:
             raw = read(self.marker)
             if raw is None:
                 return
             journal = json.loads(raw)
+            if journal.get("operation") == "system.initialize":
+                self._freeze_initialization(journal)
+                raise ValueError("interrupted initialization")
             digest = journal.pop("digest")
             if digest != sha(json.dumps(journal).encode()):
                 raise ValueError("damaged journal")

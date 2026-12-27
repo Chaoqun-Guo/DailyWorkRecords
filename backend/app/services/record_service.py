@@ -238,12 +238,17 @@ class RecordService:
             return self._update_record(batch, record_id, req)
 
     def _update_record(self, batch, record_id, req):
-        with self.db.read_conn() as conn:
-            existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
-            if not existing:
-                raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
-            old_tags = TagRepo.get_record_tag_names(conn, record_id)
-            old_att_ids = [a["id"] for a in AttachmentRepo.list_by_record(conn, record_id)]
+        with batch.transaction() as conn:
+            updated_row = self._stage_update(batch, conn, record_id, req)
+        logger.info("Record updated", extra={"data": {"record_id": record_id}})
+        return self._enrich_record(updated_row, include_content=True)
+
+    def _stage_update(self, batch, conn, record_id, req):
+        existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
+        if not existing:
+            raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
+        old_tags = TagRepo.get_record_tag_names(conn, record_id)
+        old_att_ids = [a["id"] for a in AttachmentRepo.list_by_record(conn, record_id)]
 
         old_fm, old_body = self.md.read_entity(existing["file_path"])
         ts = now_iso(self.settings.tz)
@@ -282,33 +287,31 @@ class RecordService:
         new_fm = self._build_frontmatter(updated_row, new_tags, new_atts)
         batch.entity(new_file_path, {**old_fm, **new_fm}, new_body)
 
-        with batch.transaction() as conn:
-            if content_changed:
-                ver_num = RecordRepo.next_version_number(conn, "record", record_id)
-                snap_path = f"versions/{record_id}/v{ver_num}.md"
-                batch.entity(snap_path, old_fm, old_body)
-                RecordRepo.add_version(
-                    conn,
-                    "record",
-                    record_id,
-                    ver_num,
-                    snap_path,
-                    "更新前快照",
-                    "manual-edited",
-                    ts,
-                )
-            validate_links(conn, updated_row, existing)
-            RecordRepo.update(conn, record_id, updated_row)
-            synced_tags = TagRepo.sync_record_tags(conn, record_id, new_tags, ts)
-            for removed in set(old_att_ids) - set(new_atts):
-                conn.execute("UPDATE attachments SET record_id=NULL WHERE id=? AND record_id=?",
-                             (removed, record_id))
-            AttachmentRepo.bind_to_record(conn, new_atts, record_id)
-            WikilinkRepo.sync_links(conn, "record", record_id, new_body, ts)
-            RecordRepo.sync_fts(conn, record_id, new_title, new_body, synced_tags)
+        if content_changed:
+            ver_num = RecordRepo.next_version_number(conn, "record", record_id)
+            snap_path = f"versions/{record_id}/v{ver_num}.md"
+            batch.entity(snap_path, old_fm, old_body)
+            RecordRepo.add_version(
+                conn,
+                "record",
+                record_id,
+                ver_num,
+                snap_path,
+                "更新前快照",
+                "manual-edited",
+                ts,
+            )
+        validate_links(conn, updated_row, existing)
+        RecordRepo.update(conn, record_id, updated_row)
+        synced_tags = TagRepo.sync_record_tags(conn, record_id, new_tags, ts)
+        for removed in set(old_att_ids) - set(new_atts):
+            conn.execute("UPDATE attachments SET record_id=NULL WHERE id=? AND record_id=?",
+                         (removed, record_id))
+        AttachmentRepo.bind_to_record(conn, new_atts, record_id)
+        WikilinkRepo.sync_links(conn, "record", record_id, new_body, ts)
+        RecordRepo.sync_fts(conn, record_id, new_title, new_body, synced_tags)
 
-        logger.info("Record updated", extra={"data": {"record_id": record_id}})
-        return self._enrich_record(updated_row, include_content=True)
+        return updated_row
 
     def add_manual_link(
         self,
@@ -428,20 +431,18 @@ class RecordService:
             return self._update_record(batch, record_id, RecordUpdate(**fields, status="organized"))
 
     def soft_delete(self, record_id: str) -> None:
-        with mutation(self, "record.soft_delete") as batch:
-            return self._soft_delete(batch, record_id)
+        with mutation(self, "record.soft_delete") as batch, batch.transaction() as conn:
+            self._stage_delete(batch, conn, record_id)
+        logger.info("Record moved to trash", extra={"data": {"record_id": record_id}})
 
-    def _soft_delete(self, batch, record_id):
-        with self.db.read_conn() as conn:
-            existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
+    def _stage_delete(self, batch, conn, record_id):
+        existing = RecordRepo.get_by_id(conn, record_id, include_deleted=False)
         if not existing:
             raise AppError("E-2001", "工作记录不存在", status_code=404, detail=record_id)
 
         ts = now_iso(self.settings.tz)
         trash_path = batch.move_to_trash(existing["file_path"], "records", record_id)
-        with batch.transaction() as conn:
-            RecordRepo.mark_deleted(conn, record_id, ts, trash_path)
-        logger.info("Record moved to trash", extra={"data": {"record_id": record_id}})
+        RecordRepo.mark_deleted(conn, record_id, ts, trash_path)
 
     def restore_record(self, record_id: str) -> dict[str, Any]:
         from app.services.trash_service import TrashService
@@ -510,33 +511,30 @@ class RecordService:
         )
 
     def batch_action(self, req: RecordBatchRequest) -> dict[str, Any]:
-        affected = 0
-        for rec_id in req.ids:
-            if req.action == "assign_project":
-                self.update_record(
-                    rec_id, RecordUpdate(project_id=req.payload.get("project_id"))
-                )
-                affected += 1
-            elif req.action == "add_tags":
-                add_tags = req.payload.get("tags") or []
-                with self.db.read_conn() as conn:
-                    existing_tags = TagRepo.get_record_tag_names(conn, rec_id)
-                merged = list(dict.fromkeys([*existing_tags, *add_tags]))
-                self.update_record(rec_id, RecordUpdate(tags=merged))
-                affected += 1
-            elif req.action == "organize":
-                self.update_record(
-                    rec_id,
-                    RecordUpdate(
-                        project_id=req.payload.get("project_id"),
-                        status="organized",
-                    ),
-                )
-                affected += 1
-            elif req.action == "delete":
-                self.soft_delete(rec_id)
-                affected += 1
-            elif req.action == "restore":
-                self.restore_record(rec_id)
-                affected += 1
-        return {"affected": affected}
+        from app.services.trash_service import TrashService
+
+        if len(set(req.ids)) != len(req.ids):
+            raise AppError("E-3001", "批量记录不能重复", 422)
+        project = req.payload.get("project_id")
+        tags = req.payload.get("tags", [])
+        if ((project is not None and not isinstance(project, str))
+                or not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
+            raise AppError("E-3001", "请核对批量操作的项目和标签", 422)
+        trash = TrashService(self.db, self.settings)
+        with mutation(self, "record.batch") as batch, batch.transaction() as conn:
+            for rid in req.ids:
+                if req.action == "delete":
+                    self._stage_delete(batch, conn, rid)
+                elif req.action == "restore":
+                    trash.stage_restore(batch, conn, "record", rid)
+                else:
+                    update = RecordUpdate()
+                    if req.action in ("assign_project", "organize"):
+                        update.project_id = project
+                    if req.action == "organize":
+                        update.status = "organized"
+                    if tags and req.action in ("add_tags", "organize"):
+                        current = TagRepo.get_record_tag_names(conn, rid)
+                        update.tags = list(dict.fromkeys([*current, *tags]))
+                    self._stage_update(batch, conn, rid, update)
+        return {"affected": len(req.ids)}
