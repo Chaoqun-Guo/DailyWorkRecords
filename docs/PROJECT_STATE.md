@@ -2,7 +2,9 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json)、[T-032](evidence/T-032.json)、[T-027](evidence/T-027.json)、[T-033](evidence/T-033.json)、[T-035](evidence/T-035.json)、[T-036](evidence/T-036.json) 和 [T-026](evidence/T-026.json)。2026-12-27（北京时间）主分支从 1b857a7 快进并推送到 206770f，应用代码 2bd204e，未另发标签。18:09:57 创建加密恢复点，切换前后验真通过，旧包保留。18:10:12 至 18:10:19 仅重建 backend 至健康，容器 cdaf071e0d55，镜像 t026-90393c2d（0378768e179b），未迁库。316 个运行文件匹配，鉴权、严格完整性、38 个插件加载、计划接口和回环设置页正常。跨首轮调度窗口复核，现用每日计划保持关闭，配置和 ZIP 清单摘要未变。实际补跑及旧包轮换仅在隔离副本验证。回退另需授权，保留 t036-c073123c（6a9e0bc827c5）及未变的插件。前次部署见 Git 1b857a7，数据边界见 D03、D06、D13。
+本机运行 v2.2.0 加后续修复，应用提交 9a3e578，包括 [T-037](evidence/T-037.json)、[T-038](evidence/T-038.json)、[T-039](evidence/T-039.json)。2026-12-28（北京时间）main 从 6c49a23 快进并推送到 3f1e82a，未另发标签。05:16:47 新建加密恢复点，旧包保留，切换前后验真和密文摘要比对通过。05:17:27 至 05:17:34 仅重建 backend 至健康，容器 8b526dd688a2，镜像 t039-f3c96bd0（48d595fec0b3）。保留上一版 t026-90393c2d（0378768e179b）及未变的直挂插件，回退另需授权。前次部署见 Git 6c49a23。
+
+运行文件 316 个一致，单 Worker，健康、鉴权、严格一致性、38 个插件、初始化预览和记录查询通过。宿主回环首页与两项页面脚本返回 200，脚本与提交一致。首轮调度窗口有一次维护门空闲组合断言未通过，具体字段未记录，随后连续五次无锁、无事务且写入计数为零，整组复验通过。每日计划保持关闭，配置与内容 ZIP 清单摘要未变。未迁库、初始化或导入现用数据。写入和失败场景限隔离副本。升级后刷新网页，见 D10、D13、D14。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -48,8 +50,8 @@
 |T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|CLOSED|NOT_REVIEWED|DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|T-034.json|回退旧版应避免写回转化来源|本项停止，等待新授权|release|
 |T-035|R-03|ENHANCEMENT|P2|历史任务显示所有已完成项，覆盖提前完成和无截止日|任务查询、历史视图与部署|两条查询入口默认按完成时间倒序，筛选分页、重新打开和看板列表兼容，验证后交付|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/task_repo.py|tests/test_tasks.py|T-035.json|历史和活跃任务允许重叠|本项停止，等待新授权|release|
 |T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-036.json|跨页操作可能过期|本项停止，等待新授权|release|
-|T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|T-037.json|内容包不替代系统包|本项停止，等待新授权|release|
-|T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|T-038.json|冻结后需人工核验|本项停止，等待新授权|release|
-|T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|T-039.json|旧页面可能仍分次请求，超时先回读|本项停止，等待新授权|release|
+|T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|T-037.json|内容包不替代系统包|本项停止，等待新授权|release|
+|T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|T-038.json|冻结后需人工核验|本项停止，等待新授权|release|
+|T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|T-039.json|旧页面可能仍分次请求，超时先回读|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
