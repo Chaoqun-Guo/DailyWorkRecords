@@ -2,7 +2,7 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json)、[T-032](evidence/T-032.json)、[T-027](evidence/T-027.json)、[T-033](evidence/T-033.json) 和 [T-035](evidence/T-035.json)。2026-12-27（北京时间）主分支从 16582b0 快进并推送到 e1f3d48，应用代码 27173a5，未另发标签。06:57:30 创建加密恢复点，切换前后验真通过，旧包保留。06:57:41 至 06:57:47 仅重建 backend 至健康，容器 673710a0ccbb，镜像 t035-348d1064（c3a3ee460d17），未迁库。316 个运行文件匹配，鉴权、严格完整性、38 个插件加载、回环访问正常。两条历史查询首屏顺序一致，总数均与已完成任务一致。回退另需授权，保留 t033-a9a3d1c（21cf632fc066）及未变的插件。前次[交付 T-034](evidence/T-034.json)见 Git 16582b0，数据边界见 D03、D06。
+本机运行 v2.2.0 加 [T-030](evidence/T-030.json)、[T-031](evidence/T-031.json)、[T-032](evidence/T-032.json)、[T-027](evidence/T-027.json)、[T-033](evidence/T-033.json)、[T-035](evidence/T-035.json) 和 [T-036](evidence/T-036.json)。2026-12-27（北京时间）主分支从 3a1a90b 快进并推送到 3ed70a8，应用代码 15b2a89，未另发标签。13:17:52 创建加密恢复点，切换前后验真通过，旧包保留。13:18:03 至 13:18:10 仅重建 backend 至健康，容器 70fc7e006d8b，镜像 t036-c073123c（6a9e0bc827c5），未迁库。316 个运行文件匹配，鉴权、严格完整性、38 个插件加载、里程碑路由与回环页面文件正常。现用项目列表为空，状态联动及写入在隔离副本验证。回退另需授权，保留 t035-348d1064（c3a3ee460d17）及未变的插件。前次部署见 Git 3a1a90b，数据边界见 D03、D06。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -47,6 +47,6 @@
 |T-033|R-02|FEATURE|P1|收件箱转为任务、问题或知识，保留原记录、可追溯并避免重复|记录与目标服务、FileBatch、记录页面|三类转化与原记录双向回读，防重、并发和失败回滚，浏览器操作通过|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_records.py|T-033.json|旧版写回或手改文件头可能丢失来源|本项停止，等待新授权|release|
 |T-034|R-08|RELEASE|P1|交付 T-033，固化后续交付偏好，清理已合入的 T027、T032 工作树|候选镜像、加密备份、GitHub main|离线及隔离镜像验证、合并推送、验真恢复点、部署回读和安全清理|CLOSED|NOT_REVIEWED|DEPLOYED|docs/OPERATIONS.md|tests/test_records.py|T-034.json|回退旧版应避免写回转化来源|本项停止，等待新授权|release|
 |T-035|R-03|ENHANCEMENT|P2|历史任务显示所有已完成项，覆盖提前完成和无截止日|任务查询、历史视图与部署|两条查询入口默认按完成时间倒序，筛选分页、重新打开和看板列表兼容，验证后交付|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/task_repo.py|tests/test_tasks.py|T-035.json|历史和活跃任务允许重叠|本项停止，等待新授权|release|
-|T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-036.json|跨页操作可能过期|本项停止，等待新授权|release|
+|T-036|R-03|ENHANCEMENT|P2|里程碑显示关联任务当前状态，差异时可手动对齐|项目详情、来源任务、里程碑事务与发布|显示实时状态，手动单向对齐可回读，重开不自动改，过期和失效来源无写入|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_projects.py|T-036.json|跨页操作可能过期|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
