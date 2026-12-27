@@ -1,0 +1,93 @@
+{
+  "task": "T-026",
+  "requirement": "R-07",
+  "criterion": "当天到点后仅成功一次，不跨天追补，失败可重试，轮换及加密包边界不变",
+  "implementation": "backend/app/services/backup_service.py",
+  "test": "tests/test_subproject_d.py",
+  "run": {
+    "task": "T-026",
+    "time": "2026-12-27T13:30:47+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-026"
+    ],
+    "contract": "94033cab341fdf2a863433f40fce1216b36c9636b72d209b784685cdf938b83b",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-026",
+    "fingerprint": "8227634256e0dec25aecdf5c861401f663d8c0b40f4ebd9ab5ba11db9ec75a48",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "479 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "2bd204e64d983e91e32582469b3e2462fedf8427",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/DECISIONS.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "轮换和补跑只在临时库测试，隔离 rclone、模型替身。未修改现用备份计划，也未手动触发真实轮换。无异地恢复结论。",
+  "review": "旧测试明确要求 03:31 不触发，按 D13 保留 03:29 不触发及 03:30 准点断言，新增 03:31 补跑和后续去重。复核发布后中断、并发、留存和恢复，配置及旧 ZIP 保持兼容。",
+  "gates": {
+    "G01": "PASS R-07/F-100/D13。用户确认同日到点后补一次，沿用手动和自动 ZIP 共同保留数。原 T-026 其他项已拆分至 T-033、T-035、T-036。",
+    "G02": "PASS 现有调度循环直接执行到点判定和真实快照，不依赖新服务。计划时间前、禁用和当天成功后均跳过。",
+    "G03": "PASS 复用 BackupService、app_config、插件锁、工作区同步锁和维护门控。不修改库版本及加密包。",
+    "G04": "PASS 设置保存时间与留存数，回读禁用状态，页面说明过点后启用的行为和删除边界，API 契约不变。",
+    "G05": "PASS tests/business.html 真实浏览器保存回读。禁网服务另启用错过的计划，跨两轮核对自动归档、下载、记录和留存。",
+    "G06": "PASS 中断后用新连接复核已发布 ZIP 摘要并补记日期。交替启动 T-036、T-026、旧版、新版核对日期和下载摘要。",
+    "G07": "PASS 覆盖磁盘失败、硬链接失败、日期提交失败、摘要不符、无效留存值、未来文件时间、跨日和时区。",
+    "G08": "PASS 先刷盘并登记待发布文件，硬链接成功再轮换。初始化清除待确认配置。隔离库严格一致性和加密包验证通过。",
+    "G09": "PASS 计划与归档沿用认证及路径保护。保留原轮换策略，异常摘要或新包将被轮换时拒绝。真实环境计划未开启。",
+    "G10": "PASS 单 Worker 内计划、手动归档与自动触发串行，两个实例并发调度只有一次成功。同步锁占用或插件升级推迟写入。",
+    "G11": "PASS 479 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 候选 Linux 服务 11 项通过，另测两份手动 ZIP 仅淘汰最旧一份，第二轮不再创建，加密系统包列表不变。",
+    "G13": "PASS 完整离线回归、构建上下文、独立 WebDAV、插件互斥、初始化、下载恢复及回退兼容均通过。",
+    "G14": "PASS 独立逆查故障点，保护新包不被错误时间下的轮换删除，补未发布、配置损坏与时钟异常断言。无未解决阻断。",
+    "G15": "PASS 需求、决策、使用手册、架构、开发与插件 SDK、运维说明均同步更新，trace 通过。",
+    "G16": "PASS 回执绑定代码、环境、任务、标准和提交。定向失败与复测、镜像及额外闭环见 checks。",
+    "G17": "PASS 核对暂存路径与敏感项。基线 1b857a7、回退镜像 t036-c073123c 与不变的插件。",
+    "G18": "PASS 技术验收仅覆盖隔离候选。现用环境预检无损，部署后读回结果见 PROJECT_STATE。"
+  },
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_subproject_d.py::test_backup_schedule_persistence_and_idempotent_runner tests/test_subproject_d.py::test_backup_catchup_retry_and_rotation tests/test_subproject_d.py::test_backup_reconciles_published_zip",
+      "result": "改前 3 失败，改后 3 通过。包含错过分钟、并发与发布中断",
+      "exits": [
+        1,
+        0
+      ]
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_subproject_d.py::test_backup_schedule_persistence_and_idempotent_runner tests/test_subproject_d.py::test_backup_catchup_retry_and_rotation tests/test_subproject_d.py::test_backup_reconciles_published_zip tests/test_subproject_d.py::test_backup_unpublished_intent_and_retention_guards tests/test_subproject_d.py::test_backup_archives_create_list_retention_and_validation tests/test_subproject_d.py::test_backup_archive_download_restore_and_delete tests/test_zip_import_tx_and_recovery.py::test_archive_stream_closes_on_disconnect_and_failed_snapshot tests/test_plugin_zip_tx.py::test_concurrent_install_and_backups tests/test_system_init.py::test_full_selective_init_clears_plugins_backups_integrations_and_keeps_auth tests/test_business_loops.py::test_business_browser tests/test_frontend_smoke.py",
+      "result": "17 通过 0 跳过，含真实无头 Chrome 与临时 SQLite",
+      "exit": 0
+    },
+    {
+      "command": "make context webdav",
+      "result": "构建过滤、禁网 rclone 协议、合并与锁竞争验证通过",
+      "exit": 0
+    },
+    {
+      "command": "docker build --network=none --pull=false -f docker/sync.Dockerfile . 及 docker build --network=none --pull=false -t dailyworkrecords-backend:t026-90393c2d -f Dockerfile.T026 .",
+      "result": "quality.copy_workspace 隔离目录，FROM dailyworkrecords-backend:t036-c073123c，复制 backend/app、frontend、plugins，依赖未变，pip check 与 316 个文件摘要通过，sha256:0378768e179b66ba3974726ace063651b883da9e2a5700bf49525bae81817a56",
+      "exit": 0
+    },
+    {
+      "command": "docker exec <isolated> python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "result": "2026-12-27 13:31 +08:00，Linux arm64 Python 3.11，11 通过。另用 httpx 启用 00:00 计划，验证实际延迟补跑、ZIP 内容及下一轮去重和加密包验真",
+      "exit": 0
+    },
+    {
+      "command": "docker run --rm --network=none --read-only <image> python -B - <step>",
+      "result": "同一隔离库四次启动，旧版错过一分钟不执行，新版补跑一次。回退和再次升级后同日不重复，下载摘要、完整性和旧系统包复验通过",
+      "exit": 0
+    }
+  ]
+}
