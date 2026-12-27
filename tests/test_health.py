@@ -12,3 +12,22 @@ def test_health_endpoint_ok(client: TestClient):
     assert data["fts5"] == "ok"
     assert data["worklog_writable"] is True
     assert data["timezone"] == "Asia/Shanghai"
+
+
+def test_probe_does_not_recreate_workspace_children(isolated_env):
+    from app.main import create_app
+
+    root = isolated_env["worklog"]
+    assert not any(root.iterdir())
+    with TestClient(create_app()) as current:
+        tasks = root / "tasks"
+        assert tasks.is_dir()
+        tasks.rmdir()
+        initial = set(root.rglob("*"))
+        assert current.get("/api/v1/system/health").status_code == 200
+        assert set(root.rglob("*")) == initial
+        assert not tasks.exists()
+    with TestClient(create_app()) as restarted:
+        assert tasks.is_dir()
+        assert restarted.get("/api/v1/system/health").is_success
+        assert not list(root.glob(".health.tmp.*"))

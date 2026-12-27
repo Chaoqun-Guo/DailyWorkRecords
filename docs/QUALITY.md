@@ -13,7 +13,7 @@
 |make consistency|跨资源、附件、连接、ZIP、加密备份、插件事务和混合恢复|
 |make collect / make test / make offline|收集全部 / 执行离线 / 收集并执行离线。单项用 Python 入口追加 test tests/test_auth.py 等|
 |make compose / make release-check|临时配置静默解析 / trace、隔离、依赖、静态、Compose、收集与完整离线回归|
-|make context / make webdav|单独执行本机合成 BuildKit 过滤 / 无宿主挂载的 rclone 隔离协议与合并，见运维手册|
+|make context / make webdav|单独执行本机合成 BuildKit 过滤 / 无宿主挂载的 rclone 隔离协议、合并及本机加密传输恢复。另跑这两个门禁，异地验收独立取证，见运维手册|
 
 禁止在源树直接 pytest。门禁只复制允许的工程输入，拒绝路径重叠、链接和敏感路径。临时 HOME、TMPDIR、.env、插件、Markdown、SQLite、附件及测试密钥独立，关闭同步，不继承服务配置。Python sitecustomize 阻止出站 IP 连接和外部解析，浏览器使用独立配置及本机随机端口。此保护不覆盖任意原生程序或子进程，新增外联须使用替身或禁网容器。实机 system/e2e 明确 NOT_RUN。通过只覆盖实际选择范围。空套件、非零、跳过、预期失败均不得充当验证通过。类型、性能、安全、故障注入等按风险追加并记证据。
 
