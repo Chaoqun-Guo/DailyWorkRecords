@@ -10,6 +10,7 @@ from app.auth import require_auth
 from app.database import Database, get_db
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.project import (
+    MilestoneAlignment,
     MilestoneCreate,
     MilestoneUpdate,
     ProjectCreate,
@@ -27,7 +28,7 @@ router = APIRouter(
 
 
 def _svc(request: Request, db: Database) -> ProjectService:
-    return ProjectService(db, request.app.state.settings)
+    return ProjectService(db, request.app.state.settings, allow_task_alignment=True)
 
 
 @router.post("", status_code=201)
@@ -100,6 +101,25 @@ def get_project_timeline(
 ) -> dict[str, Any]:
     items = _svc(request, db).get_timeline(project_id)
     return ok_response({"items": items, "total": len(items)})
+
+
+@router.get("/{project_id}/milestones")
+def list_milestones(
+    project_id: str, request: Request, db: Database = Depends(get_db)
+) -> dict[str, Any]:
+    items = _svc(request, db).list_milestones(project_id)
+    return ok_response({"items": items, "total": len(items)})
+
+
+@router.post("/{project_id}/milestones/{milestone_id}/align-task")
+def align_milestone(
+    project_id: str,
+    milestone_id: str,
+    body: MilestoneAlignment,
+    request: Request,
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).update_milestone(project_id, milestone_id, body))
 
 
 @router.post("/{project_id}/milestones", status_code=201)

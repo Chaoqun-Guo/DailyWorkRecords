@@ -95,11 +95,25 @@ class ProjectRepo:
         return results
 
     @staticmethod
-    def list_milestones(conn: sqlite3.Connection, project_id: str) -> list[dict[str, Any]]:
-        rows = conn.execute(
-            "SELECT * FROM milestones WHERE project_id = ? ORDER BY COALESCE(target_date, '9999-99-99') ASC, created_at ASC",
-            (project_id,),
-        ).fetchall()
+    def list_milestones(
+        conn: sqlite3.Connection, project_id: str, *, milestone_id: str | None = None, with_tasks: bool = False
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT m.* FROM milestones m"
+        if with_tasks:
+            sql = """
+                SELECT m.*, t.status AS task_status
+                FROM milestones m
+                LEFT JOIN tasks t ON m.source_type IN ('task', 'timeline')
+                    AND t.id = m.source_id AND t.is_deleted = 0
+                    AND (t.project_id IS NULL OR t.project_id = m.project_id)
+            """
+        sql += " WHERE m.project_id = ?"
+        params = [project_id]
+        if milestone_id is not None:
+            sql += " AND m.id = ?"
+            params.append(milestone_id)
+        sql += " ORDER BY COALESCE(m.target_date, '9999-99-99') ASC, m.created_at ASC"
+        rows = conn.execute(sql, params).fetchall()
         results: list[dict[str, Any]] = []
         for r in rows:
             d = dict(r)

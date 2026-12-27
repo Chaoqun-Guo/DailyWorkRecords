@@ -3,6 +3,8 @@
 from typing import Literal
 from pydantic import BaseModel, Field
 
+from app.schemas.task import TaskStatus
+
 ProjectStatus = Literal["active", "paused", "completed", "archived"]
 MilestoneStatus = Literal["pending", "completed", "missed"]
 
@@ -37,6 +39,11 @@ class MilestoneCreate(BaseModel):
 
 class ProjectKnowledgeLinkCreate(BaseModel):
     article_id: str = Field(..., min_length=1)
+
+
+class MilestoneAlignment(BaseModel):
+    task_status: TaskStatus
+    milestone_status: MilestoneStatus
 
 
 class MilestoneUpdate(BaseModel):

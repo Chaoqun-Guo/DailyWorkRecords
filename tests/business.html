@@ -192,6 +192,49 @@ try {
   await renderProjects(main, {param:project_id});
   $('[data-phtab="summary"]').click();
   await until(() => $("#proj-sum-history")?.textContent.includes("Persisted body"), "reload summary");
+  step = "manual milestone alignment";
+  {
+    const path = "/projects/" + project_id + "/milestones";
+    const ms = await api.post(path, {source_type:"task", source_id:task.id});
+    const change = status => api.patch("/tasks/" + task.id + "/status", {status});
+    const current = async () => (await api.get(path)).items.find(m => m.id === ms.id);
+    const openTab = async () => {
+      await renderProjects(main, {param:project_id});
+      $('[data-phtab="milestones"]').click();
+      await until(() => $("[data-ms-task]"), "task badge");
+    };
+    await openTab();
+    check(!$("[data-ms-align]") && $("[data-ms-task]").textContent.includes("待办"), "initial agreement");
+    $("#ms-title").value = "draft";
+    await change("done");
+    window.dispatchEvent(new Event("focus"));
+    await until(() => $("[data-ms-align]")?.textContent === "对齐为已完成", "focus refresh");
+    check($("#ms-title").value === "draft" && (await current()).status === "pending", "no automatic alignment");
+    const originalGet = api.get;
+    try {
+      api.get = async (route, opts) => {
+        if (route === path) throw new Error("offline");
+        return originalGet(route, opts);
+      };
+      await $("#ms-refresh").onclick();
+      check($("[data-ms-align]").disabled && $("#ms-notice").textContent.includes("失败"), "stale results");
+    } finally { api.get = originalGet; }
+    await $("#ms-refresh").onclick();
+    check(!$("[data-ms-align]").disabled, "retry alignment");
+    const align = $("[data-ms-align]");
+    const pending = align.onclick();
+    check(align.disabled, "lock duplicate clicks");
+    align.click();
+    await pending;
+    check(!$("[data-ms-align]") && (await current()).status === "completed", "align completion");
+    await change("doing");
+    await openTab();
+    check($("[data-ms-task]").textContent.includes("进行中") && (await current()).status === "completed", "manual reopen");
+    check($("[data-ms-align]").textContent === "对齐为待完成", "offer reopen");
+    await $("[data-ms-align]").onclick();
+    check((await current()).status === "pending" && (await api.get("/tasks/" + task.id)).status === "doing", "one way");
+    await change("todo");
+  }
   step = "reports";
   const report = await api.post("/reports/project/" + project_id + "/generate");
   await renderReports(main, {param:report.id});

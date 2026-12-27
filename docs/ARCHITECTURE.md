@@ -95,6 +95,7 @@ erDiagram
   tags ||--o{ record_tags : labels
 ```
 
+- 里程碑按 source_type 和 source_id 引用任务，包括能匹配任务的旧时间线引用。仅通过已鉴权的项目路由启用对齐，插件项目服务保持原有读取范围。网页项目详情和里程碑列表用 LEFT JOIN 一次取回同项目或无项目且未删除的任务状态。task_status 与 align_to 只在读取时计算。任务状态变化不写里程碑。手动对齐与普通修改复用 ProjectService.update_milestone，在维护门控和同步锁内开启 BEGIN IMMEDIATE，核对项目、来源和两侧预期状态，再用 FileBatch 提交 milestones.md 和 SQLite。完成时间取点击对齐时的服务端时间，改回待完成则清空。无表结构变更，旧版仍能读取已对齐结果。
 - 项目物理删除时里程碑级联删除，任务、问题、记录、报告的 project_id 置空。删除任务或问题也会将记录上的对应引用置空。观察数据库之外，还需核对 Frontmatter、搜索项和页面关联。
 - 记录物理删除时关联表级联，附件的 record_id 置空。仅凭外键不能判定附件字节是否保留。附件落盘以日期和 ID 命名，下载名另从库内取得。
 - record_versions 同时覆盖 record、report、knowledge，以 entity_type、record_id 和 version_number 联合唯一。不能只按 record_id 判断版本归属。

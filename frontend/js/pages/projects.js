@@ -355,39 +355,180 @@ export async function renderProjects(container, { param }) {
               <button class="btn btn-primary btn-sm" id="ms-add">+ 自定义里程碑</button>
               <button class="btn btn-sm" id="ms-mark-btn">🏁 从任务/记录/时间线标记</button>
             </div>
-            ${
-              proj.milestones.length
-                ? proj.milestones
-                    .map((m) => {
-                      const sType = m.source_type || "custom";
-                      const sMeta = MS_SOURCE_META[sType];
-                      const srcBadge =
-                        sType !== "custom" && m.source_id && sMeta
-                          ? sType === "timeline"
-                            ? `<span class="badge">${sMeta.icon} ${sMeta.label}</span>`
-                            : `<a href="${entityHref(sType, m.source_id)}" class="badge" style="text-decoration:none">${sMeta.icon} ${sMeta.label} →</a>`
-                          : `<span class="badge">自定义</span>`;
-                      return `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
-                  <div>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                      <span>${m.status === "completed" ? "✅" : "⏳"} <strong>${escapeHtml(m.title)}</strong> (${m.target_date || "无日期"})</span>
-                      ${srcBadge}
-                    </div>
-                    ${m.description ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-left:22px">${escapeHtml(m.description)}</div>` : ""}
-                  </div>
-                  <div style="display:flex;gap:6px;flex-shrink:0">
-                    <button class="btn btn-sm" data-ms-toggle="${m.id}" data-cur="${m.status}">${m.status === "completed" ? "标为待完成" : "标为完成"}</button>
-                    <button class="btn btn-sm" data-ms-edit="${m.id}">编辑</button>
-                    <button class="btn btn-sm btn-danger" data-ms-del="${m.id}" data-ms-title="${escapeHtml(m.title)}">删除</button>
-                  </div>
-                </div>`;
-                    })
-                    .join("")
-                : `<p style="color:var(--color-text-muted)">暂无里程碑，可填写上方表单创建自定义里程碑，或从任务 / 记录 / 时间线直接标记。</p>`
-            }
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span id="ms-notice" role="status" style="color:var(--color-text-secondary);font-size:13px"></span>
+              <button class="btn btn-sm" id="ms-refresh">刷新状态</button>
+            </div>
+            <div id="ms-rows"></div>
           `;
-          const msMap = new Map(proj.milestones.map((m) => [m.id, m]));
+          const notice = tabBody.querySelector("#ms-notice");
+          const list = tabBody.querySelector("#ms-rows");
+          const refreshButton = tabBody.querySelector("#ms-refresh");
+          const path = `/projects/${pid}/milestones`;
+          let reading = false;
+          let aligning = false;
+          let revision = 0;
+
+          async function refreshMilestones() {
+            if (!list.isConnected || aligning || reading) return;
+            const version = revision;
+            reading = refreshButton.disabled = true;
+            try {
+              const { items } = await api.get(path, { signal: AbortSignal.timeout?.(10000) });
+              if (!list.isConnected || version !== revision) return;
+              if (JSON.stringify(items) !== JSON.stringify(proj.milestones) || !list.childElementCount) {
+                proj.milestones = items;
+                msBySource.clear();
+                for (const m of items) {
+                  if (m.source_id) msBySource.add(`${m.source_type}:${m.source_id}`);
+                }
+                home.querySelector('[data-phtab="milestones"]').textContent = `里程碑 (${items.length})`;
+                renderRows();
+              }
+              notice.textContent = "任务状态每 5 秒刷新。对齐只更新里程碑。";
+              list.querySelectorAll("[data-ms-align], [data-ms-toggle]").forEach(btn => btn.disabled = false);
+            } catch (err) {
+              if (!list.isConnected || version !== revision) return;
+              notice.textContent = "刷新失败，状态可能已过期，请重试。";
+              list.querySelectorAll("[data-ms-align], [data-ms-toggle]").forEach(btn => btn.disabled = true);
+            } finally {
+              if (version === revision) reading = refreshButton.disabled = false;
+            }
+          }
+
+          const taskLabels = { todo: "待办", doing: "进行中", done: "已完成", cancelled: "已取消" };
+          const milestoneLabels = { pending: "待完成", completed: "已完成", missed: "已错过" };
+
+          function renderRows() {
+            list.innerHTML = `
+              ${
+                proj.milestones.length
+                  ? proj.milestones
+                      .map((m) => {
+                        const sType = m.source_type || "custom";
+                        const sMeta = MS_SOURCE_META[sType];
+                        let srcBadge = '<span class="badge">自定义</span>';
+                        if (sType === "task" && !m.task_status) {
+                          srcBadge = "";
+                        } else if (sType === "timeline") {
+                          srcBadge = `<span class="badge">${sMeta.icon} ${sMeta.label}</span>`;
+                        } else if (sType !== "custom" && m.source_id && sMeta) {
+                          srcBadge = `<a href="${escapeHtml(entityHref(sType, m.source_id))}" class="badge" style="text-decoration:none">${sMeta.icon} ${sMeta.label} →</a>`;
+                        }
+                        const taskLabel = taskLabels[m.task_status];
+                        const showTask = sType === "task" || taskLabel;
+                        return `
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid var(--color-border)">
+                    <div>
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span>${m.status === "completed" ? "✅" : "⏳"} <strong>${escapeHtml(m.title)}</strong> (${escapeHtml(m.target_date || "无日期")})</span>
+                        ${srcBadge}
+                        ${showTask ? `<span class="badge" data-ms-task>${taskLabel ? "任务 · " + taskLabel : "来源任务不可用"}</span>
+                          <span class="badge">里程碑 · ${milestoneLabels[m.status]}</span>` : ""}
+                        ${m.align_to ? `<button type="button" class="btn btn-sm btn-primary" data-ms-align="${escapeHtml(m.id)}">对齐为${milestoneLabels[m.align_to]}</button>` : ""}
+                      </div>
+                      ${m.description ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-left:22px">${escapeHtml(m.description)}</div>` : ""}
+                    </div>
+                    <div style="display:flex;gap:6px;flex-shrink:0">
+                      ${m.align_to && m.align_to === (m.status === "completed" ? "pending" : "completed") ? "" :
+                        `<button class="btn btn-sm" data-ms-toggle="${escapeHtml(m.id)}" data-cur="${escapeHtml(m.status)}">${m.status === "completed" ? "标为待完成" : "标为完成"}</button>`}
+                      <button class="btn btn-sm" data-ms-edit="${escapeHtml(m.id)}">编辑</button>
+                      <button class="btn btn-sm btn-danger" data-ms-del="${escapeHtml(m.id)}" data-ms-title="${escapeHtml(m.title)}">删除</button>
+                    </div>
+                  </div>`;
+                      })
+                      .join("")
+                  : `<p style="color:var(--color-text-muted)">暂无里程碑，可填写上方表单创建自定义里程碑，或从任务 / 记录 / 时间线直接标记。</p>`
+              }
+            `;
+            const msMap = new Map(proj.milestones.map((m) => [m.id, m]));
+            list.querySelectorAll("[data-ms-align]").forEach((btn) => {
+              btn.onclick = async () => {
+                const ms = msMap.get(btn.dataset.msAlign);
+                if (aligning || btn.disabled || !ms?.align_to || !btn.isConnected) return;
+                revision++;
+                reading = false;
+                aligning = refreshButton.disabled = true;
+                list.querySelectorAll("button").forEach(el => el.disabled = true);
+                try {
+                  await api.post(`${path}/${ms.id}/align-task`, {
+                    task_status: ms.task_status,
+                    milestone_status: ms.status,
+                  });
+                  showToast("已按任务状态更新里程碑", "success");
+                } catch (err) {
+                  showToast(err.message || "对齐失败，请核对当前状态", "error");
+                } finally {
+                  aligning = false;
+                  list.querySelectorAll("button").forEach(el => el.disabled = el.hasAttribute("data-ms-align"));
+                  await refreshMilestones();
+                }
+              };
+            });
+            tabBody.querySelectorAll("[data-ms-toggle]").forEach((btn) => {
+              btn.onclick = async () => {
+                const next = btn.dataset.cur === "completed" ? "pending" : "completed";
+                await api.put(`/projects/${pid}/milestones/${btn.dataset.msToggle}`, { status: next });
+                loadProjectHome(pid, "milestones");
+              };
+            });
+            tabBody.querySelectorAll("[data-ms-edit]").forEach((btn) => {
+              btn.onclick = () => {
+                const ms = msMap.get(btn.dataset.msEdit);
+                if (!ms) return;
+                openModal({
+                  title: "编辑里程碑",
+                  bodyHtml: `
+                    <div class="form-group"><label class="form-label">标题</label><input id="mse-title" class="input" value="${escapeHtml(ms.title)}" /></div>
+                    <div class="form-group"><label class="form-label">说明（可选）</label><input id="mse-desc" class="input" value="${escapeHtml(ms.description || "")}" /></div>
+                    <div class="form-group" style="margin-bottom:0"><label class="form-label">目标日期</label><input id="mse-date" type="date" class="input" value="${escapeHtml(ms.target_date || "")}" /></div>
+                  `,
+                  footerHtml: `<button class="btn" id="mse-cancel">取消</button><button class="btn btn-primary" id="mse-save">保存</button>`,
+                  onMount: (box, close) => {
+                    box.querySelector("#mse-cancel").onclick = close;
+                    box.querySelector("#mse-save").onclick = async () => {
+                      const title = box.querySelector("#mse-title").value.trim();
+                      if (!title) return showToast("请输入里程碑标题", "warning");
+                      await api.put(`/projects/${pid}/milestones/${ms.id}`, {
+                        title,
+                        description: box.querySelector("#mse-desc").value.trim(),
+                        target_date: box.querySelector("#mse-date").value || null,
+                      });
+                      close();
+                      showToast("里程碑已更新", "success");
+                      loadProjectHome(pid, "milestones");
+                    };
+                  },
+                });
+              };
+            });
+            tabBody.querySelectorAll("[data-ms-del]").forEach((btn) => {
+              btn.onclick = async () => {
+                const ok = await confirmDialog({
+                  title: "删除里程碑",
+                  message: `确定删除里程碑「${btn.dataset.msTitle || ""}」吗？将同步更新项目 milestones.md。`,
+                  confirmText: "确认删除",
+                  dangerLevel: "high",
+                });
+                if (!ok) return;
+                await api.del(`/projects/${pid}/milestones/${btn.dataset.msDel}`);
+                showToast("里程碑已删除", "success");
+                loadProjectHome(pid, "milestones");
+              };
+            });
+          }
+          refreshButton.onclick = refreshMilestones;
+          notice.textContent = "正在读取里程碑与任务状态…";
+          refreshMilestones();
+          const timer = setInterval(() => {
+            if (!list.isConnected) {
+              clearInterval(timer);
+              window.removeEventListener("focus", refreshMilestones);
+            } else if (!document.hidden) {
+              refreshMilestones();
+            }
+          }, 5000);
+          window.addEventListener("focus", refreshMilestones);
           tabBody.querySelector("#ms-add").onclick = async () => {
             const title = tabBody.querySelector("#ms-title").value.trim();
             const description = tabBody.querySelector("#ms-desc").value.trim();
@@ -509,57 +650,6 @@ export async function renderProjects(container, { param }) {
               },
             });
           };
-          tabBody.querySelectorAll("[data-ms-toggle]").forEach((btn) => {
-            btn.onclick = async () => {
-              const next = btn.dataset.cur === "completed" ? "pending" : "completed";
-              await api.put(`/projects/${pid}/milestones/${btn.dataset.msToggle}`, { status: next });
-              loadProjectHome(pid, "milestones");
-            };
-          });
-          tabBody.querySelectorAll("[data-ms-edit]").forEach((btn) => {
-            btn.onclick = () => {
-              const ms = msMap.get(btn.dataset.msEdit);
-              if (!ms) return;
-              openModal({
-                title: "编辑里程碑",
-                bodyHtml: `
-                  <div class="form-group"><label class="form-label">标题</label><input id="mse-title" class="input" value="${escapeHtml(ms.title)}" /></div>
-                  <div class="form-group"><label class="form-label">说明（可选）</label><input id="mse-desc" class="input" value="${escapeHtml(ms.description || "")}" /></div>
-                  <div class="form-group" style="margin-bottom:0"><label class="form-label">目标日期</label><input id="mse-date" type="date" class="input" value="${escapeHtml(ms.target_date || "")}" /></div>
-                `,
-                footerHtml: `<button class="btn" id="mse-cancel">取消</button><button class="btn btn-primary" id="mse-save">保存</button>`,
-                onMount: (box, close) => {
-                  box.querySelector("#mse-cancel").onclick = close;
-                  box.querySelector("#mse-save").onclick = async () => {
-                    const title = box.querySelector("#mse-title").value.trim();
-                    if (!title) return showToast("请输入里程碑标题", "warning");
-                    await api.put(`/projects/${pid}/milestones/${ms.id}`, {
-                      title,
-                      description: box.querySelector("#mse-desc").value.trim(),
-                      target_date: box.querySelector("#mse-date").value || null,
-                    });
-                    close();
-                    showToast("里程碑已更新", "success");
-                    loadProjectHome(pid, "milestones");
-                  };
-                },
-              });
-            };
-          });
-          tabBody.querySelectorAll("[data-ms-del]").forEach((btn) => {
-            btn.onclick = async () => {
-              const ok = await confirmDialog({
-                title: "删除里程碑",
-                message: `确定删除里程碑「${btn.dataset.msTitle || ""}」吗？将同步更新项目 milestones.md。`,
-                confirmText: "确认删除",
-                dangerLevel: "high",
-              });
-              if (!ok) return;
-              await api.del(`/projects/${pid}/milestones/${btn.dataset.msDel}`);
-              showToast("里程碑已删除", "success");
-              loadProjectHome(pid, "milestones");
-            };
-          });
         } else if (activeTab === "knowledge") {
           tabBody.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">

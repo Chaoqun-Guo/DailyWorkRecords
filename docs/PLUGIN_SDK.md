@@ -28,6 +28,12 @@ dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时�
 4. 影响正文时同时核对 Frontmatter、版本、关联、附件、双链及搜索。使用现有 mutation、FileBatch 和连接上下文。变更 Schema 时同步维护新建与旧库迁移、回读和失败恢复。不要在普通启动中自动修改旧库。
 5. 用真实页面、授权 API 和存储回读完成一轮，再测无权限、重复操作与注入失败。任务关闭前按[文档联动](DEVELOPMENT.md#doc-sync)修订手册。
 
+### 项目里程碑按来源任务对齐
+
+登录后请求 `GET /api/v1/projects/{pid}/milestones`，读取 data.items 和 total。项目详情的 milestones 也返回当前 task_status 和建议目标 align_to。任务 done 映射 completed，todo、doing 映射 pending。已一致、已取消或来源不可用时 align_to 为 null，保留里程碑独立编辑能力。
+
+仅在用户点击对齐时调用 `POST /api/v1/projects/{pid}/milestones/{mid}/align-task`，发送上次读取的两个状态，例如 `{"task_status":"done","milestone_status":"pending"}`。服务端计算目标，成功后重新 GET。状态过期、无有效目标或重复提交返回 409，项目或里程碑不存在返回 404。失败或超时先回读，禁止自动重试写入。普通 PUT 仍是独立编辑。插件的项目服务保持原有详情字段，不能通过该服务调用任务对齐。
+
 ### 历史任务查询
 
 登录后请求 `GET /api/v1/tasks/history?page=1&page_size=50` 或 `GET /api/v1/tasks?scope=history`。插件可使用已授权的任务服务 list_history 或 list_tasks(scope="history")。默认按最近完成排序，可显式指定 sort=priority 等排序。due_after 和 due_before 是含边界的截止日范围，指定范围会排除无截止日任务。历史与 active 允许重叠，合并统计时按 ID 去重。重新打开后再查询，历史不再包含该任务。

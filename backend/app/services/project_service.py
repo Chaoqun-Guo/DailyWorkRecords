@@ -19,6 +19,7 @@ from app.repositories.record_repo import RecordRepo
 from app.repositories.task_repo import TaskRepo
 from app.schemas.knowledge import KnowledgeUpdate
 from app.schemas.project import (
+    MilestoneAlignment,
     MilestoneCreate,
     MilestoneUpdate,
     ProjectCreate,
@@ -39,7 +40,8 @@ def _slugify(name: str) -> str:
 
 
 class ProjectService:
-    def __init__(self, db: Database, settings: Settings) -> None:
+    def __init__(self, db: Database, settings: Settings, *, allow_task_alignment: bool = False) -> None:
+        self._allow_task_alignment = allow_task_alignment
         self.db = db
         self.settings = settings
         self.md = MarkdownRepo(settings.root_path, db.maintenance_gate)
@@ -110,12 +112,31 @@ class ProjectService:
         with self.db.read_conn() as conn:
             return ProjectRepo.list_projects(conn, status=status, sort=sort)
 
+    @staticmethod
+    def _alignment_target(milestone: dict[str, Any]) -> str | None:
+        target = {"done": "completed", "todo": "pending", "doing": "pending"}.get(milestone["task_status"])
+        return target if target != milestone["status"] else None
+
+    def _milestones(self, conn, project_id: str) -> list[dict[str, Any]]:
+        if not self._allow_task_alignment:
+            return ProjectRepo.list_milestones(conn, project_id)
+        items = ProjectRepo.list_milestones(conn, project_id, with_tasks=True)
+        for item in items:
+            item["align_to"] = self._alignment_target(item)
+        return items
+
+    def list_milestones(self, project_id: str) -> list[dict[str, Any]]:
+        with self.db.read_conn() as conn:
+            if not ProjectRepo.get_by_id(conn, project_id):
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            return self._milestones(conn, project_id)
+
     def get_project(self, project_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             row = ProjectRepo.get_by_id(conn, project_id)
             if not row:
                 raise AppError("E-2001", "项目不存在", status_code=404, detail=project_id)
-            milestones = ProjectRepo.list_milestones(conn, project_id)
+            milestones = self._milestones(conn, project_id)
             tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=-1)
         try:
             _, body = self.md.read_entity(row["file_path"])
@@ -291,20 +312,29 @@ class ProjectService:
                 self._write_milestones_file(batch, proj["slug"], all_ms)
             return row
 
-    def update_milestone(self, project_id: str, milestone_id: str, req: MilestoneUpdate) -> dict[str, Any]:
-        with mutation(self, "project.update_milestone") as batch:
-            with self.db.read_conn() as conn:
-                proj = ProjectRepo.get_by_id(conn, project_id)
-                if not proj:
-                    raise AppError("E-2001", "项目不存在", status_code=404)
-                ms_row = conn.execute(
-                    "SELECT * FROM milestones WHERE id = ? AND project_id = ?",
-                    (milestone_id, project_id),
-                ).fetchone()
-            if not ms_row:
+    def update_milestone(
+        self, project_id: str, milestone_id: str, req: MilestoneUpdate | MilestoneAlignment
+    ) -> dict[str, Any]:
+        with mutation(self, "project.update_milestone") as batch, batch.transaction() as conn:
+            proj = ProjectRepo.get_by_id(conn, project_id)
+            if not proj:
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            align = isinstance(req, MilestoneAlignment)
+            if align and not self._allow_task_alignment:
+                raise AppError("E-1003", "仅允许从已认证的项目接口对齐任务", status_code=403)
+            rows = ProjectRepo.list_milestones(conn, project_id, milestone_id=milestone_id, with_tasks=align)
+            if not rows:
                 raise AppError("E-2001", "里程碑不存在", status_code=404)
-
-            existing = dict(ms_row)
+            existing = rows[0]
+            if isinstance(req, MilestoneAlignment):
+                target = self._alignment_target(existing)
+                if (
+                    not target or existing["task_status"] != req.task_status
+                    or existing["status"] != req.milestone_status
+                ):
+                    raise AppError("E-2002", "状态已变化或任务无法对齐，请核对最新状态", status_code=409)
+                req = MilestoneUpdate(status=target)
+                existing.pop("task_status")
             ts = now_iso(self.settings.tz)
             new_status = req.status if req.status is not None else existing["status"]
             completed_at = existing["completed_at"]
@@ -322,10 +352,9 @@ class ProjectService:
                 "completed_at": completed_at,
                 "updated_at": ts,
             }
-            with batch.transaction() as conn:
-                ProjectRepo.update_milestone(conn, milestone_id, updated)
-                all_ms = ProjectRepo.list_milestones(conn, project_id)
-                self._write_milestones_file(batch, proj["slug"], all_ms)
+            ProjectRepo.update_milestone(conn, milestone_id, updated)
+            all_ms = ProjectRepo.list_milestones(conn, project_id)
+            self._write_milestones_file(batch, proj["slug"], all_ms)
             return updated
 
     def delete_milestone(self, project_id: str, milestone_id: str) -> dict[str, Any]:
