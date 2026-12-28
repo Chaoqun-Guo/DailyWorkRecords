@@ -1,0 +1,87 @@
+{
+  "task": "T-041",
+  "requirement": "R-08",
+  "criterion": "活动来源和时长可查，重复触发被拦截，完成或异常后可再执行",
+  "implementation": "backend/app/plugins/manager.py",
+  "test": "tests/test_delivery.py",
+  "run": {
+    "task": "T-041",
+    "time": "2026-12-28T06:16:34+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-040",
+      "T-041",
+      "T-042",
+      "T-043"
+    ],
+    "contract": "8c757c8544cae4742e2c38e18255d7a83bae3fa77d665145539614a15e1b3a37",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-040 --task T-041 --task T-042 --task T-043",
+    "fingerprint": "9fceb6ebc7c9b5b40284830978604c21a2b4a9eccbc6d65443a3e1aba3dc3c23",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "506 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "650543c67c73e253452d78ec22b381686d08c2cd",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "来源限当前进程采样，同一插件的手动和定时任务在单 Worker 内防重，不能撤销外部副作用。",
+  "review": "首次定向测试缺 writers 与 running。逆查来源脱敏及作业占位释放，补异常脱敏后复验。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 43 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t043-691242eb -f Dockerfile.T043 .",
+      "exit": 0,
+      "result": "以 t039-f3c96bd0 为基底，替换 app、static 和 plugins，sha256:b2fe989a0397c1897dfd25e8957c0505842312243bc4ce932bf2cbe40f57e720，pip check 通过，316 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，36 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-166 活动来源和时长可查，重复触发被拦截，完成或异常后可再执行",
+    "G02": "PASS 按最外层写入来源与单调时钟显示耗时，按插件占位。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS 设置读取维护门状态，调度列表返回 running，运行结果与请求状态分开。",
+    "G05": "PASS Chrome 确认写入状态入口，隔离 API 核对执行中冲突和失败后重试。",
+    "G06": "PASS 回读运行中和结束状态，确认计次仅含实际执行。",
+    "G07": "PASS 手动重入返回 409，自动重入跳过，异常后可再次执行。",
+    "G08": "PASS 核对嵌套计数和运行标记无残留，日志不含异常正文。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 跨进程维护门测试及线程池模拟回调期间手动与自动触发。",
+    "G11": "PASS 506 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 首次定向测试缺 writers 与 running。逆查来源脱敏及作业占位释放，补异常脱敏后复验。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 cdd63d1，范围已审查，保留旧镜像 t039-f3c96bd0。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}
