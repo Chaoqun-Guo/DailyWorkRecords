@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加后续修复，应用提交 9a3e578，包括 [T-037](evidence/T-037.json)、[T-038](evidence/T-038.json)、[T-039](evidence/T-039.json)。2026-12-28（北京时间）main 从 6c49a23 快进并推送到 3f1e82a，未另发标签。05:16:47 新建加密恢复点，旧包保留，切换前后验真和密文摘要比对通过。05:17:27 至 05:17:34 仅重建 backend 至健康，容器 8b526dd688a2，镜像 t039-f3c96bd0（48d595fec0b3）。保留上一版 t026-90393c2d（0378768e179b）及未变的直挂插件，回退另需授权。前次部署见 Git 6c49a23。
+本机运行 v2.2.0 加后续改动，应用提交 650543c，包括 [T-040](evidence/T-040.json)、[T-041](evidence/T-041.json)、[T-042](evidence/T-042.json)、[T-043](evidence/T-043.json)。2026-12-28（北京时间）main 从 cdd63d1 快进并推送到 1a7b76e，未另发标签。08:32:52 创建加密恢复点并确认旧包保留，切换前后均验真并比对密文摘要。08:34:18 至 08:34:25 仅重建 backend 至健康，容器 d2086005c89f，镜像 t043-691242eb（b2fe989a0397）。旧镜像 t039-f3c96bd0（48d595fec0b3）与未改动的插件保留，回退另需授权。上次运行基线及维护门采样记录见 Git cdd63d1。
 
-运行文件 316 个一致，单 Worker，健康、鉴权、严格一致性、38 个插件、初始化预览和记录查询通过。宿主回环首页与两项页面脚本返回 200，脚本与提交一致。首轮调度窗口有一次维护门空闲组合断言未通过，具体字段未记录，随后连续五次无锁、无事务且写入计数为零，整组复验通过。每日计划保持关闭，配置与内容 ZIP 清单摘要未变。未迁库、初始化或导入现用数据。写入和失败场景限隔离副本。升级后刷新网页，见 D10、D13、D14。
+单 Worker，316 个运行文件一致。首轮调度窗口前后均核对健康、鉴权、严格一致性、初始化预览、38 个插件挂载、事件订阅、作业状态、检索和维护门。两次采样无活动写入或冻结，缺少初始化恢复点时核查接口返回 409。回环首页、健康接口以及项目、搜索、设置和恢复脚本均返回 200，脚本与提交一致。每日计划保持关闭，配置与 ZIP 清单摘要不变。未迁库、初始化或导入现用数据。恢复演练、写入、并发派发、插件升级及故障注入限隔离测试。已打开的页面请刷新。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -53,9 +53,9 @@
 |T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|T-037.json|内容包不替代系统包|本项停止，等待新授权|release|
 |T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|T-038.json|冻结后需人工核验|本项停止，等待新授权|release|
 |T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|T-039.json|旧页面可能仍分次请求，超时先回读|本项停止，等待新授权|release|
-|T-040|R-07|ENHANCEMENT|P1|初始化中断后识别恢复点并支持隔离恢复演练|加密备份、恢复门和设置|验真后临时恢复并严格核对，失败拒绝通过，不解冻或覆盖现用数据|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_backup_service.py|tests/test_delivery.py|T-040.json|本机演练不含异地和外部依赖|本项停止，等待新授权|release|
-|T-041|R-08|ENHANCEMENT|P1|维护门显示写入来源，防止手动与调度并发重入|维护门及插件调度|活动来源和时长可查，重复触发被拦截，完成或异常后可再执行|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-041.json|单 Worker 进程内|本项停止，等待新授权|release|
-|T-042|R-05|ENHANCEMENT|P2|全文检索跨模块筛选与工作记录批量加标签|搜索页面与批量事务|筛选重置与翻页无误选，仅选中记录加标签，保留整理状态并刷新|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/search.js|tests/test_business_loops.py|T-042.json|仅本页|本项停止，等待新授权|release|
-|T-043|R-09|ENHANCEMENT|P2|声明式事件订阅自动装配及生命周期查看|插件装载、事件总线与管理页|声明订阅可查可派发，停用卸载生效，异常安装回滚且不重复派发|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-043.json|仅可信插件|本项停止，等待新授权|release|
+|T-040|R-07|ENHANCEMENT|P1|初始化中断后识别恢复点并支持隔离恢复演练|加密备份、恢复门和设置|验真后临时恢复并严格核对，失败拒绝通过，不解冻或覆盖现用数据|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_backup_service.py|tests/test_delivery.py|T-040.json|本机演练不含异地和外部依赖|本项停止，等待新授权|release|
+|T-041|R-08|ENHANCEMENT|P1|维护门显示写入来源，防止手动与调度并发重入|维护门及插件调度|活动来源和时长可查，重复触发被拦截，完成或异常后可再执行|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-041.json|单 Worker 进程内|本项停止，等待新授权|release|
+|T-042|R-05|ENHANCEMENT|P2|全文检索跨模块筛选与工作记录批量加标签|搜索页面与批量事务|筛选重置与翻页无误选，仅选中记录加标签，保留整理状态并刷新|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_business_loops.py|T-042.json|仅本页|本项停止，等待新授权|release|
+|T-043|R-09|ENHANCEMENT|P2|声明式事件订阅自动装配及生命周期查看|插件装载、事件总线与管理页|声明订阅可查可派发，停用卸载生效，异常安装回滚且不重复派发|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-043.json|仅可信插件|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
