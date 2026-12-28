@@ -1,10 +1,10 @@
 # 项目状态与任务池
 
-当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加后续改动，应用提交 ad0b6b1，包括 [T-049](evidence/T-049.json)、[T-050](evidence/T-050.json)、[T-051](evidence/T-051.json)、[T-052](evidence/T-052.json)、[T-053](evidence/T-053.json)、[T-054](evidence/T-054.json)。2026-12-28（北京时间）main 从 127cace 快进并推送到 509dec7，未另发标签。18:57:16 加密恢复点创建并验真，旧包保留。切换前后复核密文摘要、清单、SQLite 完整性和 v1 结构。18:58:00 至 18:58:07 仅重建 backend 至健康，容器 686ef9c6ac84，镜像 t054-4d82d0bd（3f558fa4cfbd）。旧镜像 t048-187c47fc（a6c621a8fd73）和原插件保留，回退另需授权。上次运行基线见 Git 127cace。
+本机运行 v2.3.0，应用提交 d0a86f2。2026-12-28（北京时间）19:38:32 已创建加密恢复点并验真，旧包保留。main 从 84ba5cb 快进并推送到 ca4fc5b。19:41:06 至 19:41:13 仅重建 backend 至健康，容器 8fe456432758，镜像 v2.3.0-faf87efb（99bb43291c4b）。19:42:19 已发布 GitHub 正式版，远端标签核对至 ca4fc5b。保留旧镜像 t054-4d82d0bd（3f558fa4cfbd）与匹配的插件，运行基线见 84ba5cb。回退另需授权。
 
-单 Worker，318 个运行文件与候选一致。启动 22、33 和 44 秒时核对健康、鉴权、严格一致性、初始化预览、工作台、巡检开关、性能、依赖、缺失报告保护与检索。活动写入计数依次为 0、1、0，未见冻结或启动异常。38 个插件挂载，未见兼容性或运行告警。首页、健康、关联组件、相关页面脚本和响应式样式均返回 200。每日巡检与每日备份均关闭，备份计划和 ZIP 清单摘要不变。未迁库、初始化、执行新版巡检或覆盖恢复。写入链、损坏注入、巡检与恢复演练仅用合成数据。已打开的页面请刷新。
+启动 17 秒和 42 秒两次核对。单 Worker、318 个运行文件一致，健康、配置与 OpenAPI 均为 2.3.0。鉴权、严格完整性、初始化预览、检索、工作台、性能和依赖回读通过。38 个插件已挂载，无兼容性或运行告警。首页、脚本与样式均返回 200，未见重启或启动错误。切换前后核验恢复点密文、清单、SQLite 完整性与 v1 结构。每日备份和巡检仍关闭，备份计划与 ZIP 清单摘要不变。未迁库、初始化或覆盖恢复。写入与跨版本恢复演练仅用合成数据。已打开页面请刷新。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -68,7 +68,7 @@
 |T-052|R-09|ENHANCEMENT|P2|按声明依赖装配及生命周期检查|插件管理器|依赖优先、异常可诊断、生命周期可核对|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_workbench.py|T-052.json|仅可信插件|本项停止，等待新授权|release|
 |T-053|R-02|ENHANCEMENT|P2|全局快捷操作与移动批量编辑|搜索和记录事务|快捷创建、跨页改项目确认及窄屏可用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_workbench.py|T-053.json|仅选中记录|本项停止，等待新授权|release|
 |T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
-|T-055|R-01|RELEASE|P1|项目审计与 v2.3.0 发布准入|84ba5cb、隔离镜像及原仓库|版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/__init__.py|tests/test_health.py|T-055.json|T-004 异地验收独立阻塞|本项停止，等待新授权|release|
-|T-056|R-01|MAINTENANCE|P2|消除六处主程序版本重复维护|FastAPI、MCP、健康、配置与系统包|版本只有一个来源，各入口和新包元数据一致，原备份可验真|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/__init__.py|tests/test_system_backup.py|T-056.json|旧包保留原标识|本项停止，等待新授权|release|
+|T-055|R-01|RELEASE|P1|项目审计与 v2.3.0 发布准入|84ba5cb、隔离镜像及原仓库|版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_health.py|T-055.json|T-004 异地验收独立阻塞|本项停止，等待新授权|release|
+|T-056|R-01|MAINTENANCE|P2|消除六处主程序版本重复维护|FastAPI、MCP、健康、配置与系统包|版本只有一个来源，各入口和新包元数据一致，原备份可验真|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_system_backup.py|T-056.json|旧包保留原标识|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
