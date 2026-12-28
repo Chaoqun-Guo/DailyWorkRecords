@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0，应用提交 d0a86f2。2026-12-28（北京时间）19:38:32 已创建加密恢复点并验真，旧包保留。main 从 84ba5cb 快进并推送到 ca4fc5b。19:41:06 至 19:41:13 仅重建 backend 至健康，容器 8fe456432758，镜像 v2.3.0-faf87efb（99bb43291c4b）。19:42:19 已发布 GitHub 正式版，远端标签核对至 ca4fc5b。保留旧镜像 t054-4d82d0bd（3f558fa4cfbd）与匹配的插件，运行基线见 84ba5cb。回退另需授权。
+本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 fe103b9，联合验收 783e6e6，见 T-057～T-063。2026-12-29（北京时间）07:38:18 新建加密系统包，验真密文摘要、清单与 SQLite v1，旧包保留。原仓库 main 与本机从 3ce32d3 快进至 783e6e6。07:39:28 至 07:39:35 仅切换后端和配套直挂插件，容器 aeab06be88a9，镜像 t063-08360abe（695e69b5981e）。保留 v2.3.0-faf87efb（99bb43291c4b）及 3ce32d3 配套插件供另行授权回退。未新建公开版本或标签。
 
-启动 17 秒和 42 秒两次核对。单 Worker、318 个运行文件一致，健康、配置与 OpenAPI 均为 2.3.0。鉴权、严格完整性、初始化预览、检索、工作台、性能和依赖回读通过。38 个插件已挂载，无兼容性或运行告警。首页、脚本与样式均返回 200，未见重启或启动错误。切换前后核验恢复点密文、清单、SQLite 完整性与 v1 结构。每日备份和巡检仍关闭，备份计划与 ZIP 清单摘要不变。未迁库、初始化或覆盖恢复。写入与跨版本恢复演练仅用合成数据。已打开页面请刷新。
+首次及启动后 53、66 秒回查均通过。鉴权、配置、OpenAPI、工作台、项目和复盘列表、38 个已启用插件、静态资源、严格完整性及恢复点正常，320 个文件一致，未见重启或启动错误。07:40:06 一次中间采样未通过恢复与写入门控联合空闲断言，具体字段未知。随后两轮分别确认无冻结、导入事务、维护或在写操作，未人为解锁。备份计划及 ZIP 清单摘要未变。现用项目列表为空，详情、写入、重建和故障恢复只在隔离副本验证。未迁库、初始化或覆盖恢复。已打开页面请刷新。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -70,12 +70,12 @@
 |T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
 |T-055|R-01|RELEASE|P1|项目审计与 v2.3.0 发布准入|84ba5cb、隔离镜像及原仓库|版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_health.py|T-055.json|T-004 异地验收独立阻塞|本项停止，等待新授权|release|
 |T-056|R-01|MAINTENANCE|P2|消除六处主程序版本重复维护|FastAPI、MCP、健康、配置与系统包|版本只有一个来源，各入口和新包元数据一致，原备份可验真|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_system_backup.py|T-056.json|旧包保留原标识|本项停止，等待新授权|release|
-|T-057|R-08|BUG|P1|项目回收与备份一致性|项目与插件联合回归|回收中及还原后严格检查与演练正常|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|T-057.json|不追补旧数据|本项停止，等待新授权|release|
-|T-058|R-09|BUG|P1|复盘隔离与保存防重|项目与插件联合回归|切换和失败不串写，重试不重复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/project-retro-aggregator/backend/entry.py|tests/test_project_integration.py|T-058.json|去重限保留的回执|本项停止，等待新授权|release|
-|T-059|R-09|BUG|P1|插件重载可靠性|项目与插件联合回归|并发注册唯一，失败保留可用入口|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/plugin-loader.js|tests/test_business_loops.py|T-059.json|个别模块异常需重试|本项停止，等待新授权|release|
-|T-060|R-03|BUG|P1|里程碑校验和知识多项目引用|项目与插件联合回归|拒绝跨项目来源，取消引用保留原归属|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-060.json|引用依赖原库|本项停止，等待新授权|release|
-|T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|T-061.json|进程内通知|本项停止，等待新授权|release|
-|T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|T-062.json|工具需启用|本项停止，等待新授权|release|
-|T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-063.json|限最近 500 条状态变化|本项停止，等待新授权|release|
+|T-057|R-08|BUG|P1|项目回收与备份一致性|项目与插件联合回归|回收中及还原后严格检查与演练正常|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|T-057.json|不追补旧数据|本项停止，等待新授权|release|
+|T-058|R-09|BUG|P1|复盘隔离与保存防重|项目与插件联合回归|切换和失败不串写，重试不重复|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/project-retro-aggregator/backend/entry.py|tests/test_project_integration.py|T-058.json|去重限保留的回执|本项停止，等待新授权|release|
+|T-059|R-09|BUG|P1|插件重载可靠性|项目与插件联合回归|并发注册唯一，失败保留可用入口|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/plugin-loader.js|tests/test_business_loops.py|T-059.json|个别模块异常需重试|本项停止，等待新授权|release|
+|T-060|R-03|BUG|P1|里程碑校验和知识多项目引用|项目与插件联合回归|拒绝跨项目来源，取消引用保留原归属|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-060.json|引用依赖原库|本项停止，等待新授权|release|
+|T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|T-061.json|进程内通知|本项停止，等待新授权|release|
+|T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|T-062.json|工具需启用|本项停止，等待新授权|release|
+|T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-063.json|限最近 500 条状态变化|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
