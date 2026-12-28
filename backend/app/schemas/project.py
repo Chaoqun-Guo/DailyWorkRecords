@@ -1,7 +1,8 @@
 """Project and Milestone Pydantic schemas."""
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from datetime import date
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.task import TaskStatus
 
@@ -9,7 +10,24 @@ ProjectStatus = Literal["active", "paused", "completed", "archived"]
 MilestoneStatus = Literal["pending", "completed", "missed"]
 
 
+class ProjectPlan(BaseModel):
+    goal: str = Field(default="", max_length=2000)
+    start: str = Field(default="", pattern=r"^(?:\d{4}-\d{2}-\d{2})?$")
+    end: str = Field(default="", pattern=r"^(?:\d{4}-\d{2}-\d{2})?$")
+    predecessors: dict[str, str] = Field(default_factory=dict, max_length=5000)
+
+    @field_validator("start", "end")
+    @classmethod
+    def validate_day(cls, value, info):
+        if value:
+            date.fromisoformat(value)
+            if info.field_name == "end" and info.data.get("start", "") > value:
+                raise ValueError("项目结束日期早于起始日期")
+        return value
+
+
 class ProjectCreate(BaseModel):
+    template: Literal["blank", "delivery", "research"] = "blank"
     name: str = Field(..., min_length=1)
     slug: str | None = None
     description: str = ""
@@ -18,6 +36,8 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    plan: ProjectPlan | None = None
+    expected_plan: ProjectPlan | None = None
     name: str | None = Field(default=None, min_length=1)
     description: str | None = None
     content: str | None = None
@@ -28,7 +48,16 @@ MilestoneStatus = Literal["pending", "completed", "missed"]
 MilestoneSourceType = Literal["custom", "task", "record", "problem", "timeline"]
 
 
-class MilestoneCreate(BaseModel):
+class _Calendar(BaseModel):
+    @field_validator("target_date", check_fields=False)
+    @classmethod
+    def calendar_date(cls, value):
+        if value:
+            date.fromisoformat(value)
+        return value
+
+
+class MilestoneCreate(_Calendar):
     title: str = ""
     description: str = ""
     target_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -46,7 +75,7 @@ class MilestoneAlignment(BaseModel):
     milestone_status: MilestoneStatus
 
 
-class MilestoneUpdate(BaseModel):
+class MilestoneUpdate(_Calendar):
     title: str | None = Field(default=None, min_length=1)
     description: str | None = None
     target_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")

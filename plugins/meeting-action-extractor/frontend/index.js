@@ -53,7 +53,8 @@ export function register(uiCtx) {
     return parts.join("");
   }
 
-  async function renderExtractorPage(container) {
+  async function renderExtractorPage(container, { query } = {}) {
+    const originProject = query?.get("project_id");
     let defaultPriority = "P1";
     let aiConfigured = false;
     let defaultAiExtract = true;
@@ -394,6 +395,7 @@ export function register(uiCtx) {
           projects
             .map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.title || p.id)}</option>`)
             .join("");
+        if (projects.some(p => p.id === originProject)) projectEl.value = originProject;
         if (metaErr) {
           uiCtx.showToast(metaErr.message || "加载基础配置或项目列表失败", "error");
         }

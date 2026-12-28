@@ -62,6 +62,48 @@ _READ_ONLY_ALLOWED_METHODS: dict[str, frozenset[str]] = {
 }
 
 
+class _PublishingService:
+    """Forward SDK writes, then publish just the committed entity fields."""
+    def __init__(self, service, ctx, kind):
+        self.service, self.ctx, self.kind = service, ctx, kind
+
+    def __getattr__(self, name):
+        fn = getattr(self.service, name)
+        entity = "article" if self.kind == "knowledge" else self.kind
+        if name not in ("create_" + entity, "update_" + entity, "change_status"):
+            return fn
+
+        @wraps(fn)
+        def commit(*args, **kwargs):
+            previous = None
+            action = "created" if name.startswith("create_") else "updated"
+            if name == "change_status" and self.kind in ("task", "problem"):
+                from inspect import signature
+                from app.schemas.problem import ProblemUpdate
+                from app.schemas.task import TaskUpdate
+                bound = signature(fn).bind(*args, **kwargs).arguments
+                schema = TaskUpdate if self.kind == "task" else ProblemUpdate
+                update = getattr(self.service, "update_" + entity + "_with_previous")
+                result, previous = update(bound[entity + "_id"], schema(status=bound["status"]))
+            elif action == "updated" and self.kind in ("task", "problem"):
+                result, previous = getattr(self.service, name + "_with_previous")(*args, **kwargs)
+            else:
+                result = fn(*args, **kwargs)
+            if previous and previous != result.get("status"):
+                action = {"done": "completed", "resolved": "resolved"}.get(result["status"], action)
+            # A subscriber's own writes must not feed back into the broadcast.
+            if not self.ctx._manager._event_depth.get():
+                fields = ("id", "title", "type", "project_id", "priority", "severity", "status", "tags")
+                payload = {k: result[k] for k in fields if k in result}
+                payload["content"] = result.get("content") or result.get("description") or result.get("phenomenon") or ""
+                try:
+                    self.ctx.emit_event(self.kind + "." + action, payload)
+                except Exception:
+                    self.ctx.logger.warning("Committed plugin write, event dispatch unavailable")
+            return result
+        return commit
+
+
 class _ReadOnlyServiceProxy:
     """Enforces `<domain>:read` boundary by permitting only allowlisted read methods."""
 
@@ -821,6 +863,9 @@ class PluginContext:
         self._require_any_perm({read_perm, write_perm}, domain)
         svc = service_cls(self._raw_db, self.settings)
         if write_perm in self.permissions:
+            kind = {"records":"record", "knowledge":"knowledge", "tasks":"task", "problems":"problem"}.get(domain)
+            if kind and self.plugin_id not in ("workflow-pipelines", "automation-rules"):
+                return _PublishingService(svc, self, kind)
             return svc
         return _ReadOnlyServiceProxy(svc, domain, self.plugin_id)
 
@@ -923,6 +968,42 @@ class PluginContext:
     def register_scheduler(self, interval_seconds: int, fn: Callable[[], Any], name: str = "") -> None:
         self._require_any_perm({"scheduler:register"}, "scheduler:register")
         self._manager.register_scheduled_job(self.plugin_id, max(30, int(interval_seconds)), fn, name=name)
+
+    def commit_retrospective(self, request, entry):
+        """Commit one scoped entity and its bounded, plugin-private receipt together."""
+        from app.schemas.knowledge import KnowledgeCreate
+        from app.schemas.record import RecordCreate
+        from app.services.file_batch import mutation, read
+
+        if self.plugin_id != "project-retro-aggregator" or type(request) not in (KnowledgeCreate, RecordCreate):
+            raise AppError("E-1003", "不支持的复盘操作", status_code=403)
+        article = isinstance(request, KnowledgeCreate)
+        domain = "knowledge" if article else "records"
+        self._require_any_perm({domain + ":write"}, domain)
+        service = KnowledgeService if article else RecordService
+        with mutation(service(self._raw_db, self.settings), "plugin.retro") as batch:
+            key = ":retro-history:"
+            try:
+                blob = read(batch.target(key))
+                history = json.loads(blob) if blob is not None else []
+                if not isinstance(history, list) or any(not isinstance(h, dict) for h in history):
+                    raise ValueError()
+            except (ValueError, OSError) as exc:
+                raise AppError("E-4007", "复盘历史异常，未保存，请核查", status_code=409) from exc
+            for existing in history:
+                if existing.get("retro_id") == entry["retro_id"]:
+                    if existing.get("fingerprint") != entry["fingerprint"]:
+                        raise AppError("E-4007", "重复请求内容不一致", status_code=409)
+                    active, _ = self.filter_active_history([existing])
+                    if not active:
+                        raise AppError("E-4007", "复盘目标已失效，请先检查回收站", status_code=409)
+                    return existing, False
+            with batch.transaction() as conn:
+                created = service(self._raw_db, self.settings).stage_create(batch, conn, request)
+                dest = "knowledge" if article else "notes"
+                entry = {**entry, "entity_id": created["id"], "href": f"#/{dest}/{created['id']}"}
+                batch.put(key, json.dumps([entry, *history[:99]], ensure_ascii=False, indent=2).encode())
+        return entry, True
 
     def subscribe_event(self, topic: str, fn: Callable[[str, dict[str, Any]], Any]) -> None:
         """Subscribe a plugin callback to an internal Event Bus topic."""

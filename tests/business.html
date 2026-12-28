@@ -494,6 +494,51 @@ try {
   step = "plugins";
   await plugins.loadActivePlugins();
   const ids = (await api.get("/plugins/active")).items.map(p => p.id).sort();
+  {
+    const original = api.get;
+    api.get = (path,...args) => path === "/plugins/active" ? Promise.reject(new Error("offline")) : original.call(api,path,...args);
+    try {
+      check(await plugins.loadActivePlugins() === false, "reload hid failure");
+      check(plugins.getRegisteredRoutes().length === ids.length, "lost working routes");
+    } finally { api.get = original; }
+    await Promise.all([plugins.loadActivePlugins(), plugins.loadActivePlugins()]);
+    step = "project plans";
+    const p = await api.post("/projects",{name:"BrowserFlow",template:"research"});
+    const dated = (await api.get("/projects/" + p.id + "/tasks")).items[0];
+    await api.put("/tasks/" + dated.id, {due_date:"2025-06-01"});
+    await renderProjects(main, {param:p.id});
+    $("#ph-edit").click();
+    $("#project-goal").value = "Verify reload";
+    await $("#project-submit").onclick();
+    $('[data-phtab="plan"]').click();
+    await until(() => $("#plan-before"), "missing plan");
+    check(main.textContent.includes("Verify reload"), "missing goal");
+    check($("#plan-dates").textContent.includes("2025-06-01") && main.textContent.includes("任务已逾期"), "missing due date");
+    $("#plan-before").selectedIndex = 2;
+    await $("#plan-save").onclick();
+    await until(() => main.textContent.includes("等待 "), "missing dependency");
+    $('[data-phtab="problems"]').click();
+    await until(() => $("#project-issue"), "no issues");
+    $("#project-issue").click();
+    $("#issue-name").value = "PanelIssue";
+    await $("#project-submit").onclick();
+    await until(() => main.textContent.includes("PanelIssue"), "missing project issue");
+    $('[data-phtab="resources"]').click();
+    await until(() => $('#ph-tab-body a[href*="project-retro-aggregator"]'), "missing tools");
+    const retro = $('#ph-tab-body a[href*="project-retro-aggregator"]').hash;
+    location.hash = $('#ph-tab-body a[href*="focus-timer"]').hash;
+    await navigate();
+    check($("#ft-project-select")?.value === p.id, "focus project");
+    step = "retro preview isolation";
+    location.hash = retro;
+    await navigate();
+    const sel = $("#pra-project-select");
+    check(sel?.value === p.id && !$("#pra-save-btn").disabled, "wrong project");
+    api.get = (path,...args) => path.endsWith("/preview/" + project_id) ? Promise.reject(new Error("offline")) : original.call(api,path,...args);
+    sel.value = project_id;
+    try { await sel.onchange(); } finally { api.get = original; }
+    check(sel.value && $("#pra-save-btn").disabled && $("#pra-workspace").classList.contains("hidden"), "stale preview");
+  }
   const routes = plugins.getRegisteredRoutes();
   for (const list of [routes, plugins.getRegisteredWidgets()]) {
     check(ids.length >= 38 && ids.join() === list.map(r => r.pluginId).sort().join(), "missing registration");

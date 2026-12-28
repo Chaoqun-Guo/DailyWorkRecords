@@ -151,6 +151,7 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
             if atype == "create_task":
                 t = ctx.tasks.create_task(
                     TaskCreate(
+                        project_id=payload.get("project_id") or None,
                         title=f"{prefix}{title}"[:180],
                         description=f"由流水线「{pipe['name']}」响应事件 `{topic}` 自动创建。\n\n{body[:500]}",
                         priority=str(cfg.get("priority") or "P2"),  # type: ignore[arg-type]
@@ -161,6 +162,7 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
             elif atype == "create_record":
                 r = ctx.records.create_record(
                     RecordCreate(
+                        project_id=payload.get("project_id") or None,
                         type=str(cfg.get("type") or "log"),  # type: ignore[arg-type]
                         title=f"{prefix}{title}"[:180],
                         content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",
@@ -174,6 +176,7 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
             elif atype == "create_knowledge":
                 k = ctx.knowledge.create_article(
                     KnowledgeCreate(
+                        project_id=payload.get("project_id") or None,
                         type=str(cfg.get("type") or "memory"),  # type: ignore[arg-type]
                         title=f"{prefix}{title}"[:180],
                         content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",

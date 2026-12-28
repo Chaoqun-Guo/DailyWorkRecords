@@ -116,8 +116,9 @@ class VectorSearchService:
                 where = ["k.is_deleted = 0"]
                 params = []
                 if project_id:
-                    where.append("k.project_id = ?")
-                    params.append(project_id)
+                    from app.repositories.knowledge_repo import project_scope
+                    where.append(project_scope("k"))
+                    params.extend([project_id, project_id])
                 if start_date:
                     where.append("substr(k.created_at, 1, 10) >= ?")
                     params.append(start_date)

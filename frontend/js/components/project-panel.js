@@ -1,0 +1,178 @@
+import { api } from "../api.js";
+import { getRegisteredRoutes } from "../plugin-loader.js";
+import { escapeHtml as esc } from "../utils.js";
+import { showToast } from "./toast.js";
+import { confirmDialog, openModal } from "./modal.js";
+
+const link = (page, id, label) => `<a href="#/${page}/${encodeURIComponent(id)}">${esc(label)}</a>`;
+const rows = (items, empty) => items.length ? items.map(item => `<p style="overflow-wrap:anywhere">${item}</p>`).join("") : `<p>${empty}</p>`;
+
+function form(title, bodyHtml, submit, reload) {
+  openModal({ title, bodyHtml, footerHtml: '<button class="btn btn-primary" id="project-submit">保存</button>',
+    onMount(box, close) {
+      const button = box.querySelector("#project-submit");
+      button.onclick = async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          await submit(id => box.querySelector("#" + id).value.trim());
+          close();
+          showToast("保存成功", "success");
+        } catch (error) {
+          button.disabled = false;
+          showToast(error.message, "error");
+          return;
+        }
+        try { await reload(); } catch { showToast("已保存，请刷新列表", "warning"); }
+      };
+    },
+  });
+}
+
+export function editProject(project, reload) {
+  const plan = project.plan;
+  form("编辑项目", `
+    <label class="form-group">名称<input class="input" id="project-name" value="${esc(project.name)}"></label>
+    <label class="form-group">简介<textarea class="textarea" id="project-description">${esc(project.description)}</textarea></label>
+    <label class="form-group">交付目标<textarea class="textarea" id="project-goal" maxlength="2000">${esc(plan.goal)}</textarea></label>
+    <div class="grid-2">
+      <label>开始日期<input type="date" class="input" id="project-start" value="${esc(plan.start)}"></label>
+      <label>目标日期<input type="date" class="input" id="project-end" value="${esc(plan.end)}"></label>
+    </div>`, value => {
+      const name = value("project-name");
+      const start = value("project-start"), end = value("project-end");
+      if (!name || (end && start > end)) throw new Error("请检查项目名称和起止日期");
+      return api.put("/projects/" + project.id, { name, description: value("project-description"),
+        expected_plan: plan, plan: { ...plan, goal: value("project-goal"), start, end } });
+    }, reload);
+}
+
+function calendar(el, days, today) {
+  const month = el.querySelector("#plan-month");
+  const output = el.querySelector("#plan-dates");
+  const current = today.slice(0, 7);
+  month.value = days.some(([d]) => d.startsWith(current)) ? current : days[0][0].slice(0, 7);
+  month.onchange = () => {
+    const filtered = days.filter(([d]) => d.startsWith(month.value));
+    output.innerHTML = rows(filtered.map(([day,item]) => esc(day)+" · "+item), "本月暂无已排期事项");
+  };
+  month.onchange();
+}
+
+function renderPlan(el, project, tasks, timeline, issues, reload) {
+  const { plan, milestones, today } = project;
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const days = [], risks = [];
+  const active = tasks.filter(t => ["todo","doing"].includes(t.status));
+  const closed = milestones.filter(m => m.status === "completed").length;
+  if (plan.end && plan.end < today && ["active","paused"].includes(project.status)) risks.push("项目已过目标日期");
+  for (const t of active) {
+    const name = link("tasks", t.id, t.title);
+    if (t.due_date && t.due_date < today) risks.push("任务已逾期 · " + name);
+    const prev = plan.predecessors[t.id];
+    if (prev && byId.get(prev)?.status !== "done") risks.push(name + " 等待 " +
+      (byId.has(prev) ? link("tasks", prev, byId.get(prev).title) : "已失效的前置任务"));
+  }
+  for (const m of milestones) {
+    if (m.target_date) days.push([m.target_date, "里程碑 · " + esc(m.title)]);
+    if (m.status === "missed" || (m.status === "pending" && m.target_date && m.target_date < today))
+      risks.push("里程碑延期 · " + esc(m.title));
+  }
+  for (const p of issues.filter(p => p.status !== "resolved"))
+    risks.push("未解决问题 · " + link("problems", p.id, p.title));
+  const dated = tasks.filter(t => t.due_date);
+  for (const t of dated) days.push([t.due_date, link("tasks",t.id,t.title) + " · " + esc(t.status)]);
+  days.sort(([a],[b]) => a.localeCompare(b));
+  const trend = new Map();
+  for (const e of timeline.filter(e => e.event_type === "transition" && e.kind === "task")) {
+    const day = e.timestamp.slice(0,10);
+    const count = trend.get(day) || [0,0];
+    if (e.after === "done") count[0]++;
+    if (e.before === "done") count[1]++;
+    if (count[0] || count[1]) trend.set(day, count);
+  }
+  const spans = dated.map(t => {
+    const end = Date.parse(t.due_date);
+    return { t, start: Math.min(Date.parse(t.created_at.slice(0,10)), end), end };
+  }).filter(x => Number.isFinite(x.start) && Number.isFinite(x.end));
+  const first = spans.reduce((a,b) => Math.min(a,b.start), Infinity);
+  const last = spans.reduce((a,b) => Math.max(a,b.end), -Infinity);
+  const width = last - first + 86400000;
+  const options = tasks.map(t => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("");
+  el.innerHTML = `<div class="grid-2">
+      <section class="card"><h3>目标与进度</h3><p>${esc(plan.goal || "尚未填写目标")}</p>
+        <p>${esc(plan.start || "未定")} 至 ${esc(plan.end || "未定")}</p>
+        <p>任务 ${project.done_tasks}/${tasks.length} · 里程碑 ${closed}/${milestones.length}</p>
+        <progress style="width:100%" max="100" value="${project.progress_percent}"></progress>
+        <h4>近期变化</h4>${rows([...trend].slice(0,7).map(([d,[a,b]]) => esc(d)+" · 完成 "+a+" 次，离开完成状态 "+b+" 次"), "尚无已记录的完成变化")}</section>
+      <section class="card"><h3>风险与阻塞 · ${risks.length}</h3>${rows(risks,"暂无逾期、阻塞或未解决问题")}</section>
+    </div>
+    <h3>前置任务</h3><p>仅作计划提醒，不自动修改任务状态。</p>
+    ${tasks.length ? `<div class="grid-2">
+      <label>任务<select class="select" id="plan-next">${options}</select></label>
+      <label>等待完成<select class="select" id="plan-before"><option value="">无前置任务</option>${options}</select></label>
+      </div><button class="btn btn-sm" id="plan-save">保存依赖</button>` : "请先创建任务"}
+    <h3>甘特图 · 创建日至截止日</h3>
+    ${rows(spans.map(({t,start,end}) => link("tasks",t.id,t.title)+" · "+esc(t.due_date)+
+      `<div class="progress-bar"><div class="progress-fill" style="margin-left:${100*(start-first)/width}%;width:${100*(end-start+86400000)/width}%"></div></div>`),"暂无带截止日的任务")}
+    <h3>日程 · 按目标日</h3>
+    ${days.length ? '<label>月份（清空查看全部）<input type="month" class="input" id="plan-month"></label><div id="plan-dates"></div>' : "暂无已排期事项"}`;
+  if (days.length) calendar(el, days, today);
+  if (!tasks.length) return;
+  const next = el.querySelector("#plan-next"), before = el.querySelector("#plan-before");
+  next.onchange = () => {
+    before.value = plan.predecessors[next.value] || "";
+    for (const option of before.options) option.disabled = option.value === next.value;
+  };
+  next.onchange();
+  el.querySelector("#plan-save").onclick = async function () {
+    const edges = Object.entries(plan.predecessors);
+    const valid = edges.filter(([id, prev]) => byId.has(id) && byId.has(prev));
+    if (edges.length !== valid.length && !await confirmDialog({
+      title: "检查任务依赖", message: `有 ${edges.length - valid.length} 条依赖涉及已移出或删除的任务。保存时一并移除这些依赖？`,
+      confirmText: "移除失效依赖并保存",
+    })) return;
+    const predecessors = Object.fromEntries(valid);
+    if (before.value) predecessors[next.value] = before.value;
+    else delete predecessors[next.value];
+    this.disabled = true;
+    try {
+      await api.put("/projects/" + project.id, {expected_plan: plan, plan: {...plan, predecessors}});
+      await reload();
+    } catch (err) { showToast(err.message, "error"); }
+    finally { this.disabled = false; }
+  };
+}
+
+export async function renderProjectPanel(el, tab, project, tasks, records, timeline, list, reload) {
+  const pid = project.id;
+  el.textContent = "正在读取项目数据…";
+  try {
+    if (tab === "resources") {
+      const reports = await list("/reports?project_id=" + pid);
+      const attachments = records.flatMap(r => (r.attachments || []).map(a =>
+        link("notes", r.id, a.original_name || a.id) + " · " + esc(r.title)));
+      const tools = new Set(["project-retro-aggregator","meeting-action-extractor","git-activity-sync",
+        "focus-timer","doc-importer","issue-tracker-sync"]);
+      const actions = getRegisteredRoutes().filter(r => tools.has(r.pluginId)).map(r =>
+        `<a class="btn btn-sm" href="#/${encodeURIComponent(r.route)}?project_id=${encodeURIComponent(pid)}">${esc(r.label)}</a>`);
+      el.innerHTML = `<h3>项目工具</h3><div style="display:flex;gap:8px;flex-wrap:wrap">${actions.join("") || "暂无启用工具"}</div>
+        <h3>报告与版本</h3>${rows(reports.items.map(r => link("reports",r.id, (r.report_date || "")+" · "+(r.title || project.name))),"暂无报告，请在阶段总结生成")}
+        <h3>附件 · 打开来源记录</h3>${rows(attachments,"暂无记录附件")}`;
+      return;
+    }
+    const issues = await list("/problems?project_id=" + pid);
+    if (tab === "plan") return renderPlan(el, project, tasks, timeline, issues.items, reload);
+    el.innerHTML = `<button class="btn btn-primary btn-sm" id="project-issue">新建项目问题</button>
+      ${rows(issues.items.map(i => link("problems", i.id, i.title) + " · " + esc(i.status) + " · " + esc(i.severity)), "暂无项目问题")}`;
+    el.querySelector("#project-issue").onclick = () => form("新建项目问题",
+      '<label>标题<input class="input" id="issue-name"></label><label>现象<textarea class="textarea" id="issue-body"></textarea></label>',
+      value => {
+        const title = value("issue-name");
+        if (!title) throw new Error("请填写问题标题");
+        return api.post("/problems", {title, project_id: pid, phenomenon: value("issue-body")});
+      },reload);
+  } catch (error) {
+    el.textContent = error.message || "读取项目数据失败，请重试";
+  }
+}

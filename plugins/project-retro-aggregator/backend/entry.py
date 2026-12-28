@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import threading
+from functools import wraps
 import uuid
 from datetime import date
 from pathlib import Path
@@ -24,6 +27,7 @@ class RetroGenerateRequest(BaseModel):
 
 
 class RetroSaveRequest(BaseModel):
+    request_id: uuid.UUID | None = None
     project_id: str = Field(..., min_length=1)
     target: Literal["knowledge", "record"] = "knowledge"
     title: str = Field(..., min_length=1, max_length=200)
@@ -46,9 +50,11 @@ def _load_retros(ctx: PluginContext) -> list[dict[str, Any]]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+        if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+            raise ValueError("invalid retrospective history")
+        return data
+    except Exception as exc:
+        raise AppError("E-4007", "复盘历史无法读取", status_code=409) from exc
 
 
 def _save_retros(ctx: PluginContext, items: list[dict[str, Any]]) -> None:
@@ -506,6 +512,14 @@ def _build_llm_grounding_prompt(bundle: dict[str, Any]) -> str:
 def register(ctx: PluginContext) -> None:
     """Register project-retro-aggregator routes on the plugin router."""
     router = ctx.create_router()
+    lock = threading.RLock()
+
+    def serialized(fn):
+        @wraps(fn)
+        def execute(*args, **kwargs):
+            with lock:
+                return fn(*args, **kwargs)
+        return execute
 
     @router.get("/projects")
     def list_projects() -> dict[str, Any]:
@@ -641,49 +655,26 @@ def register(ctx: PluginContext) -> None:
         if not clean_tags:
             clean_tags = ["项目复盘", proj["slug"]]
 
-        if body.target == "knowledge":
-            created = ctx.knowledge.create_article(
-                KnowledgeCreate(
-                    type="memory",
-                    title=title,
-                    content=content,
-                    project_id=body.project_id,
-                    reading_status="read",
-                    tags=clean_tags,
-                )
-            )
-            href = f"#/knowledge/{created['id']}"
-        else:
-            created = ctx.records.create_record(
-                RecordCreate(
-                    type="note",
-                    title=title,
-                    content=content,
-                    project_id=body.project_id,
-                    tags=clean_tags,
-                    source="manual",
-                )
-            )
-            href = f"#/notes/{created['id']}"
-
-        entry = {
-            "retro_id": str(uuid.uuid4()),
-            "project_id": body.project_id,
-            "project_name": proj["name"],
-            "target": body.target,
-            "entity_id": created["id"],
-            "title": title,
-            "tags": clean_tags,
-            "href": href,
-            "created_at": now_iso(ctx.settings.tz),
-        }
-        history = _load_retros(ctx)
-        history.insert(0, entry)
-        _save_retros(ctx, history)
-
+        common = dict(title=title, content=content, project_id=body.project_id, tags=clean_tags)
+        request = (KnowledgeCreate(type="memory", reading_status="read", **common)
+                   if body.target == "knowledge" else RecordCreate(type="note", source="manual", **common))
+        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+        with lock:
+            entry, fresh = ctx.commit_retrospective(request, {
+                "retro_id": str(body.request_id or uuid.uuid4()), "fingerprint": fingerprint,
+                "project_id": body.project_id, "project_name": proj["name"],
+                "target": body.target, "title": title, "tags": clean_tags,
+                "created_at": now_iso(ctx.settings.tz),
+            })
+        if fresh:
+            try:
+                ctx.emit_event(body.target + ".created", {**common, "id": entry["entity_id"], "type": request.type})
+            except Exception:
+                ctx.logger.warning("Retrospective saved, event dispatch unavailable")
         return {"code": 0, "message": "复盘白皮书已保存", "data": entry}
 
     @router.get("/history")
+    @serialized
     def list_retro_history(q: str = "") -> dict[str, Any]:
         raw_items = _load_retros(ctx)
         active_items, persist_kept = ctx.filter_active_history(raw_items)
@@ -698,6 +689,7 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "ok", "data": {"items": active_items, "total": len(active_items)}}
 
     @router.post("/history/batch")
+    @serialized
     def batch_retro_history(payload: RetroHistoryBatchReq) -> dict[str, Any]:
         ids = {str(x).strip() for x in payload.retro_ids if str(x).strip()}
         if not ids:
@@ -709,6 +701,7 @@ def register(ctx: PluginContext) -> None:
         return {"code": 0, "message": "批量移除成功", "data": {"deleted": removed}}
 
     @router.delete("/history/{retro_id}")
+    @serialized
     def delete_retro_history_item(retro_id: str) -> dict[str, Any]:
         items = _load_retros(ctx)
         kept = [it for it in items if str(it.get("retro_id") or "") != retro_id]

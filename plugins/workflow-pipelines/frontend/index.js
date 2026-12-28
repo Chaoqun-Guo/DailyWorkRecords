@@ -755,7 +755,7 @@ export function register(uiCtx) {
     try {
       const res = await uiCtx.api.post("trigger", {
         topic,
-        payload: { id: entity?.id || "", title, content },
+        payload: { id: entity?.id || "", title, content, project_id: entity?.project_id || null },
       });
       await uiCtx.refreshLookups?.();
       uiCtx.showToast(`事件 ${topic} 已触发：命中 ${res.matched_count || 0} 条流水线`, "success");

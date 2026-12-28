@@ -173,6 +173,7 @@ class TrashService:
                 if entity_type == "project":
                     if len(Path(rel).parts) != 4 or Path(rel).name != "README.md":
                         raise AppError("E-4003", "项目路径异常", status_code=403)
+                    conn.execute("DELETE FROM app_config WHERE key=?", ("project.activity:" + entity_id,))
                     remove_tree(batch, batch.target(rel).parent)
                     for report in conn.execute("SELECT id, file_path FROM report_metadata WHERE project_id=?",
                                                (entity_id,)).fetchall():

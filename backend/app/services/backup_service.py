@@ -187,6 +187,8 @@ class BackupService:
                 # Legacy links have no Markdown representation. Stage inside the same transaction.
                 conn.execute("""CREATE TEMP TABLE rebuild_legacy_links AS
                                 SELECT id, record_id, target_type, target_id, created_at FROM record_relations""")
+                conn.execute("""CREATE TEMP TABLE rebuild_project_links AS SELECT source_id,target_id,created_at
+                                FROM wikilinks WHERE source_type='project' AND target_type='knowledge'""")
                 # Clear rebuildable tables while preserving app_config and sync_status
                 for tbl in (
                     "wikilinks",
@@ -613,6 +615,11 @@ class BackupService:
                        OR (l.target_type='problem' AND EXISTS (SELECT 1 FROM problems WHERE id=l.target_id))
                 """)
                 conn.execute("DROP TABLE temp.rebuild_legacy_links")
+                conn.execute("""INSERT INTO wikilinks(source_type,source_id,target_type,target_id,target_title,created_at)
+                    SELECT 'project',p.id,'knowledge',k.id,k.title,l.created_at
+                    FROM temp.rebuild_project_links l JOIN projects p ON p.id=l.source_id
+                    JOIN knowledge_articles k ON k.id=l.target_id WHERE k.project_id IS NOT p.id""")
+                conn.execute("DROP TABLE temp.rebuild_project_links")
 
             elapsed_ms = int((time.monotonic() - start_t) * 1000)
             logger.info("SQLite index rebuilt", extra={"data": {**counts, "duration_ms": elapsed_ms}})

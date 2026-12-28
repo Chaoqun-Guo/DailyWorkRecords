@@ -467,6 +467,8 @@ class SystemInitService:
                 table = kind + "s"
                 deleted[kind + "_id"] = {r["id"] for r in conn.execute(f"SELECT id, is_deleted FROM {table}")
                                           if ("trash" if r["is_deleted"] else table) in sel_set}
+            for pid in deleted["project_id"]:
+                conn.execute("DELETE FROM app_config WHERE key=?", ("project.activity:" + pid,))
             for report in conn.execute("SELECT id, file_path, project_id FROM report_metadata").fetchall():
                 rel = report["file_path"]
                 if not rel.startswith(("projects/", "trash/projects/")):

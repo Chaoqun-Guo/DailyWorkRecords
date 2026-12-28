@@ -10,6 +10,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.project_activity import changed
 from app.services.file_batch import mutation, validate_links
 from app.services.inbox_links import source_detail
 from app.repositories.markdown_repo import MarkdownRepo
@@ -259,6 +260,7 @@ class ProblemService:
         with batch.transaction() as conn:
             validate_links(conn, updated, existing)
             ProblemRepo.update(conn, problem_id, updated)
+            changed(conn, "problem", existing, updated)
             ProblemRepo.sync_fts(
                 conn,
                 problem_id,

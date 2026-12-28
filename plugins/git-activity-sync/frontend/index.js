@@ -9,7 +9,8 @@ export function register(uiCtx) {
     return `${y}-${m}-${day}`;
   }
 
-  async function renderGitSync(container) {
+  async function renderGitSync(container, { query } = {}) {
+    const originProject = query?.get("project_id");
     let sourceTab = "remote"; // remote | paste
     let groups = [];
     let selectedKeys = new Set();
@@ -18,7 +19,7 @@ export function register(uiCtx) {
     let activeDate = localDateOffset(0);
 
     const projOpts = (uiCtx.store.projects || [])
-      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === originProject ? "selected" : ""}>${esc(p.name)}</option>`)
       .join("");
 
     container.innerHTML = `

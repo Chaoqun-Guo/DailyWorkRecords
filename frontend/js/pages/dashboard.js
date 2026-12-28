@@ -157,6 +157,7 @@ function renderCoreModuleHtml(moduleId, { today, stats, recent, projects, heatma
                 <a href="#/projects/${p.id}" style="display:block;padding:8px 0;border-bottom:1px solid var(--color-border)">
                   <div style="display:flex;justify-content:space-between;margin-bottom:4px">
                     <strong>${escapeHtml(p.name)}</strong>
+                    <small>项目更新 ${escapeHtml(formatTimeShort(p.updated_at))}</small>
                     <span style="font-size:12px;color:var(--color-text-secondary)">${p.done_tasks}/${p.total_tasks} (${p.progress_percent}%)</span>
                   </div>
                   <div class="progress-bar"><div class="progress-fill" style="width:${p.progress_percent}%"></div></div>

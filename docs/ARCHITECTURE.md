@@ -181,3 +181,10 @@ record_relations 为历史兼容表，现行关系来自记录外键和 wikilink
 - ReportService 生成时将分组 ID 写入 Markdown 文件头 generation_sources。日报待办取实际展示的前八条，周报包含引用的日报，月报含统计输入，项目报告包括用于总数的记录和未取消任务。编辑延续、再生成替换、回滚取目标快照。查询时核对文件 ID 和版本，分类型批量解析当前有效标题，不推断旧版本来源或创建新表。
 - PluginManager._assembly 用有向图排列启动和初始化的候选，实际重装仍限已选范围。缺失、版本异常和环在诊断中可见。直挂目录、插件数据与导航偏好不由装配器改写。
 - 受控 SQLite 游标计时覆盖 execute、executemany、executescript 和 fetch 系列，按单次驱动调用统计，逐行迭代不逐项计数。保留最近 20 次至少 100 ms 的样本，按动词白名单分类，不存 SQL、参数、游标或连接详情。统计限本进程当前库实例。
+
+## 项目上下文与一致性
+
+- 项目详情从 SQLite 和对应 README 汇合。POST /projects 的 template 可取 blank、research、delivery。模板任务及独立里程碑与项目共用文件撤销日志和 SQL 事务，提交后才分发任务事件。PUT /projects/{id} 保留正文和扩展文件头。plan 包含 goal、start、end 及以任务 ID 映射前置 ID 的 predecessors。网页随更新提交 expected_plan，计划冲突返回 409。修改依赖须同项目、无环。
+- project_activity 在状态变更事务中写 app_config 的 project.activity:{id}，仅保留最近 500 次类型、标识、状态与时间。时间线只解析当前项目可见实体的标题。迁出、回收或删除后不展示原事件，项目彻底删除或初始化时清理对应键。风险和趋势由页面根据项目时区当日、任务、问题、里程碑与变化计算。
+- 知识主归属在 knowledge_articles.project_id 与 Markdown。独立引用在 wikilinks（project → knowledge），列表和检索用并集，图谱显示关联。项目或文档永久删除时清理对应边。原库原地重建索引时在同一事务暂存并恢复有效引用。回收中的项目仍是历史关联目标，严格检查验证索引路径和文件，新增关系要求活动实体。
+- 复盘正文、索引与插件目录的 retros.json 共用 FileBatch。固定内部目标只映射到该插件历史，单进程锁串行化历史操作。回执保留期内，重复 UUID 和相同请求回读原目标，内容变化拒绝。提交后事件失败记录警告，不重复写入。事件边界见插件手册。

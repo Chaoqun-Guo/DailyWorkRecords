@@ -571,7 +571,15 @@ export function renderSidebarPlugins() {
   syncActiveRouteHighlight();
 }
 
+let generation = 0;
+let reload = Promise.resolve();
+
 export function unloadAllPlugins() {
+  generation++;
+  clearRegistrations();
+}
+
+function clearRegistrations() {
   for (const [, cleanup] of loadedPlugins.entries()) {
     if (typeof cleanup === "function") {
       try {
@@ -742,8 +750,13 @@ function createPluginUiContext(plugin) {
   };
 }
 
-export async function loadActivePlugins() {
-  unloadAllPlugins();
+export function loadActivePlugins() {
+  const session = generation;
+  reload = reload.catch(() => {}).then(() => session === generation && refreshPlugins(session));
+  return reload;
+}
+
+async function refreshPlugins(session) {
   let res;
   let prefRes = null;
   try {
@@ -753,14 +766,19 @@ export async function loadActivePlugins() {
     ]);
     res = activeRes;
     prefRes = prefs;
-  } catch (_) {
-    return;
+    if (!Array.isArray(res?.items)) throw new Error("插件列表无效");
+  } catch (err) {
+    if (session === generation) showToast("插件列表刷新失败，请重试", "error");
+    return false;
   }
+  if (session !== generation) return false;
+  clearRegistrations();
   if (prefRes) {
     applyServerPrefs(prefRes);
   }
 
   const items = res.items || [];
+  let failures = 0;
   const cacheBust = Date.now();
   for (const plugin of items) {
     if (plugin.frontend_style) {
@@ -773,15 +791,26 @@ export async function loadActivePlugins() {
     if (plugin.frontend_entry) {
       try {
         const mod = await import(`${plugin.frontend_entry}?v=${cacheBust}`);
-        if (typeof mod.register === "function") {
+        if (session !== generation) return false;
+        if (typeof mod.register !== "function") throw new Error("缺少 register");
+        {
           const cleanup = await mod.register(createPluginUiContext(plugin));
+          if (session !== generation) {
+            if (typeof cleanup === "function") cleanup();
+            clearRegistrations();
+            return false;
+          }
           loadedPlugins.set(plugin.id, cleanup);
         }
       } catch (err) {
+        failures++;
         console.warn(`Plugin ${plugin.id} frontend failed to load:`, err);
       }
     }
   }
+  if (session !== generation) return false;
   pluginsBootstrapped = true;
   renderSidebarPlugins();
+  if (failures) showToast(`${failures} 个插件加载失败，请刷新后重试`, "warning");
+  return !failures;
 }

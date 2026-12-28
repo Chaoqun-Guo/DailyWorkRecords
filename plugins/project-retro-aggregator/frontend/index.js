@@ -256,13 +256,27 @@ export function register(uiCtx) {
         .join("");
     }
 
+    let revision = 0;
+    let pending = null;
+    const saveButton = container.querySelector("#pra-save-btn");
+    const aiButton = container.querySelector("#pra-ai-btn");
+    const valid = (id, version) => version === revision && selectEl.isConnected && selectEl.value === id;
     async function loadPreview(projectId) {
+      const version = ++revision;
+      currentBundle = null;
+      saveButton.disabled = aiButton.disabled = true;
+      workspaceEl.classList.add("hidden");
       if (!projectId) return;
-      workspaceEl.classList.remove("hidden");
       bannerEl.classList.add("hidden");
       try {
         const data = await uiCtx.api.get(`preview/${encodeURIComponent(projectId)}`);
+        if (!valid(projectId, version)) return;
+        if (data.project?.id !== projectId) throw new Error("项目已变化，请重新加载");
         currentBundle = data;
+        workspaceEl.classList.remove("hidden");
+        saveButton.disabled = aiButton.disabled = false;
+        saveButton.textContent = "💾 保存复盘白皮书";
+        aiButton.textContent = "✨ AI 提炼复盘结论";
         renderKpis(data.metrics);
         renderMilestones(data.milestones || [], data.metrics);
         renderProblems(data.problems || [], data.metrics);
@@ -273,6 +287,10 @@ export function register(uiCtx) {
         spanHintEl.textContent = `周期跨度：${data.metrics?.date_span?.label || "暂无"} · 关联记录 ${data.metrics?.records_total ?? 0} 条`;
         setEditorMode("edit");
       } catch (err) {
+        if (!valid(projectId, version)) return;
+        currentBundle = null;
+        saveButton.disabled = aiButton.disabled = true;
+        workspaceEl.classList.add("hidden");
         uiCtx.showToast(err.message || "加载项目复盘预览失败", "error");
       }
     }
@@ -442,11 +460,14 @@ export function register(uiCtx) {
     container.querySelector("#pra-ai-btn").onclick = async () => {
       const pid = selectEl.value;
       if (!pid) return uiCtx.showToast("请先选择一个项目", "warning");
-      const btn = container.querySelector("#pra-ai-btn");
+      const version = revision;
+      if (currentBundle?.project?.id !== pid || aiButton.disabled) return;
+      const btn = aiButton;
       btn.disabled = true;
       btn.textContent = "⏳ AI 提炼中…";
       try {
         const res = await uiCtx.api.post("generate", { project_id: pid, use_ai: true });
+        if (!valid(pid, version)) return;
         editorEl.value = res.markdown || editorEl.value;
         bannerEl.classList.remove("hidden");
         bannerEl.textContent = res.ai_message || (res.ai_used ? "AI 复盘结论已融入白皮书" : "已降级为本地规则生成");
@@ -455,7 +476,7 @@ export function register(uiCtx) {
       } catch (err) {
         uiCtx.showToast(err.message || "生成复盘结论失败", "error");
       } finally {
-        if (btn.isConnected) {
+        if (valid(pid, version)) {
           btn.disabled = false;
           btn.textContent = "✨ AI 提炼复盘结论";
         }
@@ -474,27 +495,30 @@ export function register(uiCtx) {
         .map((t) => t.trim())
         .filter(Boolean);
 
-      const btn = container.querySelector("#pra-save-btn");
+      const version = revision;
+      const btn = saveButton;
+      if (btn.disabled || currentBundle?.project?.id !== pid) return;
+      const payload = { project_id: pid, target: targetSelect.value, title, content, tags };
+      const key = JSON.stringify(payload);
+      if (pending?.key !== key) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        pending = { key, id: Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("") };
+      }
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const saved = await uiCtx.api.post("save", {
-          project_id: pid,
-          target: targetSelect.value,
-          title,
-          content,
-          tags,
-        });
-        await uiCtx.refreshLookups();
+        const saved = await uiCtx.api.post("save", { ...payload, request_id: pending.id });
+        if (!valid(pid, version)) return;
+        await uiCtx.refreshLookups().catch(() => uiCtx.showToast("已保存，列表刷新失败", "warning"));
         uiCtx.showToast("《项目复盘白皮书》已保存并建立索引", "success");
         await loadHistory();
-        if (saved.href) {
+        if (valid(pid, version) && saved.href) {
           window.location.hash = saved.href;
         }
       } catch (err) {
         uiCtx.showToast(err.message || "保存复盘白皮书失败", "error");
       } finally {
-        if (btn.isConnected) {
+        if (valid(pid, version)) {
           btn.disabled = false;
           btn.textContent = "💾 保存复盘白皮书";
         }

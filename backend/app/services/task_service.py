@@ -9,6 +9,7 @@ from typing import Any
 from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
+from app.services.project_activity import changed
 from app.services.file_batch import mutation, validate_links
 from app.services.inbox_links import source_detail
 from app.repositories.markdown_repo import MarkdownRepo
@@ -245,6 +246,7 @@ class TaskService:
         with batch.transaction() as conn:
             validate_links(conn, updated, existing)
             TaskRepo.update(conn, task_id, updated)
+            changed(conn, "task", existing, updated)
             TaskRepo.sync_fts(conn, task_id, updated["title"], updated["description"], new_body)
             saved = TaskRepo.get_by_id(conn, task_id)
         return self._enrich(saved or updated, include_content=True), existing["status"]

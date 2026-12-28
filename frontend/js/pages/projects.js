@@ -1,3 +1,4 @@
+import { renderProjectPanel, editProject } from "../components/project-panel.js";
 import { api } from "../api.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
@@ -42,19 +43,24 @@ export async function renderProjects(container, { param }) {
           <input id="pm-slug" class="input" placeholder="例如：personal-km" />
         </div>
         <div class="form-group">
+          <label class="form-label" for="pm-template">项目模板</label>
+          <select class="select" id="pm-template"><option value="blank">空白项目</option><option value="delivery">交付项目 · 3 项任务和交付复盘里程碑</option><option value="research">研究项目 · 3 项任务和整理结论里程碑</option></select>
           <label class="form-label">简要描述</label>
           <textarea id="pm-desc" class="textarea" rows="3"></textarea>
         </div>
       `,
       footerHtml: `<button class="btn btn-primary" id="pm-save">创建项目</button>`,
       onMount: (box, close) => {
-        box.querySelector("#pm-save").onclick = async () => {
+        const create = box.querySelector("#pm-save");
+        create.onclick = async () => {
+          if (create.disabled) return;
           const name = box.querySelector("#pm-name").value.trim();
           const slug = box.querySelector("#pm-slug").value.trim() || null;
           const description = box.querySelector("#pm-desc").value;
           if (!name) return showToast("请输入项目名称", "warning");
+          create.disabled = true;
           try {
-            const p = await api.post("/projects", { name, slug, description });
+            const p = await api.post("/projects", { name, slug, description, template: box.querySelector("#pm-template").value });
             close();
             await refreshLookups();
             selectedId = p.id;
@@ -62,6 +68,7 @@ export async function renderProjects(container, { param }) {
             await loadProjects();
             await loadProjectHome(p.id);
           } catch (err) {
+            create.disabled = false;
             showToast(err.message, "error");
           }
         };
@@ -117,7 +124,10 @@ export async function renderProjects(container, { param }) {
     }
   }
 
+  let detailGeneration = 0;
   async function loadProjectHome(pid, initialTab = "overview") {
+    if (pid !== selectedId) return;
+    const version = ++detailGeneration;
     const home = container.querySelector("#proj-home-area");
     home.innerHTML = skeletonLines(4);
     try {
@@ -128,7 +138,7 @@ export async function renderProjects(container, { param }) {
         api.get(`/projects/${pid}/timeline`),
         projectItems(`/knowledge/articles?project_id=${pid}`),
       ]);
-      if (selectedId !== pid || !home.isConnected) return;
+      if (version !== detailGeneration || selectedId !== pid || !home.isConnected) return;
       let activeTab = initialTab;
       const msBySource = new Set(
         (proj.milestones || [])
@@ -161,7 +171,8 @@ export async function renderProjects(container, { param }) {
                 <h2 style="margin:0">${escapeHtml(proj.name)} <span class="badge badge-${proj.status}">${proj.status}</span></h2>
                 <span style="font-size:12px;color:var(--color-text-muted)">目录: <code>${escapeHtml(proj.file_path)}</code></span>
               </div>
-              <div style="display:flex;gap:8px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm" id="ph-edit">编辑项目</button>
                 <select id="ph-status" class="select" style="width:120px">
                   ${["active", "paused", "completed", "archived"].map((s) => `<option value="${s}" ${proj.status === s ? "selected" : ""}>${s}</option>`).join("")}
                 </select>
@@ -174,6 +185,9 @@ export async function renderProjects(container, { param }) {
             <div class="tabs">
               ${[
                 ["overview", "主页文档"],
+                ["plan", "计划与风险"],
+                ["problems", "项目问题"],
+                ["resources", "报告与资源"],
                 ["tasks", `任务 (${tasksRes.total})`],
                 ["records", `记录 (${recsRes.total})`],
                 ["timeline", `时间线 (${timelineRes.total})`],
@@ -188,12 +202,25 @@ export async function renderProjects(container, { param }) {
           </div>
         `;
 
-        home.querySelector("#ph-status").onchange = async (e) => {
-          await api.put(`/projects/${pid}`, { status: e.target.value });
-          showToast("项目状态已更新", "success");
-          loadProjects();
-          loadProjectHome(pid);
+        const reload = async (tab = activeTab) => {
+          await Promise.all([refreshLookups(), loadProjects()]);
+          await loadProjectHome(pid, tab);
         };
+        home.querySelector("#ph-edit").onclick = () => editProject(proj, reload);
+        async function changeStatus(select, save, label) {
+          select.disabled = true;
+          try {
+            await save();
+            showToast(label, "success");
+          } catch (err) {
+            showToast(err.message, "error");
+          } finally {
+            select.disabled = false;
+            await reload();
+          }
+        }
+        home.querySelector("#ph-status").onchange = e => changeStatus(e.target,
+          () => api.put(`/projects/${pid}`, { status: e.target.value }), "项目状态已更新");
         mountEntityActions(home.querySelector("#ph-plugin-actions"), "project", proj);
         home.querySelector("#ph-archive").onclick = async () => {
           await api.post(`/projects/${pid}/archive`);
@@ -223,7 +250,9 @@ export async function renderProjects(container, { param }) {
         });
 
         const tabBody = home.querySelector("#ph-tab-body");
-        if (activeTab === "overview") {
+        if (["plan", "problems", "resources"].includes(activeTab)) {
+          renderProjectPanel(tabBody, activeTab, proj, tasksRes.items, recsRes.items, timelineRes.items, projectItems, reload);
+        } else if (activeTab === "overview") {
           mountMarkdownEditor(tabBody, {
             initialValue: proj.content,
             onSave: async (val) => {
@@ -266,7 +295,7 @@ export async function renderProjects(container, { param }) {
                           ? `<span class="badge badge-done">🏁 已为里程碑</span>`
                           : `<button type="button" class="btn btn-sm" data-ms-mark="task" data-ms-id="${t.id}" data-ms-title="${escapeHtml(t.title)}">🏁 设为里程碑</button>`
                       }
-                      <a href="#/tasks" class="btn btn-sm">看板</a>
+                      <a href="#/tasks/${encodeURIComponent(t.id)}" class="btn btn-sm">详情与编辑</a>
                     </div>
                   </div>`
                     )
@@ -274,27 +303,28 @@ export async function renderProjects(container, { param }) {
                 : "<p>该项目暂无任务</p>"
             }
           `;
-          tabBody.querySelector("#pt-add").onclick = async () => {
+          tabBody.querySelector("#pt-add").onclick = async function () {
+            if (this.disabled) return;
             const title = tabBody.querySelector("#pt-title").value.trim();
             if (!title) return showToast("请输入任务标题", "warning");
-            await api.post("/tasks", {
-              title,
-              priority: tabBody.querySelector("#pt-prio").value,
-              due_date: tabBody.querySelector("#pt-due").value || null,
-              project_id: pid,
-            });
-            await refreshLookups();
+            this.disabled = true;
+            try {
+              await api.post("/tasks", {
+                title,
+                priority: tabBody.querySelector("#pt-prio").value,
+                due_date: tabBody.querySelector("#pt-due").value || null,
+                project_id: pid,
+              });
+            } catch (err) {
+              this.disabled = false;
+              return showToast(err.message, "error");
+            }
             showToast("项目任务已创建", "success");
-            loadProjectHome(pid);
+            await reload("tasks");
           };
           tabBody.querySelectorAll("[data-pt-status]").forEach((sel) => {
-            sel.onchange = async () => {
-              await api.patch(`/tasks/${sel.dataset.ptStatus}/status`, { status: sel.value });
-              await refreshLookups();
-              showToast("任务状态已更新", "success");
-              loadProjects();
-              loadProjectHome(pid, "tasks");
-            };
+            sel.onchange = () => changeStatus(sel,
+              () => api.patch(`/tasks/${sel.dataset.ptStatus}/status`, { status: sel.value }), "任务状态已更新");
           });
           tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
             btn.onclick = () =>
@@ -325,7 +355,7 @@ export async function renderProjects(container, { param }) {
         } else if (activeTab === "timeline") {
           tabBody.innerHTML = timelineRes.items
             .map((ev) => {
-              const canMark = ev.event_type !== "milestone";
+              const canMark = !["milestone","transition"].includes(ev.event_type);
               const srcType = ev.source_type || "timeline";
               return `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--color-border)">
@@ -666,7 +696,7 @@ export async function renderProjects(container, { param }) {
                     <a href="#/knowledge/${a.id}" style="flex:1"><strong>${a.type === "memory" ? "🧠" : "📖"} ${escapeHtml(a.title)}</strong></a>
                     <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
                       <span class="badge">${escapeHtml(a.reading_status)}</span>
-                      <button type="button" class="btn btn-sm" data-pk-unlink="${a.id}" data-pk-title="${escapeHtml(a.title)}">取消关联</button>
+                      <button type="button" class="btn btn-sm" data-pk-unlink="${a.id}" data-pk-title="${escapeHtml(a.title)}">${a.project_id === pid ? "解除归属" : "取消引用"}</button>
                     </div>
                   </div>`
                     )
@@ -711,7 +741,7 @@ export async function renderProjects(container, { param }) {
                           </div>
                           <div class="settings-row-actions">
                             <button type="button" class="btn btn-sm ${already ? "" : "btn-primary"}" data-pk-pick="${a.id}" ${already ? "disabled" : ""}>
-                              ${already ? "已关联" : "+ 关联"}
+                              ${already ? "已关联" : a.project_id ? "+ 引用（保留原归属）" : "+ 归入当前项目"}
                             </button>
                           </div>
                         </div>`;
@@ -751,7 +781,7 @@ export async function renderProjects(container, { param }) {
             btn.onclick = async () => {
               const ok = await confirmDialog({
                 title: "取消关联知识文档",
-                message: `确定取消「${btn.dataset.pkTitle || ""}」与当前项目的关联吗？（不会删除该知识文档）`,
+                message: `确定对「${btn.dataset.pkTitle || ""}」执行「${btn.textContent.trim()}」吗？文档和其他项目的关联会保留。`,
                 confirmText: "确认取消关联",
               });
               if (!ok) return;
@@ -821,6 +851,7 @@ export async function renderProjects(container, { param }) {
 
       renderTabs();
     } catch (err) {
+      if (version !== detailGeneration || selectedId !== pid) return;
       home.innerHTML = `<div class="card">加载项目详情失败: ${escapeHtml(err.message)}</div>`;
     }
   }

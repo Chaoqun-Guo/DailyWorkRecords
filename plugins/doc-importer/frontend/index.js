@@ -1,7 +1,8 @@
 export function register(uiCtx) {
   const cfg = uiCtx.plugin?.config || {};
 
-  async function renderDocImporter(container) {
+  async function renderDocImporter(container, { query } = {}) {
+    const originProject = query?.get("project_id");
     let inputMode = "file"; // file | paste
     let parsedData = null;
     let sectionsState = [];
@@ -102,7 +103,7 @@ export function register(uiCtx) {
                 <select id="di-imp-proj" class="select">
                   <option value="">不关联项目</option>
                   ${(uiCtx.store.projects || [])
-                    .map((p) => `<option value="${uiCtx.escapeHtml(p.id)}">${uiCtx.escapeHtml(p.name)}</option>`)
+                    .map((p) => `<option value="${uiCtx.escapeHtml(p.id)}" ${p.id === originProject ? "selected" : ""}>${uiCtx.escapeHtml(p.name)}</option>`)
                     .join("")}
                 </select>
               </div>

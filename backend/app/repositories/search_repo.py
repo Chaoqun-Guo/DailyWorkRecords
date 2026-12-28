@@ -59,8 +59,9 @@ class SearchRepo:
                 continue
             where = [] if kind == "report" else ["e.is_deleted = 0"]
             if project_id:
-                where.append("e.project_id = ?")
-                params.append(project_id)
+                from app.repositories.knowledge_repo import project_scope
+                where.append(project_scope("e") if kind == "knowledge" else "e.project_id = ?")
+                params.extend([project_id] * (2 if kind == "knowledge" else 1))
             if start_date:
                 where.append(f"{date} >= ?")
                 params.append(start_date)

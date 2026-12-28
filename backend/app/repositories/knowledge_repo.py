@@ -6,6 +6,13 @@ import sqlite3
 from typing import Any
 
 
+def project_scope(alias: str) -> str:
+    if alias not in {"e", "ka", "k"}:
+        raise ValueError("unexpected alias")
+    return (f"({alias}.project_id = ? OR {alias}.id IN (SELECT target_id FROM wikilinks "
+            "WHERE source_type='project' AND source_id=? AND target_type='knowledge'))")
+
+
 class KnowledgeRepo:
     @staticmethod
     def insert(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
@@ -110,8 +117,8 @@ class KnowledgeRepo:
             where.append("ka.reading_status = ?")
             params.append(reading_status)
         if project_id:
-            where.append("ka.project_id = ?")
-            params.append(project_id)
+            where.append(project_scope("ka"))
+            params.extend([project_id, project_id])
         if tag:
             where.append(
                 "EXISTS (SELECT 1 FROM knowledge_tags kt JOIN tags t ON t.id = kt.tag_id "

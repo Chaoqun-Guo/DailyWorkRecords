@@ -59,6 +59,13 @@ class FileBatch:
         self.changes = {}
 
     def target(self, rel):
+        if rel == ":retro-history:":
+            # A fixed journal destination. Never accept a plugin-provided path.
+            root = self.settings.data_path
+            path = root / "plugins/project-retro-aggregator/retros.json"
+            if path.resolve() != path:
+                raise ValueError("unsafe history destination")
+            return path
         if rel is None:
             return self.settings.logs_path / "sync-manifest.json"
         root = self.settings.root_path

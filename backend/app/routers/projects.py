@@ -35,7 +35,8 @@ def _svc(request: Request, db: Database) -> ProjectService:
 def create_project(
     body: ProjectCreate, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).create_project(body))
+    from app.routers.entity_events import task_created
+    return ok_response(_svc(request, db).create_project(body, on_task=lambda task: task_created(request, task)))
 
 
 @router.get("")
@@ -75,6 +76,7 @@ def get_project_records(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _svc(request, db).require_project(project_id)
     items, total = RecordService(db, request.app.state.settings).list_records(
         project_id=project_id, page=page, page_size=page_size
     )
@@ -89,6 +91,7 @@ def get_project_tasks(
     page_size: int = Query(default=50, ge=1, le=100),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _svc(request, db).require_project(project_id)
     items, total = TaskService(db, request.app.state.settings).list_tasks(
         project_id=project_id, page=page, page_size=page_size
     )

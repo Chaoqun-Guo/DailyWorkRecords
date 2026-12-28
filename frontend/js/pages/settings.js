@@ -2390,7 +2390,10 @@ export async function renderSettings(container, { query } = {}) {
             !window.confirm("依赖或版本检查未通过，仍要启用？")) return;
         try {
           await api.post(`/plugins/${encodeURIComponent(plg.id)}/${action}`);
-          await loadActivePlugins();
+          if (!await loadActivePlugins()) {
+            showToast("启停已生效，请刷新页面重新加载插件入口", "warning");
+            return;
+          }
           showToast(plg.enabled ? `插件「${plg.name}」已停用` : `插件「${plg.name}」已启用`, "success");
           renderSettings(container);
         } catch (err) {

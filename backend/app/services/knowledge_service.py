@@ -177,6 +177,9 @@ class KnowledgeService:
                     RecordRepo.add_version(conn, "knowledge", article_id, version, path,
                                            "编辑前快照", "manual-edited", ts)
                 KnowledgeRepo.update(conn, article_id, updated)
+                if norm_proj_id and norm_proj_id != existing["project_id"]:
+                    conn.execute("""DELETE FROM wikilinks WHERE source_type='project' AND source_id=?
+                                    AND target_type='knowledge' AND target_id=?""", (norm_proj_id, article_id))
                 synced_tags = TagRepo.sync_knowledge_tags(conn, article_id, new_tags, ts)
                 WikilinkRepo.sync_links(conn, "knowledge", article_id, new_body, ts)
                 KnowledgeRepo.sync_fts(conn, article_id, updated["title"], new_body, synced_tags)
@@ -438,10 +441,12 @@ class KnowledgeService:
 
         if project_id:
             project_node_key = f"project:{project_id}"
+            references = {e["target"] for e in edges
+                          if e["source"] == project_node_key and e["target"].startswith("knowledge:")}
             nodes_map = {
                 nid: n
                 for nid, n in nodes_map.items()
-                if n["project_id"] == project_id or nid == project_node_key
+                if n["project_id"] == project_id or nid == project_node_key or nid in references
             }
             edges = [e for e in edges if e["source"] in nodes_map and e["target"] in nodes_map]
 

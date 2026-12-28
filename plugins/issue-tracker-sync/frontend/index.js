@@ -1,7 +1,8 @@
 export function register(uiCtx) {
   const esc = (v) => uiCtx.escapeHtml(v ?? "");
 
-  async function renderPage(container) {
+  async function renderPage(container, { query } = {}) {
+    const originProject = query?.get("project_id");
     let items = [];
     const selectedKeys = new Set();
 
@@ -14,6 +15,11 @@ export function register(uiCtx) {
         <button type="button" class="btn btn-sm" id="its-settings-btn">⚙️ 平台 Token 配置</button>
       </div>
 
+      <label>新导入任务或问题的归属项目
+        <select class="select" id="its-project"><option value="">不关联项目</option>
+          ${(uiCtx.store.projects || []).map(p => `<option value="${esc(p.id)}" ${p.id === originProject ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+        </select>
+      </label>
       <div class="its-grid">
         <div class="card">
           <h3 class="card-title">1. 拉取远端或导入离线 Issue JSON</h3>
@@ -152,7 +158,7 @@ export function register(uiCtx) {
       listEl.querySelectorAll(".its-to-task").forEach((b) => {
         b.onclick = async () => {
           try {
-            const res = await uiCtx.api.post("import-issues", { keys: [b.dataset.key], target: "task" });
+            const res = await uiCtx.api.post("import-issues", { keys: [b.dataset.key], target: "task", project_id: container.querySelector("#its-project").value || null });
             uiCtx.showToast(`导入完成（新增 ${res.created} / 更新 ${res.updated}）`, "success");
             await loadItems();
             await uiCtx.refreshLookups?.();
@@ -217,7 +223,7 @@ export function register(uiCtx) {
       const keys = Array.from(selectedKeys);
       if (!keys.length) return;
       try {
-        const res = await uiCtx.api.post("import-issues", { keys, target });
+        const res = await uiCtx.api.post("import-issues", { keys, target, project_id: container.querySelector("#its-project").value || null });
         uiCtx.showToast(`批量同步完成（新增 ${res.created} / 更新 ${res.updated}）`, "success");
         await loadItems();
         await uiCtx.refreshLookups?.();
@@ -302,6 +308,7 @@ export function register(uiCtx) {
       if (!items.length) return;
       try {
         const res = await uiCtx.api.post("import-issues", {
+          project_id: container.querySelector("#its-project").value || null,
           keys: items.map((x) => x.ext_key),
           target: "task",
         });

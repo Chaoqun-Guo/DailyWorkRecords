@@ -25,6 +25,11 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+# References survive a reversible project move. Missing files are checked separately.
+PROJECT_TARGETS = """SELECT id FROM projects WHERE is_deleted = 0 OR
+    (is_deleted = 1 AND deleted_at IS NOT NULL AND file_path = 'trash/projects/' || slug || '/README.md')"""
+
+
 class IntegrityService:
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db = db
@@ -57,7 +62,7 @@ class IntegrityService:
             # Broken relations
             bad_proj = conn.execute(
                 "SELECT id FROM records WHERE is_deleted = 0 AND project_id IS NOT NULL "
-                "AND project_id NOT IN (SELECT id FROM projects WHERE is_deleted = 0)"
+                f"AND project_id NOT IN ({PROJECT_TARGETS})"
             ).fetchall()
             for r in bad_proj:
                 broken_relations.append({"record_id": r["id"], "reason": "missing_project"})
@@ -165,10 +170,11 @@ class IntegrityService:
                 ("problems", "project_id", "projects", "problem_missing_project"),
                 ("knowledge_articles", "project_id", "projects", "knowledge_missing_project"),
             ):
+                targets = PROJECT_TARGETS if ref_tbl == "projects" else f"SELECT id FROM {ref_tbl} WHERE is_deleted = 0"
                 bad_rows = conn.execute(
                     f"SELECT id, {fk_col} AS ref_id FROM {tbl} "
                     f"WHERE is_deleted = 0 AND {fk_col} IS NOT NULL "
-                    f"AND {fk_col} NOT IN (SELECT id FROM {ref_tbl} WHERE is_deleted = 0)"
+                    f"AND {fk_col} NOT IN ({targets})"
                 ).fetchall()
                 for r in bad_rows:
                     broken_relations.append({"entity_table": tbl, "id": r["id"], "ref_id": r["ref_id"], "reason": reason})

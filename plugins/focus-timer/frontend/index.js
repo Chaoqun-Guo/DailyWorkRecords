@@ -220,7 +220,8 @@ export function register(uiCtx) {
     notifyListeners();
   }
 
-  async function renderFocusPage(container) {
+  async function renderFocusPage(container, { query } = {}) {
+    const originProject = query?.get("project_id");
     container.innerHTML = `
       <div class="page-header">
         <h1 class="page-title">🍅 专注番茄钟与工时</h1>
@@ -718,6 +719,10 @@ export function register(uiCtx) {
 
     try {
       await loadBackendData();
+      if (!state.running && !state.hasStarted && state.projects.some(p => p.id === originProject)) {
+        state.form.projectId = originProject;
+        state.form.taskId = "";
+      }
       renderDropdowns();
     } catch (err) {
       uiCtx.showToast(err.message || "加载专注数据失败", "error");

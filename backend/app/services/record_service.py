@@ -150,6 +150,12 @@ class RecordService:
         return list(dict.fromkeys([*explicit, *inline]))
 
     def _create_record(self, batch, req):
+        with batch.transaction() as conn:
+            row = self.stage_create(batch, conn, req)
+        logger.info("Record created", extra={"data": {"record_id": row["id"], "status": row["status"]}})
+        return self._enrich_record(row, include_content=True)
+
+    def stage_create(self, batch, conn, req):
         rec_id = str(uuid.uuid4())
         ts = now_iso(self.settings.tz)
         rec_date = req.record_date or today_str(self.settings.tz)
@@ -181,16 +187,13 @@ class RecordService:
         }
         attachments = self._attachment_ids(req.attachments, req.content)
         batch.entity(file_path, self._build_frontmatter(row, tags, attachments), req.content)
-        with batch.transaction() as conn:
-            validate_links(conn, row)
-            RecordRepo.insert(conn, row)
-            synced_tags = TagRepo.sync_record_tags(conn, rec_id, tags, ts)
-            AttachmentRepo.bind_to_record(conn, attachments, rec_id)
-            WikilinkRepo.sync_links(conn, "record", rec_id, req.content, ts)
-            RecordRepo.sync_fts(conn, rec_id, row["title"], req.content, synced_tags)
-
-        logger.info("Record created", extra={"data": {"record_id": rec_id, "status": status}})
-        return self._enrich_record(row, include_content=True)
+        validate_links(conn, row)
+        RecordRepo.insert(conn, row)
+        synced_tags = TagRepo.sync_record_tags(conn, rec_id, tags, ts)
+        AttachmentRepo.bind_to_record(conn, attachments, rec_id)
+        WikilinkRepo.sync_links(conn, "record", rec_id, req.content, ts)
+        RecordRepo.sync_fts(conn, rec_id, row["title"], req.content, synced_tags)
+        return row
 
     def get_record(self, record_id: str) -> dict[str, Any]:
         with self.db.read_conn() as conn:

@@ -280,3 +280,11 @@ make frontend
 |GET /dashboard/today|inspection 为最近巡检状态。today_tasks 的 focus 为 overdue、due、doing、done。|
 |GET /reports/{id}/sources?page=1|known 区分未知和空输入，items 每页最多 30 项。available 为假时不提供跳转。版本冲突 409，需核对原文件。|
 |GET /system/performance|calls、slow、threshold_ms、samples、连接计数、peak_mib、cpu_seconds。慢调用包含操作、动词、毫秒和 Unix 秒级时间。|
+
+## 项目联动与提交事件
+
+在路由 render(container, { query }) 中用 query.get("project_id") 读取项目建议值。只从有效项目中预选，用户确认操作后再写入。切换项目要废弃旧请求、禁用未就绪的保存操作。插件清单请求串行刷新，失败保留原入口。单个模块加载失败会提示，其他模块继续注册。退出清空注册并作废进行中的刷新。
+
+通过 ctx.records、ctx.knowledge、ctx.tasks、ctx.problems 的直接创建或更新方法写入后，SDK 自动发出单数域名的 created、updated 事件。任务首次切到 done 使用 task.completed，问题切到 resolved 使用 problem.resolved。不要手动重复发送。写入异常不发，事件回调内的服务写入、自动化规则和工作流流水线不自动再广播。事件属当前进程的尽力通知，不能作为持久化队列。流水线新条目承接有效来源 project_id。
+
+复盘插件专用 POST /plugins/project-retro-aggregator/save 接受可选 request_id（UUID）。同一请求重试复用原值，修改正文或目标必须更换。冲突返回 409。临时网络失败先查历史，回执限最近 100 条且可被移除。该插件专用提交接口不开放任意文件路径或额外数据库权限。
