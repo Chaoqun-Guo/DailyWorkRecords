@@ -68,5 +68,7 @@
 |T-052|R-09|ENHANCEMENT|P2|按声明依赖装配及生命周期检查|插件管理器|依赖优先、异常可诊断、生命周期可核对|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_workbench.py|T-052.json|仅可信插件|本项停止，等待新授权|release|
 |T-053|R-02|ENHANCEMENT|P2|全局快捷操作与移动批量编辑|搜索和记录事务|快捷创建、跨页改项目确认及窄屏可用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_workbench.py|T-053.json|仅选中记录|本项停止，等待新授权|release|
 |T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
+|T-055|R-01|RELEASE|P1|项目审计与 v2.3.0 发布准入|84ba5cb、隔离镜像及原仓库|版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/__init__.py|tests/test_health.py|NONE|T-004 异地验收独立阻塞|核验版本及发布门禁|release|
+|T-056|R-01|MAINTENANCE|P2|消除六处主程序版本重复维护|FastAPI、MCP、健康、配置与系统包|版本只有一个来源，各入口和新包元数据一致，原备份可验真|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/__init__.py|tests/test_system_backup.py|NONE|旧包保留原标识|核验版本回归|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

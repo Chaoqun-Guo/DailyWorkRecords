@@ -8,10 +8,17 @@ def test_health_endpoint_ok(client: TestClient):
     assert body["code"] == 0
     data = body["data"]
     assert data["status"] == "healthy"
+    assert data["version"] == client.app.version
     assert data["sqlite"] == "ok"
     assert data["fts5"] == "ok"
     assert data["worklog_writable"] is True
     assert data["timezone"] == "Asia/Shanghai"
+
+
+def test_version_matches_openapi_and_settings(client: TestClient, auth_headers):
+    config = client.get("/api/v1/system/config", headers=auth_headers)
+    assert config.status_code == 200
+    assert config.json()["data"]["version"] == client.app.openapi()["info"]["version"] == client.app.version
 
 
 def test_probe_does_not_recreate_workspace_children(isolated_env):

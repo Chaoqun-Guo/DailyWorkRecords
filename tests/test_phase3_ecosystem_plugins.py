@@ -71,6 +71,7 @@ def test_mcp_jsonrpc_gateway(client: TestClient, auth_headers: dict[str, str]):
     # 1. initialize & tools/list
     init = client.post("/api/v1/mcp", headers=hdr_r, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert init.status_code == 200 and init.json()["result"]["serverInfo"]["name"] == "dailyworkrecords-mcp"
+    assert init.json()["result"]["serverInfo"]["version"] == client.app.version
 
     tl = client.post("/api/v1/mcp", headers=hdr_r, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     assert tl.status_code == 200

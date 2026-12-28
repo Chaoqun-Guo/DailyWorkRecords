@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, Request
 
+from app import __version__
 from app.auth import require_scoped_auth
 from app.config import Settings
 from app.database import Database, get_db
@@ -324,7 +325,7 @@ def mcp_jsonrpc_endpoint(
             {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "dailyworkrecords-mcp", "version": "2.2.0"},
+                "serverInfo": {"name": "dailyworkrecords-mcp", "version": __version__},
             },
         )
     if method == "notifications/initialized":

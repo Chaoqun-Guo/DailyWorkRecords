@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from app import __version__
 from app.config import Settings, assert_safe_workspace_target
 from app.database import Database
 from app.exceptions import AppError
@@ -452,7 +453,7 @@ class SystemBackupService:
 
         workspace_root = Path(__file__).resolve().parents[3]
         payload = {
-            "app_version": "2.2.0",
+            "app_version": __version__,
             "git_commit": _git_short_commit(workspace_root),
             "tz": self.settings.tz,
             "db_tables_count": len(db_schema["tables"]),
@@ -594,7 +595,7 @@ class SystemBackupService:
                     created_at = now_iso(self.settings.tz)
                     manifest: dict[str, Any] = {
                         "format_version": SYSTEM_BACKUP_FORMAT_VERSION,
-                        "app_version": "2.2.0",
+                        "app_version": __version__,
                         "git_commit": _git_short_commit(workspace_root),
                         "created_at": created_at,
                         "db_schema": db_schema,

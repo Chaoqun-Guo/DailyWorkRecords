@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import __version__
 from app.auth import ensure_auth_initialized
 from app.config import (
     Settings,
@@ -263,7 +264,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Personal Worklog & Knowledge Management System",
-        version="2.2.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.state.settings = settings

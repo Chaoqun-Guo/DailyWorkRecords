@@ -205,6 +205,8 @@ def test_sqlite_wal_online_backup_and_full_isolated_restore(
             assert "db/worklog.db" in names
             assert "config/system_metadata.json" in names
             manifest = json.loads(tf.extractfile("manifest.json").read().decode("utf-8"))
+            metadata = json.loads(tf.extractfile("config/system_metadata.json").read())
+            assert manifest["app_version"] == metadata["app_version"] == client.app.version
             assert manifest["format_version"] == SYSTEM_BACKUP_FORMAT_VERSION
             assert manifest["db_schema"]["snapshot_method"] == "sqlite3.Connection.backup"
             assert manifest["integrity_status"] == "verified"

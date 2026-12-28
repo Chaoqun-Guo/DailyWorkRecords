@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app import __version__
 from app.auth import (
     authenticate_user,
     change_admin_password,
@@ -70,7 +71,7 @@ def health_check(request: Request, db: Database = Depends(get_db)) -> Any:
     healthy = sqlite_status == "ok" and fts5_status == "ok" and writable
     payload = {
         "status": "healthy" if healthy else "degraded",
-        "version": "2.2.0",
+        "version": __version__,
         "sqlite": sqlite_status,
         "fts5": fts5_status,
         "worklog_writable": writable,
@@ -150,7 +151,7 @@ def get_system_config(
 
     return ok_response(
         {
-            "version": "2.2.0",
+            "version": __version__,
             "tz": settings.tz,
             "server_time": now_iso(settings.tz),
             "log_level": settings.log_level,
