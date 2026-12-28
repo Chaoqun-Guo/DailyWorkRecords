@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import weakref
+from collections import deque
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -494,12 +495,15 @@ class _ManagedCursorProxy:
             raise AttributeError(fn_name)
         raw_cur = _get_raw_handle(self)
         db._begin_query(parent, self)
+        started = time.perf_counter()
         try:
             res = getattr(raw_cur, fn_name)(*args)
             db._sync_conn_tx_state(parent)
             return self if res is raw_cur else res
         finally:
             db._end_query(parent)
+            if fn_name != "__next__":
+                db.observe_query(fn_name, time.perf_counter() - started, args[0] if args else None)
 
     def execute(self, sql: str, parameters: Any = ()) -> _ManagedCursorProxy:
         self._run_guarded("execute", sql, parameters)
@@ -745,6 +749,9 @@ class Database(metaclass=_DatabaseRegistry):
         self.rebuilding = False
         self.maintenance_gate = get_maintenance_gate(self.db_path.resolve().parent)
 
+        self._metric_lock = threading.Lock()
+        self._sql_count = self._slow_count = 0
+        self._slow_samples = deque(maxlen=20)
         self._registry_cond = threading.Condition()
         self._maintenance_barrier = False
         self._barrier_holder = ""
@@ -840,6 +847,23 @@ class Database(metaclass=_DatabaseRegistry):
                 lock.close()
             self._conn_records.pop(conn_id)
             self._registry_cond.notify_all()
+
+    def observe_query(self, action, seconds, sql=None):
+        # No SQL strings, bound values, paths, request data or stack traces retained.
+        with self._metric_lock:
+            self._sql_count += 1
+            if seconds >= 0.100:
+                self._slow_count += 1
+                word = str.split(sql[:24].lstrip().upper(), maxsplit=1) if type(sql) is str else []
+                verb = word[0] if word and word[0] in {"WITH", "SELECT", "INSERT", "UPDATE",
+                                                       "DELETE", "PRAGMA", "REPLACE"} else "OTHER"
+                self._slow_samples.append({"operation": action, "verb": verb,
+                                           "duration_ms": round(seconds * 1000, 1), "at": int(time.time())})
+
+    def query_stats(self):
+        with self._metric_lock:
+            return {"calls": self._sql_count, "slow": self._slow_count, "threshold_ms": 100,
+                    "samples": list(reversed(self._slow_samples))}
 
     def connection_stats(self) -> dict[str, Any]:
         with self._registry_cond:

@@ -162,3 +162,9 @@ def ai_polish_report(
 def delete_report(report_id: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
     """Delete a generated report along with its Markdown file and version snapshots."""
     return ok_response(_svc(request, db).delete_report(report_id), message="报告已删除")
+
+
+@router.get("/{report_id}/sources")
+def generation_sources(report_id: str, request: Request, page: int = Query(1, ge=1),
+                       db: Database = Depends(get_db)):
+    return ok_response(_svc(request, db).generation_sources(report_id, page))

@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { bindRelated } from "../components/related.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
@@ -213,9 +214,11 @@ export async function renderReports(container, { param } = {}) {
           <button class="btn btn-sm btn-danger" id="rd-delete">删除</button>
         </div>
       </div>
+      <div id="rd-sources"></div>
       <div id="rd-content-area"></div>
     `;
 
+    bindRelated(detail.querySelector("#rd-sources"), "report", rep.id, rep.version);
     const area = detail.querySelector("#rd-content-area");
     mountEntityActions(detail.querySelector("#rd-plugin-actions"), "report", rep);
     if (editMode) {

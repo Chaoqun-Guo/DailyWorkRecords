@@ -1,5 +1,4 @@
 import { api } from "../api.js";
-import { openQuickProblemModal, openQuickRecordModal, openQuickTaskModal } from "../app.js";
 import { openModal } from "../components/modal.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
@@ -117,9 +116,13 @@ function renderCoreModuleHtml(moduleId, { today, stats, recent, projects, heatma
   }
 
   if (moduleId === "core:today_tasks") {
+    const done = today.today_tasks.filter(t => t.status === "done").length;
+    const total = today.today_tasks.length;
     return `
       <div class="card" data-dash-module="core:today_tasks">
         <h3 class="card-title">今日待办与进行中 <a href="#/tasks" style="font-size:12px;color:var(--color-primary)">全部任务 →</a></h3>
+        <div data-focus-progress>今日清单已完成 ${done} / ${total} · 剩余 ${total - done} · 逾期 ${s.overdue_tasks}</div>
+        <progress style="width:100%" aria-label="今日清单完成进度" max="${total || 1}" value="${done}"></progress>
         ${
           today.today_tasks.length
             ? today.today_tasks
@@ -131,6 +134,8 @@ function renderCoreModuleHtml(moduleId, { today, stats, recent, projects, heatma
                     <span class="badge badge-${t.priority.toLowerCase()}">${t.priority}</span>
                     <span style="${t.status === "done" ? "text-decoration:line-through;color:var(--color-text-muted)" : ""}">${escapeHtml(t.title)}</span>
                   </label>
+                  <a href="#/tasks/${encodeURIComponent(t.id)}" style="flex-shrink:0;color:var(--color-${t.focus === 'overdue' ? 'danger' : 'primary'})">
+                    ${({overdue:"已逾期",due:"今日到期",doing:"进行中",done:"已完成"})[t.focus]} ${escapeHtml(t.due_date || "")} →</a>
                   <span style="font-size:12px;color:var(--color-text-muted)">${escapeHtml(t.project_name || "")}</span>
                 </div>`
                 )
@@ -386,6 +391,9 @@ export async function renderDashboard(container, state = { heatmapDays: 90 }) {
         </div>
       </div>
 
+      ${today.inspection?.alerts?.length ? `<p role="alert" class="card" style="color:var(--color-danger)">
+        最近巡检 · ${escapeHtml(today.inspection.time || "")} · ${escapeHtml(today.inspection.alerts.join(" · "))}
+        <a href="#/settings?module=backup">查看系统配置</a></p>` : ""}
       <div id="dash-modules-grid" class="dash-modules-grid">
         ${modulesHtml}
       </div>
@@ -399,12 +407,12 @@ export async function renderDashboard(container, state = { heatmapDays: 90 }) {
     container.querySelector("#dash-customize-btn").onclick = openCustom;
     container.querySelector("#dash-empty-customize")?.addEventListener("click", openCustom);
 
-    container.querySelector("#dash-new-rec").onclick = () =>
-      openQuickRecordModal(() => renderDashboard(container, { heatmapDays }));
-    container.querySelector("#dash-new-task").onclick = () =>
-      openQuickTaskModal(() => renderDashboard(container, { heatmapDays }));
-    container.querySelector("#dash-new-prob").onclick = () =>
-      openQuickProblemModal(() => renderDashboard(container, { heatmapDays }));
+    container.querySelector("#dash-new-rec").onclick = async () =>
+      (await import("../app.js")).openQuickRecordModal(() => renderDashboard(container, { heatmapDays }));
+    container.querySelector("#dash-new-task").onclick = async () =>
+      (await import("../app.js")).openQuickTaskModal(() => renderDashboard(container, { heatmapDays }));
+    container.querySelector("#dash-new-prob").onclick = async () =>
+      (await import("../app.js")).openQuickProblemModal(() => renderDashboard(container, { heatmapDays }));
     container.querySelector("#dash-focus-search").onclick = () =>
       document.getElementById("global-search-input")?.focus();
 

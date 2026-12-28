@@ -281,12 +281,26 @@ export async function renderSearch(container, { query }) {
       <label><input type="checkbox" id="sr-all"> 本页工作记录</label>
       <span id="sr-count" role="status"></span>
       <input id="sr-tags" class="input" style="flex:1;min-width:150px" aria-label="追加标签" placeholder="标签用逗号分隔，保留原标签">
-      <button class="btn btn-sm btn-primary" id="sr-apply">追加标签</button>`;
+      <button class="btn btn-sm btn-primary" id="sr-apply">追加标签</button>
+      <select id="sr-target" class="select" style="max-width:180px" aria-label="改归项目">
+        <option value="">选择目标项目</option>
+        ${store.projects.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}
+      </select>
+      <button class="btn btn-sm" id="sr-move">改归项目</button>
+      <button class="btn btn-sm" id="sr-deselect">清除勾选</button>`;
     out.prepend(bar);
     const all = bar.querySelector("#sr-all");
     const count = bar.querySelector("#sr-count");
     const tags = bar.querySelector("#sr-tags");
     const apply = bar.querySelector("#sr-apply");
+    const move = bar.querySelector("#sr-move");
+    const target = bar.querySelector("#sr-target");
+    target.onchange = update;
+    bar.querySelector("#sr-deselect").onclick = () => {
+      boxes.forEach(b => { b.checked = false; });
+      picked.clear();
+      update();
+    };
     const selected = () => [...picked];
     const names = () => [...new Set(tags.value.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
     function update() {
@@ -301,22 +315,28 @@ export async function renderSearch(container, { query }) {
       all.checked = !!here && here === boxes.length;
       count.textContent = cross.checked ? `已选 ${n} 条（本页 ${here}）` + (n > 100 ? "，请减至 100 条" : "") : `已选 ${n}/${boxes.length}`;
       apply.disabled = batchBusy || !n || n > 100 || !names().length;
+      move.disabled = batchBusy || !n || n > 100 || !target.value;
     }
     all.onchange = () => { boxes.forEach(b => { b.checked = all.checked; }); update(); };
     boxes.forEach(b => { b.onchange = update; });
     tags.oninput = update;
-    apply.onclick = async () => {
-      if (batchBusy || apply.disabled || sequence !== searchSequence || !bar.isConnected) return;
+    apply.onclick = () => submit(false);
+    move.onclick = () => submit(true);
+    async function submit(moving) {
+      if (batchBusy || (moving ? move : apply).disabled || sequence !== searchSequence || !bar.isConnected) return;
       if (JSON.stringify(criteria()) !== selectionScope) return resetAndSearch();
       const ids = selected();
-      if (cross.checked && !window.confirm(`确认给所选 ${ids.length} 条记录（含其他页）追加标签「${names().join("、")}」？`)) return;
+      if (moving && !window.confirm(`确认将所选 ${ids.length} 条记录（包括其他页）改归「${target.selectedOptions[0].text}」？会替换原项目。`)) return;
+      if (!moving && cross.checked && !window.confirm(`确认给所选 ${ids.length} 条记录（含其他页）追加标签「${names().join("、")}」？`)) return;
       batchBusy = true;
       out.inert = true;
       update();
       try {
-        const result = await api.post("/records/batch", {ids, action:"add_tags", payload:{tags:names()}});
+        const result = await api.post("/records/batch", moving
+          ? {ids, action:"assign_project", payload:{project_id:target.value}}
+          : {ids, action:"add_tags", payload:{tags:names()}});
         if (result?.affected !== ids.length) throw new Error("服务返回数量不符");
-        showToast(`已为 ${ids.length} 条工作记录追加标签`, "success");
+        showToast(`已为 ${ids.length} 条工作记录${moving ? "更改项目" : "追加标签"}`, "success");
         await refreshLookups();
         const filter = container.querySelector("#sr-tag");
         if (filter?.isConnected) {
@@ -324,14 +344,14 @@ export async function renderSearch(container, { query }) {
           for (const t of store.tags) if (!known.has(t.name)) filter.add(new Option(t.name, t.name));
         }
       } catch (error) {
-        showToast("批量标签未确认，请刷新核对。" + error.message, "error");
+        showToast("批量编辑未确认，请刷新核对。" + error.message, "error");
       } finally {
         picked.clear();
         batchBusy = false;
         out.inert = false;
         if (out.isConnected) await runSearch();
       }
-    };
+    }
     update();
   }
 

@@ -123,6 +123,7 @@ def _is_maintenance_write_route(method: str, path: str) -> bool:
         return False
     if path in (
         "/api/v1/backup/import",
+        "/api/v1/backup/inspection",
         "/api/v1/backup/system-archives",
         "/api/v1/system/recovery/unlock",
         "/api/v1/system/initialize",
@@ -184,6 +185,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         async def _scheduler_loop() -> None:
             while True:
                 await asyncio.sleep(30)
+                try:
+                    from app.services.inspection import Inspection
+                    await asyncio.to_thread(Inspection(db, settings).run)
+                except Exception as exc:
+                    logger.warning("Inspection deferred: %s", type(exc).__name__)
                 try:
                     def _run_notify_tick() -> None:
                         with db.maintenance_gate.writer_guard("scheduler.notification"):

@@ -44,6 +44,9 @@ export function openCommandPalette({ onQuickRecord, onQuickTask, onQuickProblem,
   }));
 
   const actionCommands = [
+    { id: "act-today", icon: "📋", label: "打开今日待办", keywords: "today focus", route: "#/tasks?view=today", group: "快捷动作" },
+    { id: "act-overdue", icon: "⏰", label: "查看逾期任务", keywords: "overdue", route: "#/tasks?view=overdue", group: "快捷动作" },
+    { id: "act-inspect", icon: "🔎", label: "数据巡检与资源监控", keywords: "backup inspection metrics", route: "#/settings?module=backup", group: "快捷动作" },
     { id: "act-record", icon: "⚡", label: "新建快速工作记录 (Ctrl+N)", keywords: "new record quick jilu", group: "快捷动作", run: () => onQuickRecord?.() },
     { id: "act-task", icon: "✅", label: "新建待办任务 (Ctrl+Shift+T)", keywords: "new task todo renwu", group: "快捷动作", run: () => onQuickTask?.() },
     { id: "act-problem", icon: "🔧", label: "登记问题排查 (Ctrl+Shift+P)", keywords: "new problem bug wenti", group: "快捷动作", run: () => onQuickProblem?.() },

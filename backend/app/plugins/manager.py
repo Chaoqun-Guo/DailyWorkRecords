@@ -1356,6 +1356,36 @@ class PluginManager:
             if key == name or key.startswith(name + "."):
                 sys.modules.pop(key, None)
 
+    @staticmethod
+    def _dependencies(entry):
+        deps = entry["manifest"].get("requires_plugins", {})
+        if not isinstance(deps, dict) or len(deps) > 64:
+            return ()
+        return tuple(k for k in deps if isinstance(k, str) and PLUGIN_ID_RE.fullmatch(k))
+
+    def _assembly(self):
+        """Stable dependency-first mounting. Retain legacy best effort for cycles."""
+        from graphlib import TopologicalSorter, CycleError
+
+        found = self.scan_plugins()
+        graph = TopologicalSorter()
+        for pid in found:
+            graph.add(pid)
+        for pid, entry in found.items():
+            graph.add(pid, *(dep for dep in self._dependencies(entry) if dep in found))
+        try:
+            graph.prepare()
+        except CycleError:
+            logger.warning("Plugin dependency cycle; see plugin diagnostics")
+        order = []
+        while graph.is_active():
+            ready = graph.get_ready()
+            order.extend(ready)
+            graph.done(*ready)
+        completed = set(order)
+        order.extend(pid for pid in found if pid not in completed)
+        return [(pid, found[pid]) for pid in order]
+
     def mount_single_plugin(self, plugin_id: str) -> None:
         self.check_available(plugin_id)
         entry = self._discovered.get(plugin_id)
@@ -1395,7 +1425,7 @@ class PluginManager:
         for pid in reload_ids:
             self.unload(pid)
         failed = []
-        for pid, entry in list(self.scan_plugins().items()):
+        for pid, entry in self._assembly():
             if pid not in reload_ids and not (reload_all and entry["source"] == "builtin"):
                 continue
             try:
@@ -1420,7 +1450,7 @@ class PluginManager:
             self._app = app
             self._register_frontend_asset_route(app)
             pending = install_tx.recover(self)
-            for pid, entry in list(self.scan_plugins().items()):
+            for pid, entry in self._assembly():
                 if pid in pending:
                     pending.pop(pid).rollback(startup=True)
                     continue
@@ -1889,10 +1919,16 @@ class PluginManager:
     def list_plugins(self) -> list[dict[str, Any]]:
         self.scan_plugins()
         ordered_ids = self._sorted_plugin_ids()
+        consumers = {}
+        for pid, entry in self._discovered.items():
+            for dep in self._dependencies(entry):
+                consumers.setdefault(dep, []).append(pid)
         out: list[dict[str, Any]] = []
         for idx, pid in enumerate(ordered_ids):
             info = self.get_plugin_info(pid)
             info["order_index"] = idx
+            info["depends_on"] = list(self._dependencies(self._discovered[pid]))
+            info["required_by"] = consumers.get(pid, [])
             out.append(info)
         return out
 

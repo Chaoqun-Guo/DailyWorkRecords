@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { bindRelated } from "../components/related.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
 import { openManualLinkPicker, renderOutgoingLinksHtml } from "../components/manual-link-modal.js";
 import { confirmDialog, openModal } from "../components/modal.js";
@@ -205,6 +206,9 @@ export async function renderKnowledge(container, { param, query }) {
         title: art.title,
       });
     };
+    const related = document.createElement("div");
+    detContainer.querySelector("#ka-plugin-actions").parentElement.after(related);
+    bindRelated(related, "knowledge", art.id);
     mountEntityActions(detContainer.querySelector("#ka-plugin-actions"), "knowledge", art);
     detContainer.querySelector("#ka-del").onclick = async () => {
       const ok = await confirmDialog({

@@ -944,6 +944,8 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
                 · 主程序 ${escapeHtml(p.health.host || "未知")}（最低 ${escapeHtml(String(p.min_app_version || "未声明"))}） · 依赖与版本${p.health.compatible ? "检查通过" : "需核查"}
                 · 作业 ${escapeHtml(p.health.job || "无")} ${escapeHtml(p.health.last_run || "")}
                 · 最近事件 ${p.health.event_ok == null ? "暂无" : p.health.event_ok ? "成功" : "失败"}
+                ${p.depends_on?.length ? `<div>依赖 · ${escapeHtml(p.depends_on.join("、"))}</div>` : ""}
+                ${p.required_by?.length ? `<div>被依赖 · ${escapeHtml(p.required_by.join("、"))}</div>` : ""}
                 ${p.health.issues.map(msg => `<div style="color:var(--color-danger)">${escapeHtml(msg)}</div>`).join("")}
               </div>` : ""}
               ${p.event_topics?.length ? `<div data-event-topics style="overflow-wrap:anywhere">事件订阅${p.enabled ? "" : "（已暂停）"} · ${p.event_topics.map(topic => escapeHtml(topic === "*" ? "全部事件" : topic)).join("、")}</div>` : ""}
@@ -1259,7 +1261,7 @@ export async function renderSettings(container, { query } = {}) {
     const pluginsMap = new Map((pluginsRes.items || []).map((p) => [p.id, p]));
     const initResourceMap = new Map((initPreviewRes.resources || []).map((r) => [r.id, r]));
     const openModules = loadOpenSettingsModules();
-    if (query?.get?.("module") === "sync") openModules.add("sync");
+    if (["sync","backup"].includes(query?.get?.("module"))) openModules.add(query.get("module"));
     const requestedPluginId = query?.get?.("plugin") || "";
     if (requestedPluginId) {
       openModules.add("plugins");
@@ -1287,6 +1289,15 @@ export async function renderSettings(container, { query } = {}) {
     `;
 
     const backupBodyHtml = `
+      <section id="inspection" style="margin-bottom:18px">
+        <h4>数据巡检</h4>
+        <p class="settings-row-meta">按系统时区每天 04:00 后检查原库、文件和索引，并解密验真最新系统包。期间暂停写入，请预留内存和临时空间。仅在站内提醒。</p>
+        <button class="btn btn-sm" id="inspect-policy" disabled>读取计划中</button>
+        <button class="btn btn-sm" id="inspect-now">立即巡检</button>
+        <p id="inspect-result" role="status"></p>
+        <button class="btn btn-sm" id="inspect-cost">查看查询与资源</button>
+        <div id="inspect-metrics" role="status"></div>
+      </section>
       <section id="system-archives" style="margin-bottom:18px">
         <h4>加密系统备份</h4>
         <p class="settings-row-meta">包含 SQLite、正文、附件和插件数据。密钥与环境配置须另行保管。系统包仅在独立空目录恢复，不能用下方 ZIP 导入。</p>
@@ -1824,6 +1835,49 @@ export async function renderSettings(container, { query } = {}) {
     };
 
     bindSystemArchives(container);
+    const policy = container.querySelector("#inspect-policy");
+    const run = container.querySelector("#inspect-now");
+    const result = container.querySelector("#inspect-result");
+    async function inspection(action) {
+      policy.disabled = run.disabled = true;
+      result.textContent = action === "run" ? "正在巡检，请稍候…" : "正在读取…";
+      const url = "/backup/inspection";
+      try {
+        const data = action === "run" ? await api.post(url) : action === "toggle"
+          ? await api.put(url, { enabled: policy.dataset.enabled !== "true" }) : await api.get(url);
+        policy.dataset.enabled = String(data.enabled);
+        policy.textContent = data.enabled ? "停用每日巡检" : "启用每日巡检";
+        result.textContent = (data.time ? "最近巡检 " + data.time : "尚无巡检结果") +
+          (data.alerts.length ? " · " + data.alerts.join(" · ") : data.time ? " · 检查通过" : "");
+        policy.disabled = false;
+      } catch (err) {
+        policy.textContent = "请刷新核对";
+        result.textContent = "未确认巡检状态，请刷新页面。" + err.message;
+      } finally { run.disabled = false; }
+    }
+    policy.onclick = () => inspection("toggle");
+    run.onclick = () => inspection("run");
+    inspection("read");
+    if (query?.get?.("module") === "backup") policy.scrollIntoView({block:"center"});
+    const cost = container.querySelector("#inspect-cost");
+    cost.onclick = async () => {
+      const panel = container.querySelector("#inspect-metrics");
+      cost.disabled = true;
+      try {
+        const m = await api.get("/system/performance");
+        panel.replaceChildren();
+        const summary = document.createElement("p");
+        summary.textContent = `进程累计 SQLite 调用 ${m.calls} 次，≥ ${m.threshold_ms} ms 共 ${m.slow} 次。当前连接 ${m.active_connections}，事务 ${m.active_transactions}，游标 ${m.open_cursors}。峰值内存 ${m.peak_mib ?? "未知"} MiB，CPU 累计 ${m.cpu_seconds} 秒。`;
+        panel.append(summary);
+        for (const row of m.samples) {
+          const sample = document.createElement("div");
+          sample.textContent = new Date(row.at * 1000).toLocaleString() + " · " + row.operation +
+            " · " + row.verb + " · " + row.duration_ms + " ms";
+          panel.append(sample);
+        }
+      } catch (err) { panel.textContent = "监控读取失败。" + err.message; }
+      finally { cost.disabled = false; }
+    };
     const bkArchiveNowBtn = container.querySelector("#bk-archive-now");
     bkArchiveNowBtn.onclick = () =>
       runWithGuard(bkArchiveNowBtn, "生成中…", async () => {
@@ -2330,6 +2384,10 @@ export async function renderSettings(container, { query } = {}) {
         const plg = pluginsMap.get(btn.dataset.togglePlugin);
         if (!plg) return;
         const action = plg.enabled ? "disable" : "enable";
+        if (plg.enabled && plg.required_by?.length &&
+            !window.confirm("停用可能影响 " + plg.required_by.join("、") + "。确认停用？")) return;
+        if (!plg.enabled && plg.health?.compatible === false &&
+            !window.confirm("依赖或版本检查未通过，仍要启用？")) return;
         try {
           await api.post(`/plugins/${encodeURIComponent(plg.id)}/${action}`);
           await loadActivePlugins();
@@ -2369,6 +2427,7 @@ export async function renderSettings(container, { query } = {}) {
           title: `卸载插件：${pname}`,
           bodyHtml: `
             <p style="margin:0 0 10px">
+              ${pinfo?.required_by?.length ? `卸载可能影响 ${escapeHtml(pinfo.required_by.join("、"))}。` : ""}
               确定要卸载${isCustom ? "自定义" : "内置"}插件 <strong>${escapeHtml(pname)}</strong> (<code>${escapeHtml(pid)}</code>) 吗？
             </p>
             <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 12px">

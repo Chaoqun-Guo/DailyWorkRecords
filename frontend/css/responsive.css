@@ -198,3 +198,18 @@
     white-space: nowrap;
   }
 }
+
+@media (max-width: 600px) {
+  #sr-results > .card, [data-dash-module="core:today_tasks"] > div {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+    gap: 8px;
+  }
+  #sr-results > .card > a { flex-basis: 60% !important; }
+  #sr-results .btn, #sr-results .select, #inspection .btn,
+  #pd-related button, #rd-sources button, .cmd-palette-item { min-height: 44px; }
+  #sr-results #sr-target { max-width: 100% !important; flex: 1 1 140px; }
+  #sr-results input[type="checkbox"] { width: 22px; height: 22px; }
+  #sr-results .input, #sr-results .select { font-size: 16px; }
+  #pd-related, #rd-sources, #tm-related, #inspect-metrics { overflow-wrap: anywhere; }
+}

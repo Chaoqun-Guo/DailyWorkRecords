@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { bindRelated } from "../components/related.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
@@ -193,10 +194,13 @@ export async function renderProblems(container, { param }) {
           <option value="resolved" ${p.status === "resolved" ? "selected" : ""}>🟢 resolved</option>
         </select>
         <button class="btn btn-sm" id="pd-ai-suggest">🤖 AI 分析建议</button>
+        <button class="btn btn-sm" id="pd-task">创建跟进任务</button>
+        <button class="btn btn-sm" id="pd-article">整理为知识</button>
         <span id="pd-plugin-actions" style="display:contents"></span>
         <button class="btn btn-primary btn-sm" id="pd-save">保存全部</button>
         <button class="btn btn-sm btn-danger" id="pd-del">删除</button>
       </div>
+      <div id="pd-related"></div>
       <div class="form-group">
         <label class="form-label">1. 问题现象</label>
         <textarea id="pd-phenom" class="textarea" rows="4">${escapeHtml(p.phenomenon)}</textarea>
@@ -240,6 +244,57 @@ export async function renderProblems(container, { param }) {
     `;
 
     mountEntityActions(detail.querySelector("#pd-plugin-actions"), "problem", p);
+
+    bindRelated(detail.querySelector("#pd-related"), "problem", id);
+    function derive(article) {
+      const fields = ["pd-phenom", "pd-cause", "pd-sol"].map(key => detail.querySelector("#" + key).value);
+      if (detail.querySelector("#pd-save").disabled || detail.querySelector("#pd-title").value.trim() !== p.title ||
+          fields.some((v, i) => v.trim() !== ([p.phenomenon,p.root_cause,p.solution][i] || "").trim())) {
+        return showToast("请先保存问题，再创建关联内容", "warning");
+      }
+      const kind = article ? "knowledge" : "task";
+      const title = article ? p.title : "跟进 · " + p.title;
+      const draft = fields.map((v,i) => v.trim() ? "## " + ["问题现象","原因分析","解决方案"][i] + "\n" + v : "").filter(Boolean).join("\n\n");
+      openModal({
+        title: article ? "整理为知识" : "创建跟进任务",
+        bodyHtml: `<p>将继承问题项目并附加来源标记。每次确认都会新建一条。</p>
+          <input id="derived-title" class="input" aria-label="标题" value="${escapeHtml(title)}">
+          <textarea id="derived-body" aria-label="正文" class="textarea" rows="8">${escapeHtml(draft)}</textarea>`,
+        footerHtml: '<button class="btn btn-primary" id="derive-save">确认创建</button>',
+        onMount(box, close) {
+          const submit = box.querySelector("#derive-save");
+          submit.onclick = async () => {
+            if (submit.disabled) return;
+            const name = box.querySelector("#derived-title").value.trim();
+            if (!name) return showToast("请填写标题", "warning");
+            submit.disabled = true;
+            try {
+              const created = await api.post(article ? "/knowledge/articles" : "/tasks", {
+                title:name, content:box.querySelector("#derived-body").value + "\n\n@{problem:" + id + "}",
+                project_id:p.project_id || null,
+              });
+              if (box.isConnected) close();
+              if (detail.isConnected) {
+                const panel = detail.querySelector("#pd-related");
+                panel.replaceChildren();
+                bindRelated(panel, "problem", id);
+                const link = document.createElement("a");
+                link.href = entityHref(kind, created.id);
+                link.textContent = " 打开新建的" + (article ? "知识文章" : "任务");
+                panel.prepend(link);
+              }
+              showToast("已创建并关联", "success");
+              refreshLookups().catch(() => showToast("请刷新列表核对", "warning"));
+            } catch (err) {
+              showToast("未确认创建结果，请先查关联再重试。" + err.message, "error");
+              submit.disabled = false;
+            }
+          };
+        },
+      });
+    }
+    detail.querySelector("#pd-task").onclick = () => derive(false);
+    detail.querySelector("#pd-article").onclick = () => derive(true);
 
     async function saveProblem(changeStatus) {
       const select = detail.querySelector("#pd-status");

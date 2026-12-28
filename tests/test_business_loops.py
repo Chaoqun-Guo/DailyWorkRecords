@@ -115,18 +115,18 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
         def do_GET(self):
             if self.path == "/":
                 return self.reply(200, "text/html; charset=utf-8", Path(__file__).with_name("business.html").read_bytes())
-            if self.path.startswith(("/api/v1/", "/js/", "/plugins/", "/vendor/")):
+            if self.path.startswith(("/api/v1/", "/js/", "/css/", "/plugins/", "/vendor/")):
                 return self.forward()
             self.send_error(404)
 
         def forward(self):
-            schedule_put = self.command == "PUT" and self.path == "/api/v1/backup/schedule"
+            schedule_put = self.command == "PUT" and self.path in ("/api/v1/backup/schedule", "/api/v1/backup/inspection")
             if self.command != "GET" and not schedule_put and not self.path.startswith((
                 "/api/v1/projects", "/api/v1/records", "/api/v1/tasks", "/api/v1/problems", "/api/v1/reports",
                 "/api/v1/knowledge/articles", "/api/v1/auth/verify-password", "/api/v1/system/initialize",
                 "/api/v1/sync/pull-merge", "/api/v1/plugins/preferences",
                 "/api/v1/plugins/flashcard-review/quiz", "/api/v1/plugins/note-history/diff",
-                "/api/v1/plugins/plugin-scaffold/preview", "/api/v1/backup/system-archives",
+                "/api/v1/plugins/plugin-scaffold/preview", "/api/v1/backup/system-archives", "/api/v1/backup/inspection",
                 "/api/v1/attachments/upload", "/api/v1/shares", "/api/v1/public/shares/",
             )):
                 errors.append(self.path)

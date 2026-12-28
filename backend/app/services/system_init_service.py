@@ -121,7 +121,7 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "backups",
         "label": "本地快照与备份计划",
-        "description": "清空本地快照 ZIP 和演练履历，重置自动备份计划，保留加密系统包",
+        "description": "清空本地快照 ZIP、演练履历与巡检设置和记录，重置自动备份计划，保留加密系统包",
         "category": "system",
         "danger_level": "medium",
         "unit": "项快照及配置",
@@ -153,6 +153,8 @@ _BACKUP_CONFIG_KEYS = (
     "last_auto_backup_date",
     "auto_backup_pending_zip",
     "auto_backup_drills",
+    "auto_backup_inspect",
+    "auto_backup_inspection_result",
 )
 _NOTIFICATION_CONFIG_KEYS = (
     "daily_summary_enabled",

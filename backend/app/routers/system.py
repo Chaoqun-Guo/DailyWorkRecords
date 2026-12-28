@@ -350,3 +350,21 @@ def probe_llm_config(
         }
     )
     return ok_response(test_llm_connection(temp_settings))
+
+
+@router.get("/system/performance")
+def performance(_user: dict[str, Any] = Depends(require_auth), db: Database = Depends(get_db)):
+    import sys
+
+    peak = None
+    try:
+        import resource
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        peak = round(usage.ru_maxrss / (1048576 if sys.platform == "darwin" else 1024), 1)
+    except (ImportError, OSError):
+        pass
+    current = db.connection_stats()
+    counts = {key: current[key] for key in ("active_connections", "active_transactions",
+                                             "open_cursors", "in_flight_queries")}
+    return ok_response({**db.query_stats(), **counts, "peak_mib": peak,
+                        "cpu_seconds": round(time.process_time(), 2)})

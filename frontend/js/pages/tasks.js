@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { bindRelated } from "../components/related.js";
 import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
@@ -14,8 +15,9 @@ const STATUS_LABELS = {
   cancelled: "已取消",
 };
 
-export async function renderTasks(container, { param } = {}) {
-  let currentView = "kanban"; // kanban | list | today | overdue | history
+export async function renderTasks(container, { param, query } = {}) {
+  const view = query?.get("view");
+  let currentView = ["today","overdue"].includes(view) ? view : "kanban"; // kanban | list | today | overdue | history
   let filterProject = "";
   let filterPriority = "";
   let filterStatus = "";
@@ -134,6 +136,7 @@ export async function renderTasks(container, { param } = {}) {
                  <strong style="font-size:12px">关联工作记录</strong>
                  <div id="tm-rel-records" style="margin-top:6px;font-size:12px;color:var(--color-text-muted)">加载中…</div>
                </div>
+               <div id="tm-related"></div>
                <div id="tm-plugin-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"></div>`
             : ""
         }
@@ -148,6 +151,7 @@ export async function renderTasks(container, { param } = {}) {
           if (existing.project_id && !project.value) {
             project.add(new Option(existing.project_name || existing.project_id, existing.project_id, true, true));
           }
+          bindRelated(box.querySelector("#tm-related"), "task", existing.id);
           mountEntityActions(box.querySelector("#tm-plugin-actions"), "task", existing);
           api
             .get(`/tasks/${existing.id}`)
@@ -496,6 +500,7 @@ export async function renderTasks(container, { param } = {}) {
     loadTasks();
   };
   container.querySelectorAll("[data-tview]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tview === currentView);
     btn.onclick = () => {
       const prevView = currentView;
       currentView = btn.dataset.tview;

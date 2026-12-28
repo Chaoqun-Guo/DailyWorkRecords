@@ -62,6 +62,16 @@ class DashboardService:
             ).fetchone()[0]
             today_task_rows = TaskRepo.list_today(conn, today)
 
+        # Stable within each group, preserving the repository priority order.
+        for task in today_task_rows:
+            due = task.get("due_date")
+            task["focus"] = ("done" if task["status"] == "done" else
+                             "overdue" if due and due < today else "due" if due == today else "doing")
+        order = {"overdue": 0, "due": 1, "doing": 2, "done": 3}
+        today_task_rows.sort(key=lambda row: order[row["focus"]])
+        from app.services.inspection import Inspection
+        inspection = Inspection(self.db, self.settings).status()
+
         return {
             "date": today,
             "summary": {
@@ -72,6 +82,7 @@ class DashboardService:
                 "overdue_tasks": overdue_tasks,
                 "inbox_count": inbox_count,
             },
+            "inspection": inspection,
             "today_tasks": today_task_rows,
             "open_problems_count": open_problems_count,
         }

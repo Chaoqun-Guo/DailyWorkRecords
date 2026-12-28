@@ -261,9 +261,22 @@ make frontend
 {"min_app_version":"2.2.0","requires_plugins":{"automation-rules":"1.0"}}
 ```
 
-管理员插件列表的 health 包含 host、compatible、state、issues、job、last_run、event_ok。按 ID 递归检查缺失、未挂载、停用、版本下限和循环，每项最多声明 64 个依赖，路径到 32 层会告警。诊断不改变装配顺序或启停，不安装依赖。插件仍须处理依赖不可用。最近一次作业错误或最近 60 条事件内该插件最后一次处理失败会提示核查。回调正常返回不代表外部业务已成功。
+管理员插件列表的 health 包含 host、compatible、state、issues、job、last_run、event_ok。按 ID 递归检查缺失、未挂载、停用、版本下限和循环，每项最多声明 64 个依赖，路径到 32 层会告警。启动及初始化重装按已安装 requires_plugins 的拓扑顺序优先挂载依赖，不改用户指定的导航顺序。每个插件仍单独装卸。循环及其受阻项在可排序部分后按发现顺序尝试，缺失或版本不匹配保留兼容告警。列表 depends_on、required_by 是直接依赖和直接使用者。管理页提示停用、卸载影响或不兼容启用风险。不会下载、自动启停或级联卸载。热安装不自动重挂其他插件。插件仍须处理依赖不可用。最近一次作业错误或最近 60 条事件内该插件最后一次处理失败会提示核查。回调正常返回不代表外部业务已成功。
 
 ## 管理员查询示例
 
 - GET `/api/v1/search/trace?kind=task&key=abc&page=1` 使用实际 ID，返回 items、more 和 marker。类型为 record、task、problem、knowledge、report。不存在或回收站返回 404。标记写入索引正文，问题使用结构化章节。追溯仅在请求时扫描，避免逐行预取。
 - GET `/api/v1/backup/system-archives` 增加 drills 和 warnings。POST `/api/v1/backup/system-archives/{filename}/rehearse` 仍使用服务端密钥，历史记录失败时应核对后再试。上述管理接口需登录，插件无需也不应代存管理员凭据。
+
+### 工作台管理接口
+
+以下使用管理员登录态，路径相对 /api/v1。插件应使用已授权服务接口，不代存管理凭据。
+
+|入口|契约|
+|---|---|
+|GET /backup/inspection|enabled、time、alerts。尚未巡检时 time 为空。|
+|PUT /backup/inspection|请求体 `{"enabled":true}`，仅接受布尔值。关闭传 false。|
+|POST /backup/inspection|手动获取独占维护窗口执行巡检。检查 alerts 判断结果，忙碌时重试，冻结时禁止。|
+|GET /dashboard/today|inspection 为最近巡检状态。today_tasks 的 focus 为 overdue、due、doing、done。|
+|GET /reports/{id}/sources?page=1|known 区分未知和空输入，items 每页最多 30 项。available 为假时不提供跳转。版本冲突 409，需核对原文件。|
+|GET /system/performance|calls、slow、threshold_ms、samples、连接计数、peak_mib、cpu_seconds。慢调用包含操作、动词、毫秒和 Unix 秒级时间。|

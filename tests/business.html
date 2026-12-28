@@ -15,6 +15,8 @@ import { renderProblems } from "/js/pages/problems.js";
 import { renderKnowledge } from "/js/pages/knowledge.js";
 import { renderReports } from "/js/pages/reports.js";
 import { renderSettings } from "/js/pages/settings.js";
+import { renderDashboard } from "/js/pages/dashboard.js";
+import { openCommandPalette } from "/js/components/command-palette.js";
 import { renderSearch } from "/js/pages/search.js";
 import { mountMarkdownEditor } from "/js/markdown-editor.js";
 import { navigate, registerRoute, unregisterRoute } from "/js/router.js";
@@ -107,10 +109,23 @@ try {
         preview.content.querySelector("code").textContent === local, "attachment URL boundary");
   const project = await api.post("/projects", {name:"Cross"});
   const project_id = project.id;
-  const task = await api.post("/tasks", {title:"LoopTask", project_id, due_date:"2026-12-09"});
+  const task = await api.post("/tasks", {title:"LoopTask", project_id, due_date:"2000-12-09"});
   const problem = await api.post("/problems", {title:"Problem", project_id});
   const a = await api.post("/records", {title:"First", content:"Original", task_id:task.id, project_id, problem_id:problem.id});
   const b = await api.post("/records", {title:"Other", content:"Second"});
+  step = "focus";
+  await renderDashboard(main);
+  check($("[data-focus-progress]") && main.querySelector('a[href="#/tasks/' + task.id + '"]'), "today focus");
+  let quickTask = false;
+  openCommandPalette({onQuickTask: () => { quickTask = true; }});
+  [...document.querySelectorAll(".cmd-palette-item")].find(el => el.textContent.includes("新建待办任务")).click();
+  check(quickTask, "quick task callback");
+  openCommandPalette();
+  const action = [...document.querySelectorAll(".cmd-palette-item")].find(el => el.textContent.includes("逾期任务"));
+  action.click();
+  check(location.hash === "#/tasks?view=overdue", "overdue shortcut");
+  await renderTasks(main, {query:new URLSearchParams("view=overdue")});
+  check($('[data-tview=overdue]').classList.contains("active"), "overdue route");
   step = "blank share password";
   openCreateShareModal({entityType:"record", entityId:a.id});
   $("#share-create-pw").value = "   ";
@@ -187,6 +202,18 @@ try {
   status.value = "resolved";
   await status.onchange({target:status});
   check((await api.get("/problems/" + problem.id)).solution === "Unique solution", "solution lost");
+  step = "derive";
+  for (const [button, kind] of [["pd-task","task"], ["pd-article","knowledge"]]) {
+    $("#" + button).click();
+    check($("#derived-body")?.value.includes("Unique solution"), "derived body");
+    await $("#derive-save").onclick();
+    const link = $("#pd-related a");
+    const id = link.getAttribute("href").split("/").pop();
+    const trace = await api.get("/search/trace?kind=" + kind + "&key=" + id);
+    check(trace.items.some(x => x.id === problem.id && x.reason === "直接关联"), "reverse trace");
+    await $("#pd-related button").onclick();
+    check($("#pd-related").textContent.includes("正文引用本条"), "incoming");
+  }
   step = "knowledge";
   for (let i = 0; i < 22; i++)
     await api.post("/knowledge/articles", {type:"article", title:"Article " + i, content:"Text " + i, project_id});
@@ -259,6 +286,8 @@ try {
   const report = await api.post("/reports/project/" + project_id + "/generate");
   await renderReports(main, {param:report.id});
   check(main.textContent.includes("LoopTask"), "report integration");
+  await $("#rd-sources button").onclick();
+  check($("#rd-sources").textContent.includes("LoopTask"), "generated task provenance");
   step = "scoped record search";
   {
     const keyword = "TagSweep";
@@ -324,6 +353,48 @@ try {
     check(!(await api.get("/records/" + outside.id)).tags.includes("across"), "cross outside");
     await $("[data-trace]").onclick();
     check($("[aria-label=关联标记]").value.includes("record:") && main.textContent.includes("同项目"), "trace");
+    step = "mobile batch";
+    const frame = document.createElement("iframe");
+    frame.width = "375";
+    frame.height = "650";
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    for (const file of ["variables","reset","components","responsive"]) {
+      const sheet = doc.createElement("link");
+      sheet.rel = "stylesheet";
+      sheet.href = "/css/" + file + ".css";
+      doc.head.append(sheet);
+    }
+    doc.body.append($("#sr-results").cloneNode(true));
+    await until(() => doc.querySelector("#sr-move").getBoundingClientRect().height >= 44, "touch target");
+    check(doc.documentElement.scrollWidth <= 375, "mobile overflow");
+    frame.remove();
+    step = "cross-page project";
+    const destination = await api.post("/projects", {name:"Moved"});
+    await refreshLookups();
+    await renderSearch(main, {query:new URLSearchParams({q:keyword,project_id,types:"record"})});
+    $("#sr-cross").checked = true;
+    await $("#sr-cross").onchange();
+    const first = checkboxes()[0].dataset.srRecord;
+    checkboxes()[0].click();
+    $("#pg-next").click();
+    await until(() => checkboxes().length === 1, "move page two");
+    const last = checkboxes()[0].dataset.srRecord;
+    checkboxes()[0].click();
+    $("#sr-target").value = destination.id;
+    $("#sr-target").onchange();
+    try {
+      window.confirm = () => false;
+      await $("#sr-move").onclick();
+      check((await api.get("/records/" + last)).project_id === project_id, "cancel move");
+      window.confirm = () => true;
+      await $("#sr-move").onclick();
+    } finally { window.confirm = savedConfirm; }
+    for (const key of [first, last]) {
+      const moved = await api.get("/records/" + key);
+      check(moved.project_id === destination.id && moved.tags.includes("across"), "changed project");
+    }
+    check(checkboxes().length === 19, "refresh moved scope");
   }
   step = "search";
   await renderSearch(main, {query:new URLSearchParams({q:"LoopTask", project_id, types:"task"})});
@@ -512,6 +583,16 @@ try {
     check($("#bk-sched-time").value === "23:59" && $("#bk-sched-keep").value === "3" &&
           !$("#bk-sched-en").checked && main.textContent.includes("当天补跑一次"), "schedule persistence");
   }
+  step = "inspection";
+  await until(() => !$("#inspect-policy").disabled, "policy ready");
+  await $("#inspect-policy").onclick();
+  check($("#inspect-policy").dataset.enabled === "true", "opt in");
+  await $("#inspect-policy").onclick();
+  check($("#inspect-policy").dataset.enabled === "false", "opt out");
+  await $("#inspect-now").onclick();
+  check($("#inspect-result").textContent.includes("最近巡检"), "manual check");
+  await $("#inspect-cost").onclick();
+  check($("#inspect-metrics").textContent.includes("SQLite"), "metrics");
   step = "encrypted system backups";
   const savedAlert = window.alert;
   let estimate;

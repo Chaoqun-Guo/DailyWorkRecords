@@ -29,6 +29,11 @@ _POLISH_STYLE_PROMPTS: dict[str, str] = {
 }
 
 
+def _sources(**groups):
+    """Snapshot inputs, not current project membership or inferred titles."""
+    return {kind: [row["id"] for row in rows] for kind, rows in groups.items() if rows}
+
+
 def render_daily_report(
     report_date: str,
     records: list[dict[str, Any]],
@@ -186,6 +191,7 @@ class ReportService:
         content: str,
         status: str,
         source_label: str,
+        sources: dict | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
         project_id: str | None = None,
@@ -221,7 +227,12 @@ class ReportService:
                     "file_path": file_path,
                     "updated_at": ts,
                 }
-                batch.entity(file_path, self._build_fm(row), content)
+                if source_label == "manual-edited":
+                    sources = old_fm.get("generation_sources")
+                fm = self._build_fm(row)
+                if sources is not None:
+                    fm["generation_sources"] = sources
+                batch.entity(file_path, fm, content)
                 with batch.transaction() as conn:
                     snap_path = f"versions/{existing['id']}/v{existing['version']}.md"
                     if batch.target(snap_path).exists():
@@ -254,7 +265,10 @@ class ReportService:
                     "created_at": ts,
                     "updated_at": ts,
                 }
-                batch.entity(file_path, self._build_fm(row), content)
+                fm = self._build_fm(row)
+                if sources is not None:
+                    fm["generation_sources"] = sources
+                batch.entity(file_path, fm, content)
                 with batch.transaction() as conn:
                     ReportRepo.insert(conn, row)
                     ReportRepo.sync_fts(conn, rep_id, f"{report_type} {report_date}", content)
@@ -300,6 +314,8 @@ class ReportService:
             file_path=f"reports/daily/{target_date}.md",
             content=content,
             status="draft",
+            sources=_sources(record=records, task=done_tasks + doing_tasks + todo_tasks[:8],
+                             problem=resolved_probs + open_probs),
             source_label="auto-generated",
             force_new_version=force_new_version,
         )
@@ -379,6 +395,8 @@ class ReportService:
             file_path=file_path,
             content=content,
             status="draft",
+            sources=_sources(record=records, task=done_tasks + doing_tasks,
+                             problem=resolved_probs + open_probs, report=daily),
             source_label="auto-generated",
             start_date=start_date,
             end_date=end_date,
@@ -417,6 +435,7 @@ class ReportService:
             file_path=file_path,
             content=content,
             status="draft",
+            sources=_sources(record=records, task=done_tasks, problem=resolved_probs, project=projects),
             source_label="auto-generated",
             start_date=start_date,
             end_date=end_date,
@@ -442,6 +461,8 @@ class ReportService:
             file_path=file_path,
             content=content,
             status="draft",
+            sources=_sources(record=records, task=[t for t in tasks if t['status'] != 'cancelled'],
+                             problem=problems, project=[proj]),
             source_label="auto-generated",
             project_id=project_id,
             force_new_version=force_new_version,
@@ -521,7 +542,7 @@ class ReportService:
         target = next((v for v in versions if v["version_number"] == version_number), None)
         if not target:
             raise AppError("E-2001", "历史版本不存在", status_code=404)
-        _, content = self.md.read_entity(target["file_path"])
+        target_meta, content = self.md.read_entity(target["file_path"])
         return self._save_report(
             existing=existing,
             report_type=existing["type"],
@@ -530,6 +551,7 @@ class ReportService:
             content=content,
             status="edited",
             source_label=f"rollback-v{version_number}",
+            sources=target_meta.get("generation_sources"),
             start_date=existing.get("start_date"),
             end_date=existing.get("end_date"),
             project_id=existing.get("project_id"),
@@ -618,3 +640,39 @@ class ReportService:
             "polished_content": chat_res["content"],
             "message": "ok",
         }
+
+    def generation_sources(self, report_id, page):
+        from app.repositories.search_repo import _SOURCES
+
+        with self.db.read_conn() as conn:
+            conn.execute("BEGIN")
+            row = ReportRepo.get_by_id(conn, report_id)
+            if not row:
+                raise AppError("E-2001", "报告不存在", 404)
+            meta, _ = self.md.read_entity(row["file_path"])
+            if meta.get("id") != report_id or str(meta.get("version")) != str(row["version"]):
+                raise AppError("E-4007", "报告文件与版本不一致，请刷新核对", 409)
+            sources = meta.get("generation_sources")
+            if sources is None:
+                return {"known": False, "items": [], "total": 0}
+            catalog = {k: v[:2] for k, v in _SOURCES.items()}
+            catalog["project"] = ("projects", "e.name")
+            if (not isinstance(sources, dict) or any(
+                    k not in catalog or not isinstance(ids, list) or
+                    any(not isinstance(key, str) or not key for key in ids)
+                    for k, ids in sources.items())):
+                raise AppError("E-4009", "报告来源格式异常", 409)
+            pairs = [(k, key) for k, ids in sources.items() for key in ids]
+            section = pairs[(page - 1) * 30:page * 30]
+            labels = {}
+            for kind, (table, title) in catalog.items():
+                keys = [key for k, key in section if k == kind]
+                if not keys:
+                    continue
+                sql = f"SELECT e.id, {title} FROM {table} e WHERE e.id IN ({','.join('?' for _ in keys)})"
+                if kind != "report":
+                    sql += " AND e.is_deleted=0"
+                labels.update({(kind, r[0]): r[1] for r in conn.execute(sql, keys)})
+            items = [{"kind": k, "id": key, "title": labels.get((k, key)), "available": (k, key) in labels}
+                     for k, key in section]
+            return {"known": True, "items": items, "total": len(pairs), "version": row["version"]}

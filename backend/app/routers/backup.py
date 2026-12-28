@@ -18,6 +18,8 @@ from app.exceptions import AppError
 from app.schemas.backup import BackupScheduleUpdate
 from app.schemas.common import ok_response
 from app.services.backup_service import BackupService
+from app.services.inspection import Inspection
+from pydantic import BaseModel, StrictBool
 from app.utils.safe_archive import ZipPolicy, archive_size
 
 router = APIRouter(
@@ -270,3 +272,22 @@ def download_system_archive(
         media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
     )
+
+
+class InspectionPolicy(BaseModel):
+    enabled: StrictBool
+
+
+@router.get("/inspection")
+def inspection_status(request: Request, db: Database = Depends(get_db)):
+    return ok_response(Inspection(db, request.app.state.settings).status())
+
+
+@router.put("/inspection")
+def inspection_config(body: InspectionPolicy, request: Request, db: Database = Depends(get_db)):
+    return ok_response(Inspection(db, request.app.state.settings).configure(body.enabled))
+
+
+@router.post("/inspection")
+def inspect_now(request: Request, db: Database = Depends(get_db)):
+    return ok_response(Inspection(db, request.app.state.settings).run(manual=True))
