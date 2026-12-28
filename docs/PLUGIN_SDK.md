@@ -252,3 +252,18 @@ for row in ctx.iter_markdown("records", selected_ids):
 .venv/bin/python -IB scripts/quality.py test tests/test_plugin_scaffold.py tests/test_plugin_sdk_integration.py tests/test_plugin_zip_tx.py
 make frontend
 ```
+
+## 声明兼容要求与读取诊断
+
+可信插件可在 plugin.json 顶层添加以下字段。最低版本按一至三段非负十进制数字比较，每段最多九位，缺位补零。示例要求主程序至少 2.2、依赖插件至少 1.0。预发布后缀会提示格式异常。
+
+```json
+{"min_app_version":"2.2.0","requires_plugins":{"automation-rules":"1.0"}}
+```
+
+管理员插件列表的 health 包含 host、compatible、state、issues、job、last_run、event_ok。按 ID 递归检查缺失、未挂载、停用、版本下限和循环，每项最多声明 64 个依赖，路径到 32 层会告警。诊断不改变装配顺序或启停，不安装依赖。插件仍须处理依赖不可用。最近一次作业错误或最近 60 条事件内该插件最后一次处理失败会提示核查。回调正常返回不代表外部业务已成功。
+
+## 管理员查询示例
+
+- GET `/api/v1/search/trace?kind=task&key=abc&page=1` 使用实际 ID，返回 items、more 和 marker。类型为 record、task、problem、knowledge、report。不存在或回收站返回 404。标记写入索引正文，问题使用结构化章节。追溯仅在请求时扫描，避免逐行预取。
+- GET `/api/v1/backup/system-archives` 增加 drills 和 warnings。POST `/api/v1/backup/system-archives/{filename}/rehearse` 仍使用服务端密钥，历史记录失败时应核对后再试。上述管理接口需登录，插件无需也不应代存管理员凭据。

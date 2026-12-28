@@ -269,6 +269,8 @@ try {
     await renderSearch(main, {query:new URLSearchParams({q:keyword,project_id,types:"record"})});
     const checkboxes = () => [...main.querySelectorAll("[data-sr-record]")];
     check(checkboxes().length === 20 && $("#pg-next"), "search first page");
+    $("#sr-save").click();
+    check($("#sr-saved").options.length === 2, "saved criteria");
     $("#sr-all").click();
     $("#pg-next").click();
     await until(() => checkboxes().length === 1, "one matching record left");
@@ -293,6 +295,35 @@ try {
     check(!$("#sr-apply") && $("#sr-results").textContent.includes("开始日期"), "invalid range");
     await $("#sr-clear").onclick();
     check($("#sr-q").value === keyword && !$("#sr-proj").value && !$("#sr-tag").value && !$("#sr-all").checked, "clear");
+    await renderSearch(main, {query:new URLSearchParams()});
+    $("#sr-saved").selectedIndex = 1;
+    await $("#sr-saved").onchange();
+    check($("#sr-proj").value === project_id && checkboxes().length === 20, "restore criteria");
+    $("#sr-forget").click();
+    check($("#sr-saved").options.length === 1, "delete criteria");
+    $("#sr-cross").checked = true;
+    await $("#sr-cross").onchange();
+    $("#sr-all").click();
+    $("#pg-next").click();
+    await until(() => checkboxes().length === 1, "cross page");
+    $("#sr-all").click();
+    check($("#sr-count").textContent.includes("21 条"), "cross count");
+    $("#sr-tags").value = "across";
+    $("#sr-tags").dispatchEvent(new Event("input"));
+    const savedConfirm = window.confirm;
+    try {
+      window.confirm = () => false;
+      await $("#sr-apply").onclick();
+      check(!(await api.get("/records/" + id)).tags.includes("across"), "cancel");
+      window.confirm = () => true;
+      await $("#sr-apply").onclick();
+    } finally { window.confirm = savedConfirm; }
+    $("#sr-tag").value = "across";
+    await $("#sr-tag").onchange();
+    check($("#sr-results").textContent.includes("21 条结果") && !$("#sr-all").checked, "cross-page readback");
+    check(!(await api.get("/records/" + outside.id)).tags.includes("across"), "cross outside");
+    await $("[data-trace]").onclick();
+    check($("[aria-label=关联标记]").value.includes("record:") && main.textContent.includes("同项目"), "trace");
   }
   step = "search";
   await renderSearch(main, {query:new URLSearchParams({q:"LoopTask", project_id, types:"task"})});
@@ -482,6 +513,13 @@ try {
           !$("#bk-sched-en").checked && main.textContent.includes("当天补跑一次"), "schedule persistence");
   }
   step = "encrypted system backups";
+  const savedAlert = window.alert;
+  let estimate;
+  try {
+    window.alert = text => { estimate = text; };
+    await $("#bk-preview").onclick();
+    check(estimate.includes("保留 3 份"), "preview retention");
+  } finally { window.alert = savedAlert; }
   const panel = $("#system-archives");
   const message = () => panel.querySelector("[role=status]").textContent;
   const count = panel.querySelectorAll("[data-verify-system]").length;
@@ -505,6 +543,8 @@ try {
   rehearse.click();
   await until(() => !rehearse.disabled, "rehearsal timeout");
   check(current.textContent.includes("隔离恢复演练通过"), current.textContent);
+  check($("[data-drills]").textContent.includes(archive), "drill history");
+  check($("[data-plugin-health]").textContent.includes("依赖与版本"), "plugin health");
   const originalClick = HTMLAnchorElement.prototype.click;
   const originalDownload = api.download;
   let savedName;
@@ -644,6 +684,7 @@ try {
   document.body.dataset.result = "passed";
 } catch (err) {
   document.documentElement.dataset.failedStep = step;
+  document.documentElement.dataset.failure = String(err.message).slice(0, 120);
   document.body.textContent = step + " " + err.stack + " " + $("#toast-container").textContent.slice(-120);
 }
 </script>

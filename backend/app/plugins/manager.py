@@ -1775,6 +1775,69 @@ class PluginManager:
             conn.execute("DELETE FROM app_config WHERE key = ?", (self.PREFS_CONFIG_KEY,))
         return self.get_plugin_preferences()
 
+    def _diagnose(self, plugin_id, enabled, error):
+        """Read-only snapshot. Never install, enable or invoke dependencies."""
+        issues = []
+        visited = set()
+        host = getattr(self._app, "version", None)
+
+        def check_version(label, installed, required):
+            def parse(value):
+                if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,2}", value):
+                    return tuple(int(n) for n in value.split(".")) + (0,) * (2 - value.count("."))
+                return None
+
+            actual, minimum = parse(installed), parse(required)
+            if actual is None or minimum is None:
+                issues.append(f"{label} 版本格式无效或未知")
+            elif actual < minimum:
+                issues.append(f"{label} 需要 ≥ {required}，当前 {installed}")
+
+        def visit(pid, path):
+            if pid in path:
+                issues.append("循环依赖 " + " → ".join((*path, pid)))
+                return
+            if pid in visited:
+                return
+            if len(path) >= 32:
+                issues.append("依赖链超过 32 层，未完全检查")
+                return
+            visited.add(pid)
+            manifest = self._discovered[pid]["manifest"]
+            if "min_app_version" in manifest:
+                check_version(pid + " 的主程序", host, manifest["min_app_version"])
+            deps = manifest.get("requires_plugins", {})
+            if not isinstance(deps, dict) or len(deps) > 64:
+                issues.append(pid + " 依赖声明无效")
+                return
+            for dep, minimum in deps.items():
+                if not isinstance(dep, str) or not PLUGIN_ID_RE.fullmatch(dep):
+                    issues.append(pid + " 依赖标识无效")
+                    continue
+                entry = self._discovered.get(dep)
+                if not entry:
+                    issues.append("缺少 " + dep)
+                    continue
+                check_version(dep, entry["manifest"].get("version"), minimum)
+                if entry.get("load_error") or dep not in self._mounted_plugin_ids:
+                    issues.append(dep + " 未挂载")
+                elif not self.is_enabled(dep):
+                    issues.append(dep + " 未启用")
+                visit(dep, (*path, pid))
+
+        visit(plugin_id, ())
+        compatible = not issues
+        job = next((j for j in self._scheduled_jobs if j["plugin_id"] == plugin_id), {})
+        event = next((out["ok"] for row in self._event_logs for out in row["outcomes"]
+                      if out["plugin_id"] == plugin_id), None)
+        if job.get("last_status") == "error":
+            issues.append("最近一次作业失败")
+        if event is False:
+            issues.append("最近一次事件处理失败")
+        state = "error" if error else "warning" if issues else "disabled" if not enabled else "ready"
+        return {"state": state, "issues": issues, "compatible": compatible, "host": host,
+                "job": job.get("last_status"), "last_run": job.get("last_run_at"), "event_ok": event}
+
     def get_plugin_info(self, plugin_id: str) -> dict[str, Any]:
         entry = self._discovered.get(plugin_id)
         if not entry:
@@ -1794,6 +1857,7 @@ class PluginManager:
         config_values = ctx.config.get_all(include_secrets=False) if ctx else {}
         source = entry.get("source", "builtin")
         cat_meta = self._resolve_category_meta(plugin_id, manifest)
+        enabled = False if has_error else self.is_enabled(plugin_id)
         return {
             "id": plugin_id,
             "name": manifest.get("name", plugin_id),
@@ -1808,7 +1872,8 @@ class PluginManager:
             "recovery_failed": plugin_id in self._failed_plugins,
             "removable": plugin_id not in self._failed_plugins,
             "permissions": manifest.get("permissions") or [],
-            "enabled": False if has_error else self.is_enabled(plugin_id),
+            "enabled": enabled,
+            "health": self._diagnose(plugin_id, enabled, error),
             "load_error": error,
             "mounted": mounted,
             "event_topics": sorted(topic for topic, handlers in self._event_subscribers.items()

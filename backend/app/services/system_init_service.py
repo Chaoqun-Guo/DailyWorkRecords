@@ -121,10 +121,10 @@ RESOURCE_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "id": "backups",
         "label": "本地快照与备份计划",
-        "description": "清空 data/backups 下的快照 ZIP 并重置自动备份计划",
+        "description": "清空本地快照 ZIP 和演练履历，重置自动备份计划，保留加密系统包",
         "category": "system",
         "danger_level": "medium",
-        "unit": "个快照",
+        "unit": "项快照及配置",
     },
     {
         "id": "integrations",
@@ -152,6 +152,7 @@ _BACKUP_CONFIG_KEYS = (
     "auto_backup_keep",
     "last_auto_backup_date",
     "auto_backup_pending_zip",
+    "auto_backup_drills",
 )
 _NOTIFICATION_CONFIG_KEYS = (
     "daily_summary_enabled",
@@ -287,6 +288,10 @@ class SystemInitService:
             counts["plugins_data"] += conn.execute(
                 f"SELECT COUNT(*) FROM app_config WHERE {_PLUGIN_RECENT_WHERE}"
             ).fetchone()[0]
+            ph = ",".join("?" for _ in _BACKUP_CONFIG_KEYS)
+            counts["backups"] = conn.execute(
+                f"SELECT COUNT(*) FROM app_config WHERE key IN ({ph})", _BACKUP_CONFIG_KEYS
+            ).fetchone()[0]
             counts["plugins_config"] = conn.execute(
                 f"SELECT COUNT(*) FROM app_config WHERE {_PLUGIN_CONFIG_WHERE}"
             ).fetchone()[0]
@@ -297,7 +302,7 @@ class SystemInitService:
             else 0
         )
         bdir = self.settings.data_path / "backups"
-        counts["backups"] = (
+        counts["backups"] += (
             sum(1 for p in bdir.iterdir() if p.is_file() and p.suffix.lower() == ".zip")
             if bdir.is_dir()
             else 0
@@ -778,7 +783,7 @@ class SystemInitService:
             bdir = self.settings.data_path / "backups"
             if bdir.is_dir():
                 zips = sum(1 for p in bdir.iterdir() if p.is_file() and p.suffix.lower() == ".zip")
-                removed_counts["backups"] = max(removed_counts["backups"], zips)
+                removed_counts["backups"] += zips
                 # The encrypted preflight archive and prior system backups must survive.
                 for path in bdir.iterdir():
                     if path.is_file() and path.suffix.lower() == ".zip":

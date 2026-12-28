@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_auth
 from app.database import Database, get_db
@@ -43,3 +43,12 @@ def search(
     payload = paginated_data(items, total, page, page_size)
     payload["mode"] = mode
     return ok_response(payload)
+
+
+@router.get("/trace")
+def trace_entity(request: Request, kind: Literal["record", "task", "problem", "knowledge", "report"],
+                 key: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"),
+                 page: int = Query(1, ge=1, le=1000000), db: Database = Depends(get_db)):
+    from app.services.search_service import trace
+
+    return ok_response(trace(db, request.app.state.settings, kind, key, page))

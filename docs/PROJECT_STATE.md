@@ -57,5 +57,10 @@
 |T-041|R-08|ENHANCEMENT|P1|维护门显示写入来源，防止手动与调度并发重入|维护门及插件调度|活动来源和时长可查，重复触发被拦截，完成或异常后可再执行|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-041.json|单 Worker 进程内|本项停止，等待新授权|release|
 |T-042|R-05|ENHANCEMENT|P2|全文检索跨模块筛选与工作记录批量加标签|搜索页面与批量事务|筛选重置与翻页无误选，仅选中记录加标签，保留整理状态并刷新|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_business_loops.py|T-042.json|仅本页|本项停止，等待新授权|release|
 |T-043|R-09|ENHANCEMENT|P2|声明式事件订阅自动装配及生命周期查看|插件装载、事件总线与管理页|声明订阅可查可派发，停用卸载生效，异常安装回滚且不重复派发|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|T-043.json|仅可信插件|本项停止，等待新授权|release|
+|T-044|R-07|ENHANCEMENT|P1|留存预览、演练履历与异常预警|备份与完整性接口|预览不删包，演练成功失败可查并提示异常|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/routers/backup.py|tests/test_workflows.py|NONE|异地恢复仍阻塞|联合门禁与候选核验|release|
+|T-045|R-05|ENHANCEMENT|P1|五类实体双向追溯|索引、业务表和搜索|双端查证、跳转，排除已删对象|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/search_repo.py|tests/test_workflows.py|NONE|仅可核实关联|联合门禁与候选核验|release|
+|T-046|R-05|ENHANCEMENT|P2|常用筛选、跨页批量和快捷操作|检索与批量接口|可保存恢复删除，跨页可控且条件变化清空|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/search.js|tests/test_workflows.py|NONE|浏览器本机留存|联合门禁与候选核验|release|
+|T-047|R-09|ENHANCEMENT|P2|插件依赖兼容与健康监测|插件清单与运行态|依赖缺失、版本、循环及作业异常可见|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_workflows.py|NONE|仅可信插件|联合门禁与候选核验|release|
+|T-048|R-05|PERFORMANCE|P2|降低大结果集分页开销|SQLite 关键词检索|对照排序、总数和查询成本|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/search_repo.py|tests/test_workflows.py|NONE|混合检索仍需全候选|联合门禁与候选核验|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

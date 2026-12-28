@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import mimetypes
 import os
@@ -894,6 +895,40 @@ class BackupService:
                     )
                     conn.execute("DELETE FROM app_config WHERE key = ?", (_PENDING_ZIP,))
                 return result
+
+    def _drills(self, conn):
+        raw = NotificationRepo.get_config_map(conn, ["auto_backup_drills"])
+        try:
+            rows = json.loads(raw.get("auto_backup_drills", "[]"))
+            if isinstance(rows, list) and all(isinstance(row, dict) and
+                    isinstance(row.get("verified"), bool) and
+                    all(isinstance(row.get(k), str) for k in ("time", "filename", "sha256"))
+                    for row in rows):
+                return rows[:20]
+        except ValueError:
+            pass
+        raise AppError("E-4009", "演练记录异常，请先核查", 409)
+
+    def drill_history(self):
+        with self.db.read_conn() as conn:
+            return self._drills(conn)
+
+    def run_drill(self, filename):
+        from app.services.system_backup_service import SYSTEM_ARCHIVE_NAME_RE, SystemBackupService
+
+        if not SYSTEM_ARCHIVE_NAME_RE.fullmatch(filename):
+            raise AppError("E-2001", "找不到对应的加密恢复点", 404)
+        result = None
+        try:
+            result = SystemBackupService(self.db, self.settings).rehearse(filename)
+            return result
+        finally:
+            ts = now_iso(self.settings.tz)
+            row = {"time": ts, "filename": filename, "verified": bool(result and result["verified"]),
+                   "sha256": result["sha256"] if result else ""}
+            with self.db.transaction() as conn:
+                history = [row, *self._drills(conn)[:19]]
+                NotificationRepo.set_config_values(conn, {"auto_backup_drills": json.dumps(history)}, ts)
 
     def list_system_backups(self) -> list[dict[str, Any]]:
         """List encrypted full-system backup archives ordered newest first."""

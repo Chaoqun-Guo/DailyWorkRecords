@@ -99,3 +99,27 @@ class SearchService:
         total = len(all_items)
         start = (page - 1) * page_size
         return all_items[start : start + page_size], total
+
+
+def trace(db, settings, kind, key, page):
+    from app.repositories.search_repo import trace_links
+    from app.services.knowledge_service import KnowledgeService
+    from app.services.problem_service import ProblemService
+    from app.services.record_service import RecordService
+    from app.services.task_service import TaskService
+
+    provenance = None
+    if kind == "record":
+        detail = RecordService(db, settings).get_record(key)
+        if detail.get("conversion_available"):
+            link = detail["conversion"]
+            provenance = (link["type"], link["id"])
+    elif kind != "report":
+        getter = {"task": TaskService(db, settings).get_task, "problem": ProblemService(db, settings).get_problem,
+                  "knowledge": KnowledgeService(db, settings).get_article}[kind]
+        detail = getter(key)
+        if detail.get("source_record_available"):
+            provenance = ("record", detail["source_record_id"])
+    with db.read_conn() as conn:
+        conn.execute("BEGIN")
+        return trace_links(conn, kind, key, provenance, page, 30)

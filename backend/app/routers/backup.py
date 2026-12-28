@@ -210,8 +210,23 @@ def delete_archive(
 @router.get("/system-archives")
 def list_system_archives(request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
     """List encrypted full-system backup archives ordered newest first."""
-    items = _svc(request, db).list_system_backups()
-    return ok_response({"items": items, "total": len(items)})
+    service = _svc(request, db)
+    items = service.list_system_backups()
+    warnings = []
+    try:
+        drills = service.drill_history()
+    except AppError:
+        warnings.append("演练记录异常，请检查备份配置")
+        drills = []
+    if not items:
+        warnings.append("没有加密系统包，内容 ZIP 不含原库")
+    elif not drills or drills[0]["filename"] != items[0]["filename"]:
+        warnings.append("最新系统包尚需核对演练结果")
+    if any(not item["size_bytes"] for item in items):
+        warnings.append("存在空系统包，请立即排查")
+    if drills and not drills[0]["verified"]:
+        warnings.append("最近一次隔离恢复未通过，请先核查密钥、空间及备份完整性")
+    return ok_response({"items": items, "total": len(items), "drills": drills, "warnings": warnings})
 
 
 @router.post("/system-archives", status_code=201)
@@ -227,9 +242,7 @@ def create_system_archive(
 
 @router.post("/system-archives/{filename}/rehearse")
 def rehearse_archive(filename: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    from app.services.system_backup_service import SystemBackupService
-
-    return ok_response(SystemBackupService(db, request.app.state.settings).rehearse(filename))
+    return ok_response(_svc(request, db).run_drill(filename))
 
 
 @router.post("/system-archives/{filename:path}/verify")

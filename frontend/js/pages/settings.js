@@ -157,10 +157,20 @@ function renderSharesSection(sharesRes) {
 
 const systemArchivesPath = "/backup/system-archives";
 
-function systemArchiveRows(result) {
+function drillSummary(result) {
   if (result._error) return `无法读取系统包列表。 ${escapeHtml(result._error)}`;
-  if (!result.items?.length) return "还没有加密系统包。";
-  return result.items.map(({ filename, size_bytes }) => `
+  const notices = (result.warnings || []).map(text =>
+    `<p role="alert" style="color:var(--color-danger)">${escapeHtml(text)}</p>`).join("");
+  const history = (result.drills || []).map(d =>
+    `<li style="overflow-wrap:anywhere">${escapeHtml(d.time)} · ${d.verified ? "通过" : "未通过"} · ${escapeHtml(d.filename)} ${escapeHtml(d.sha256)}</li>`).join("");
+  return notices + `<details data-drills><summary>恢复演练记录（最近 20 次）</summary>
+    ${history ? `<ol>${history}</ol>` : "暂无记录"}</details>`;
+}
+
+function systemArchiveRows(result) {
+  const summary = `<div data-drill-summary>${drillSummary(result)}</div>`;
+  if (!result.items?.length) return summary + "还没有加密系统包。";
+  return summary + result.items.map(({ filename, size_bytes }) => `
     <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0">
       <span style="flex:1;min-width:180px;overflow-wrap:anywhere">${escapeHtml(filename)}
         <small> · ${(size_bytes / 1048576).toFixed(2)} MB</small>
@@ -202,7 +212,7 @@ function bindSystemArchives(container) {
         const drill = await api.post(base + "/rehearse");
         if (!drill?.verified || !drill.isolated || drill.restored_counts?.db !== 1) throw new Error("演练未确认通过");
         const counts = drill.restored_counts;
-        status.textContent = `${filename} 隔离恢复演练通过。正文与附件等 ${counts.worklog} 个文件，插件数据 ${counts.plugins_data} 个文件。现用数据未变，外部服务未验证。`;
+        status.textContent = `${filename} 隔离恢复演练通过。正文与附件等 ${counts.worklog} 个文件，插件数据 ${counts.plugins_data} 个文件。未覆盖现用业务数据，外部服务未验证。`;
         return;
       }
       const verified = await api.post(base + "/verify");
@@ -229,6 +239,12 @@ function bindSystemArchives(container) {
       status.textContent = (btn.id === "system-create" ? "请先刷新列表核实是否已创建，再决定是否重试。" : "") +
         (err.message || "系统包操作失败");
     } finally {
+      if (btn.dataset.rehearseSystem) {
+        try {
+          const result = await api.get(systemArchivesPath);
+          if (panel.isConnected) rows.querySelector("[data-drill-summary]").innerHTML = drillSummary(result);
+        } catch { status.textContent += " 履历刷新失败，请重试刷新列表。"; }
+      }
       busy = false;
       panel.querySelectorAll("button").forEach(b => b.disabled = false);
     }
@@ -851,7 +867,7 @@ function matchesPluginFilter(plugin, { q, status, source, cat }) {
   }
   if (status === "enabled" && (!plugin.enabled || plugin.load_error)) return false;
   if (status === "disabled" && (plugin.enabled || plugin.load_error)) return false;
-  if (status === "error" && !plugin.load_error) return false;
+  if (status === "error" && !plugin.load_error && !plugin.health?.issues?.length) return false;
 
   const src = plugin.source || "builtin";
   if (source === "builtin" && src !== "builtin") return false;
@@ -923,6 +939,13 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
             </div>
             <div class="settings-row-meta">
               ${escapeHtml(p.description || "")}
+              ${p.health ? `<div data-plugin-health style="overflow-wrap:anywhere">
+                ${escapeHtml(({ready:"已就绪", disabled:"已停用", warning:"需核查", error:"加载失败"})[p.health.state] || "未知")}
+                · 主程序 ${escapeHtml(p.health.host || "未知")}（最低 ${escapeHtml(String(p.min_app_version || "未声明"))}） · 依赖与版本${p.health.compatible ? "检查通过" : "需核查"}
+                · 作业 ${escapeHtml(p.health.job || "无")} ${escapeHtml(p.health.last_run || "")}
+                · 最近事件 ${p.health.event_ok == null ? "暂无" : p.health.event_ok ? "成功" : "失败"}
+                ${p.health.issues.map(msg => `<div style="color:var(--color-danger)">${escapeHtml(msg)}</div>`).join("")}
+              </div>` : ""}
               ${p.event_topics?.length ? `<div data-event-topics style="overflow-wrap:anywhere">事件订阅${p.enabled ? "" : "（已暂停）"} · ${p.event_topics.map(topic => escapeHtml(topic === "*" ? "全部事件" : topic)).join("、")}</div>` : ""}
               ${perms ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${perms}</div>` : ""}
               ${p.load_error ? `<div style="color:var(--color-danger);margin-top:4px">错误: ${p.recovery_failed ? "恢复失败，插件已隔离，需检查恢复记录" : escapeHtml(p.load_error)}</div>` : ""}
@@ -964,7 +987,7 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
         <option value="all">全部状态</option>
         <option value="enabled">已启用</option>
         <option value="disabled">已禁用</option>
-        <option value="error">加载异常</option>
+        <option value="error">加载或运行异常</option>
       </select>
       <select id="plugin-filter-source" class="select select-sm plugin-filter-select" aria-label="按来源筛选">
         <option value="all">全部来源</option>
@@ -1314,6 +1337,7 @@ export async function renderSettings(container, { query } = {}) {
               <input id="bk-sched-keep" type="number" min="1" max="90" class="input" style="width:68px;height:32px;padding:4px 8px" value="${Number(bkSchedule.auto_backup_keep || 7)}" />
               份
             </label>
+            <button class="btn btn-sm" id="bk-preview">预览下次轮换</button>
             <button class="btn btn-primary btn-sm" id="bk-sched-save">保存备份计划</button>
           </div>
         </div>
@@ -1762,6 +1786,16 @@ export async function renderSettings(container, { query } = {}) {
       showToast(`已清理 ${res.removed} 个超过 30 天的回收站文件`, "info");
     };
 
+    container.querySelector("#bk-preview").onclick = async () => {
+      const keep = container.querySelector("#bk-sched-keep").valueAsNumber;
+      if (!Number.isInteger(keep) || keep < 1 || keep > 90) return showToast("保留份数应为 1 至 90", "error");
+      try {
+        const { items } = await api.get("/backup/archives");
+        const expired = items.slice(keep - 1);
+        window.alert(`按保留 ${keep} 份估算，新包排首且安全检查通过时，下次创建将移除 ${expired.length} 份旧 ZIP。\n` +
+          expired.map(row => row.filename).join("\n") + "\n本次预览未保存设置或删除文件。");
+      } catch (err) { showToast("预览失败。" + err.message, "error"); }
+    };
     const bkSaveSchedBtn = container.querySelector("#bk-sched-save");
     bkSaveSchedBtn.onclick = () => {
       const keepVal = Number(container.querySelector("#bk-sched-keep").value);

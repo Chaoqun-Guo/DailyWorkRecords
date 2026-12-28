@@ -163,3 +163,11 @@ record_relations 为历史兼容表，现行关系来自记录外键和 wikilink
 - [插件管理器](../backend/app/plugins/manager.py) 负责发现和挂载，SDK 代理、调度、事件与前端资源契约见[开发手册](PLUGIN_SDK.md)。应用配置密钥与系统包密钥分离。[系统备份服务](../backend/app/services/system_backup_service.py) 用 PBKDF2-HMAC-SHA256 派生密钥，通过 AES-256-GCM 保护归档。验真时还需校验内部清单和数据库逻辑指纹。
 - [同步脚本](../sync/sync.sh) 只读工作区并写共享日志。后端 [SyncService](../backend/app/services/sync_service.py) 对照状态文件与数据库的事件时间，按清单判断拉取差异。手动拉取先 GET remote-preview，再由用户输入 PULL。POST pull-merge 必须带 confirm_text，确认仅表示同意本次操作，不锁定预览快照。上行计数基线与拉取清单用途不同。copy 保留远端独有文件，mirror 可能删除。内置 WebDAV 与主数据同宿主。
 - 请求故障按时间和 request_id 关联服务日志。同步另看状态文件、计数和锁。导入按 tx_id 查结果，冻结时保存所有证明材料。处置和回退见[运维手册](OPERATIONS.md)。
+
+## 查询、追溯与运行诊断
+
+精准检索用 SQLite 3.35 及以上的 MATERIALIZED CTE 复用窄键集。每个实体来源只做一次匹配，键包含 FTS rowid、类型、业务 ID 与更新时间。同一读事务获取总数和页键后，按命中类型批量取回正文，再按页键顺序生成摘要。减少重复 LIKE 和排序临时正文，仍需遍历关键词候选。全量融合路径沿用原投影。性能对照见 tests/test_workflows.py。
+
+追溯按需调用 SearchService 所在模块的 trace，读取收件箱转化文件头，再按 SQLite 快照核对活动目标、record_relations、记录外键、已解析双链和索引中的显式标记。入向标记按类型扫描索引，出向从本条提取。单个目标只显示最高优先级关系。统计周期按记录日、已完成任务完成日和已解决问题解决日匹配日报、周报、月报。周期与同项目为动态上下文，未持久化历史采纳推断。浏览器常用搜索由 localStorage 单独维护，勾选 ID 仅在搜索页内存中存活。
+
+演练写入由管理员 POST 包装，app_config.auto_backup_drills 表示键名 auto_backup_drills 对应的限长 JSON，事务内读改写。冻结诊断直接调用只读还原核查，绕过履历写入。插件诊断从已发现清单、当前挂载、启停、调度和事件环形记录计算，沿用单进程生命周期。无新增表或生产迁移。

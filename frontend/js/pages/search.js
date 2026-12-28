@@ -62,6 +62,13 @@ export async function renderSearch(container, { query }) {
         <span>~</span>
         <input id="sr-end" type="date" class="input" style="width:145px" title="结束日期" />
       </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <select class="select" id="sr-saved" aria-label="本机常用搜索" style="max-width:220px"></select>
+        <button class="btn btn-sm" id="sr-save">保存到本机</button>
+        <button class="btn btn-sm" id="sr-forget">删除所选</button>
+        <label><input type="checkbox" id="sr-cross"> 跨页保留勾选（最多 100 条）</label>
+        <small>Enter 搜索 · 仅在私人设备保存条件</small>
+      </div>
     </div>
 
     <details class="card rag-panel" id="rag-panel" open>
@@ -200,11 +207,73 @@ export async function renderSearch(container, { query }) {
     }
   }
 
+  const fieldIds = ["q","mode","types","proj","tag","start","end"];
+  const control = id => container.querySelector("#sr-" + id);
+  const saved = control("saved");
+  const storageKey = "dwr.search.presets.v1";
+  const cross = control("cross");
+  const picked = new Set();
+  let selectionScope;
+  const criteria = () => fieldIds.map(id => control(id).value);
+  function readSaved() {
+    const rows = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === fieldIds.length &&
+        row.every(value => typeof value === "string"))) throw new Error("本机条件格式异常");
+    return rows;
+  }
+  function drawSaved(rows, index = -1) {
+    saved.replaceChildren(new Option("常用搜索", ""));
+    rows.forEach(row => saved.add(new Option(row.filter(Boolean).join(" · "), JSON.stringify(row))));
+    saved.selectedIndex = index + 1;
+    control("forget").disabled = index < 0;
+  }
+  try { drawSaved(readSaved()); } catch {
+    saved.disabled = control("forget").disabled = control("save").disabled = true;
+    saved.add(new Option("本机存储不可用"));
+  }
+  control("save").onclick = () => {
+    if (!control("q").value.trim()) return showToast("请先输入关键词", "warning");
+    if (control("start").value > control("end").value && control("end").value) return showToast("日期范围无效", "warning");
+    try {
+      const rows = readSaved().filter(row => JSON.stringify(row) !== JSON.stringify(criteria()));
+      if (rows.length >= 20) return showToast("最多保存 20 组，请先删除旧条件", "warning");
+      rows.unshift(criteria());
+      localStorage.setItem(storageKey, JSON.stringify(rows));
+      drawSaved(rows, 0);
+    } catch { showToast("本机保存失败", "error"); }
+  };
+  control("forget").onclick = () => {
+    try {
+      const rows = readSaved().filter(row => JSON.stringify(row) !== saved.value);
+      localStorage.setItem(storageKey, JSON.stringify(rows));
+      drawSaved(rows);
+    } catch { showToast("本机删除失败", "error"); }
+  };
+  saved.onchange = () => {
+    control("forget").disabled = !saved.value;
+    if (!saved.value) return;
+    const row = JSON.parse(saved.value);
+    for (const [i, id] of fieldIds.entries()) {
+      const probe = control(id).cloneNode(true);
+      probe.value = row[i];
+      if (probe.value !== row[i]) return showToast("条件已失效，请核对项目或标签", "warning");
+    }
+    fieldIds.forEach((id, i) => { control(id).value = row[i]; });
+    if (!ragTypesDirty) container.querySelector("#rag-types").value = control("types").value;
+    if (!ragProjDirty) container.querySelector("#rag-proj").value = control("proj").value;
+    return resetAndSearch();
+  };
+  cross.onchange = () => { picked.clear(); return runSearch(); };
+  control("q").onkeydown = event => {
+    if (!event.isComposing && event.key === "Enter") { event.preventDefault(); resetAndSearch(); }
+  };
+
   let searchSequence = 0;
   let batchBusy = false;
   function bindRecordTags(out, sequence) {
     const boxes = [...out.querySelectorAll("[data-sr-record]")];
-    if (!boxes.length) return;
+    if (!boxes.length && !picked.size) return;
+    boxes.forEach(b => { b.checked = picked.has(b.dataset.srRecord); });
     const bar = document.createElement("div");
     bar.className = "card";
     bar.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px";
@@ -218,21 +287,29 @@ export async function renderSearch(container, { query }) {
     const count = bar.querySelector("#sr-count");
     const tags = bar.querySelector("#sr-tags");
     const apply = bar.querySelector("#sr-apply");
-    const selected = () => boxes.filter(b => b.checked).map(b => b.dataset.srRecord);
+    const selected = () => [...picked];
     const names = () => [...new Set(tags.value.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
     function update() {
-      const n = selected().length;
-      all.indeterminate = n > 0 && n < boxes.length;
-      all.checked = n === boxes.length;
-      count.textContent = `已选 ${n}/${boxes.length}`;
-      apply.disabled = batchBusy || !n || !names().length;
+      for (const b of boxes) {
+        if (b.checked) picked.add(b.dataset.srRecord);
+        else picked.delete(b.dataset.srRecord);
+      }
+      const n = picked.size;
+      const here = boxes.filter(b => b.checked).length;
+      all.disabled = !boxes.length;
+      all.indeterminate = here > 0 && here < boxes.length;
+      all.checked = !!here && here === boxes.length;
+      count.textContent = cross.checked ? `已选 ${n} 条（本页 ${here}）` + (n > 100 ? "，请减至 100 条" : "") : `已选 ${n}/${boxes.length}`;
+      apply.disabled = batchBusy || !n || n > 100 || !names().length;
     }
     all.onchange = () => { boxes.forEach(b => { b.checked = all.checked; }); update(); };
     boxes.forEach(b => { b.onchange = update; });
     tags.oninput = update;
     apply.onclick = async () => {
       if (batchBusy || apply.disabled || sequence !== searchSequence || !bar.isConnected) return;
+      if (JSON.stringify(criteria()) !== selectionScope) return resetAndSearch();
       const ids = selected();
+      if (cross.checked && !window.confirm(`确认给所选 ${ids.length} 条记录（含其他页）追加标签「${names().join("、")}」？`)) return;
       batchBusy = true;
       out.inert = true;
       update();
@@ -249,6 +326,7 @@ export async function renderSearch(container, { query }) {
       } catch (error) {
         showToast("批量标签未确认，请刷新核对。" + error.message, "error");
       } finally {
+        picked.clear();
         batchBusy = false;
         out.inert = false;
         if (out.isConnected) await runSearch();
@@ -259,6 +337,9 @@ export async function renderSearch(container, { query }) {
 
   async function runSearch() {
     if (!container.querySelector("#sr-q")) return;
+    const scope = JSON.stringify(criteria());
+    if (!cross.checked || scope !== selectionScope) picked.clear();
+    selectionScope = scope;
     const sequence = ++searchSequence;
     const q = container.querySelector("#sr-q").value.trim();
     const out = container.querySelector("#sr-results");
@@ -322,20 +403,49 @@ export async function renderSearch(container, { query }) {
                   <span style="font-size:12px;color:var(--color-text-muted)">${escapeHtml(it.date)}</span>
                 </div>
                 <div style="font-size:13px;color:var(--color-text-secondary)">${sanitizeSnippet(it.snippet)}</div>
-              </a></div>`;
+              </a>
+              <button class="btn btn-sm" data-trace="${escapeHtml(it.id)}" data-kind="${escapeHtml(it.entity_type)}">关联追溯</button>
+              </div>`;
           })
           .join("")}
       `;
       bindRecordTags(out, sequence);
+      for (const button of out.querySelectorAll("[data-trace]")) {
+        const panel = document.createElement("div");
+        panel.className = "card";
+        panel.hidden = true;
+        button.parentElement.after(panel);
+        const load = async num => {
+          const params = new URLSearchParams({ kind: button.dataset.kind, key: button.dataset.trace, page: num });
+          button.disabled = true;
+          panel.hidden = false;
+          panel.textContent = "正在追溯…";
+          try {
+            const data = await api.get("/search/trace?" + params);
+            panel.innerHTML = `在另一条正文中粘贴此标记并保存即可关联
+              <input class="input" aria-label="关联标记" readonly value="${escapeHtml(data.marker)}">
+              <p>同项目、当前统计周期仅供对照，不代表原报告已采纳。</p>
+              ${data.items.map(row => `<p><a href="${escapeHtml(entityHref(row.entity_type,row.id))}">${escapeHtml(row.reason)} · ${escapeHtml(ENTITY_LABELS[row.entity_type])} · ${escapeHtml(row.title)}</a></p>`).join("") || "暂无可追溯条目"}
+              ${num > 1 ? '<button class="btn btn-sm" data-back>上一页</button>' : ""}
+              ${data.more ? '<button class="btn btn-sm" data-next>下一页</button>' : ""}`;
+            panel.querySelector("input").onclick = e => e.target.select();
+            panel.querySelector("[data-back]")?.addEventListener("click", () => load(num - 1));
+            panel.querySelector("[data-next]")?.addEventListener("click", () => load(num + 1));
+          } catch (err) { panel.textContent = "追溯失败。" + err.message; }
+          finally { button.disabled = false; }
+        };
+        button.onclick = () => panel.hidden ? load(1) : (panel.hidden = true);
+      }
     } catch (err) {
       if (sequence !== searchSequence) return;
       out.innerHTML = `<div class="card">搜索失败: ${escapeHtml(err.message)}</div>`;
     }
   }
 
-  const resetAndSearch = () => { page = 1; return runSearch(); };
+  const resetAndSearch = () => { picked.clear(); page = 1; return runSearch(); };
   const deferred = debounce(sequence => { if (sequence === searchSequence) resetAndSearch(); }, 300);
   container.querySelector("#sr-q").addEventListener("input", () => {
+    picked.clear();
     ++searchSequence;
     container.querySelector("#sr-results").replaceChildren();
     container.querySelector("#sr-pagination").replaceChildren();
