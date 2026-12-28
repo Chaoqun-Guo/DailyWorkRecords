@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.2.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.2.0)（3b94839，2026-12-21）。主分支已合入任务池成果及分享口令修复。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.2.0 加后续改动，应用提交 493948c，包括 [T-044](evidence/T-044.json)、[T-045](evidence/T-045.json)、[T-046](evidence/T-046.json)、[T-047](evidence/T-047.json)、[T-048](evidence/T-048.json)。2026-12-28（北京时间）main 从 3b484df 快进并推送到 ab27666，未另发标签。13:39:49 加密恢复点创建并验真，旧包保留。切换前后复核密文摘要、清单、SQLite 完整性和 v1 结构。13:41:11 至 13:41:17 仅重建 backend 至健康，容器 72c0bc6932e4，镜像 t048-187c47fc（a6c621a8fd73）。保留旧镜像 t043-691242eb（b2fe989a0397）与原插件。回退另需授权。上次运行基线见 Git 3b484df。
+本机运行 v2.2.0 加后续改动，应用提交 ad0b6b1，包括 [T-049](evidence/T-049.json)、[T-050](evidence/T-050.json)、[T-051](evidence/T-051.json)、[T-052](evidence/T-052.json)、[T-053](evidence/T-053.json)、[T-054](evidence/T-054.json)。2026-12-28（北京时间）main 从 127cace 快进并推送到 509dec7，未另发标签。18:57:16 加密恢复点创建并验真，旧包保留。切换前后复核密文摘要、清单、SQLite 完整性和 v1 结构。18:58:00 至 18:58:07 仅重建 backend 至健康，容器 686ef9c6ac84，镜像 t054-4d82d0bd（3f558fa4cfbd）。旧镜像 t048-187c47fc（a6c621a8fd73）和原插件保留，回退另需授权。上次运行基线见 Git 127cace。
 
-单 Worker，316 个运行文件与候选一致。启动 23 秒和 44 秒两次检查跨首轮调度窗口。健康、鉴权、严格一致性、维护门、初始化预览、系统包诊断、作业状态、事件订阅、搜索分页和不存在对象的追溯保护均通过。38 个插件挂载，无兼容性问题或运行告警。首页、健康与相关脚本返回 200，未见启动错误。每日计划仍关闭，计划与 ZIP 清单摘要不变。未迁库、执行初始化或覆盖恢复。跨页写入、恢复演练和故障注入仅用合成数据。已打开的页面请刷新。
+单 Worker，318 个运行文件与候选一致。启动 22、33 和 44 秒时核对健康、鉴权、严格一致性、初始化预览、工作台、巡检开关、性能、依赖、缺失报告保护与检索。活动写入计数依次为 0、1、0，未见冻结或启动异常。38 个插件挂载，未见兼容性或运行告警。首页、健康、关联组件、相关页面脚本和响应式样式均返回 200。每日巡检与每日备份均关闭，备份计划和 ZIP 清单摘要不变。未迁库、初始化、执行新版巡检或覆盖恢复。写入链、损坏注入、巡检与恢复演练仅用合成数据。已打开的页面请刷新。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -62,11 +62,11 @@
 |T-046|R-05|ENHANCEMENT|P2|常用筛选、跨页批量和快捷操作|检索与批量接口|可保存恢复删除，跨页可控且条件变化清空|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_workflows.py|T-046.json|浏览器本机留存|本项停止，等待新授权|release|
 |T-047|R-09|ENHANCEMENT|P2|插件依赖兼容与健康监测|插件清单与运行态|依赖缺失、版本、循环及作业异常可见|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_workflows.py|T-047.json|仅可信插件|本项停止，等待新授权|release|
 |T-048|R-05|PERFORMANCE|P2|降低大结果集分页开销|SQLite 关键词检索|对照排序、总数和查询成本|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/search_repo.py|tests/test_workflows.py|T-048.json|混合检索仍需全候选|本项停止，等待新授权|release|
-|T-049|R-07|ENHANCEMENT|P1|每日完整性巡检与恢复点预警|维护门与配置|按日防重、站内可见异常并可停用|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/inspection.py|tests/test_workbench.py|T-049.json|仅本机告警|本项停止，等待新授权|release|
-|T-050|R-03|ENHANCEMENT|P1|工作台聚焦到期任务与进度|今日任务|逾期优先、进度和任务详情可核对|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/dashboard_service.py|tests/test_workbench.py|T-050.json|按本机配置时区|本项停止，等待新授权|release|
-|T-051|R-04|FEATURE|P1|问题派生任务与知识、报告来源追溯|业务详情和 Markdown|显式派生可双向查证，报告展示生成来源|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/report_service.py|tests/test_workbench.py|T-051.json|历史来源不补造|本项停止，等待新授权|release|
-|T-052|R-09|ENHANCEMENT|P2|按声明依赖装配及生命周期检查|插件管理器|依赖优先、异常可诊断、生命周期可核对|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_workbench.py|T-052.json|仅可信插件|本项停止，等待新授权|release|
-|T-053|R-02|ENHANCEMENT|P2|全局快捷操作与移动批量编辑|搜索和记录事务|快捷创建、跨页改项目确认及窄屏可用|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/search.js|tests/test_workbench.py|T-053.json|仅选中记录|本项停止，等待新授权|release|
-|T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
+|T-049|R-07|ENHANCEMENT|P1|每日完整性巡检与恢复点预警|维护门与配置|按日防重、站内可见异常并可停用|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/inspection.py|tests/test_workbench.py|T-049.json|仅本机告警|本项停止，等待新授权|release|
+|T-050|R-03|ENHANCEMENT|P1|工作台聚焦到期任务与进度|今日任务|逾期优先、进度和任务详情可核对|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/dashboard_service.py|tests/test_workbench.py|T-050.json|按本机配置时区|本项停止，等待新授权|release|
+|T-051|R-04|FEATURE|P1|问题派生任务与知识、报告来源追溯|业务详情和 Markdown|显式派生可双向查证，报告展示生成来源|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/report_service.py|tests/test_workbench.py|T-051.json|历史来源不补造|本项停止，等待新授权|release|
+|T-052|R-09|ENHANCEMENT|P2|按声明依赖装配及生命周期检查|插件管理器|依赖优先、异常可诊断、生命周期可核对|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_workbench.py|T-052.json|仅可信插件|本项停止，等待新授权|release|
+|T-053|R-02|ENHANCEMENT|P2|全局快捷操作与移动批量编辑|搜索和记录事务|快捷创建、跨页改项目确认及窄屏可用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/search.js|tests/test_workbench.py|T-053.json|仅选中记录|本项停止，等待新授权|release|
+|T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
