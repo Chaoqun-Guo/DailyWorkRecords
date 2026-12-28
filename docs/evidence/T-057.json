@@ -1,0 +1,101 @@
+{
+  "task": "T-057",
+  "requirement": "R-08",
+  "criterion": "回收中及还原后严格检查与演练正常",
+  "implementation": "backend/app/services/integrity_service.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-057",
+    "time": "2026-12-29T07:27:47+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-057",
+      "T-058",
+      "T-059",
+      "T-060",
+      "T-061",
+      "T-062",
+      "T-063"
+    ],
+    "contract": "b3898dd2b7317cd28140160ee74da8911240ff8df96363fccf34aaa7eb96c6de",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-057 --task T-058 --task T-059 --task T-060 --task T-061 --task T-062 --task T-063",
+    "fingerprint": "3884f4d08119f6be3331c9bf2d1209c789ddf6f4959075b993012b337e879dad",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "524 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "fe103b93da0e092249d147efd8585a6c70080c3d",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/DECISIONS.md"
+  ],
+  "boundary": "合成数据与隔离浏览器、镜像，模型为本机替身。未写真实 WebDAV、未执行异地恢复。现用环境状态见项目表。",
+  "review": "回收中项目按已删除标记、时间与规范路径识别，文件缺失另报。子路由拒绝回收项目，恢复后任务可查，严格检查及隔离演练通过。",
+  "checks": [
+    {
+      "command": "make doctor static",
+      "exit": 0,
+      "result": "隔离、依赖、Python 3.11 语法和 JS 检查通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "322 项必要输入，37 项排除。回环合并、并发锁、加密传输、损坏拒绝与隔离恢复通过"
+    },
+    {
+      "command": "docker build --network=none --pull=false -q -t dailyworkrecords-sync:t063-08360abe -f docker/sync.Dockerfile .",
+      "exit": 0,
+      "result": "7609a685f331，rclone v1.76.0，语法和两项摘要通过，未启动同步"
+    },
+    {
+      "command": "docker build --network=none --pull=false -q -t dailyworkrecords-backend:t063-08360abe -f Dockerfile.T063 .",
+      "exit": 0,
+      "result": "复用 v2.3.0-faf87efb 依赖层，替换 app、static、plugins。sha256:695e69b5981e1138bddfd0d7fb59d03409ed08ae4c9fb5ec0ef3a271ba23791e，pip check 和 320 个文件摘要通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_project_integration.py tests/test_projects.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_system_backup.py tests/test_workflows.py tests/test_workbench.py",
+      "exit": 0,
+      "result": "镜像断网临时副本 29 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes",
+      "exit": 1,
+      "result": "首轮临时插件目录可写，脚手架只读断言失败，10 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes",
+      "exit": 0,
+      "result": "只读插件目录重跑，11 通过，隔离 rclone 回环和本地模型替身"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 回收中及还原后严格检查与演练正常",
+    "G02": "PASS 回收中项目按已删除标记、时间与规范路径识别，文件缺失另报。子路由拒绝回收项目，恢复后任务可查，严格检查及隔离演练通过。",
+    "G03": "PASS 复用服务、插件上下文、文件撤销日志和现有表，未改 schema",
+    "G04": "PASS 项目详情、预览、列表及写入契约经 API 与浏览器交叉核验",
+    "G05": "PASS tests/business.html 操作和联动回读，后端专项补异常",
+    "G06": "PASS 项目回收还原、合成系统包演练、正文与计划回读",
+    "G07": "PASS 错误日期、预览失败、重复请求及写入故障按预期处理",
+    "G08": "PASS 项目关联检索、回收严格检查、复盘历史回滚",
+    "G09": "PASS 合成凭证、隔离数据库、只读插件、权限与恢复保护回归",
+    "G10": "PASS 并发插件加载、计划冲突、文件与事务失败回滚",
+    "G11": "PASS 524 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 镜像 29 项及回环系统 11 项通过",
+    "G13": "PASS 联合全量门禁和 38 插件路由及启停回归",
+    "G14": "PASS 回收中项目按已删除标记、时间与规范路径识别，文件缺失另报。子路由拒绝回收项目，恢复后任务可查，严格检查及隔离演练通过。",
+    "G15": "PASS 核对需求、操作、存储、权限与回退说明，见 documentation",
+    "G16": "PASS 联合回执绑定契约与候选，镜像输入 08360abefc0929496dbced0e04f34423d2e4f43d5fa44289ed42f538222433c8",
+    "G17": "PASS 限定路径与敏感项审查，基线 3ce32d3d 和原镜像配对保留",
+    "G18": "PASS 开发门禁与本机部署、用户签收分列"
+  }
+}

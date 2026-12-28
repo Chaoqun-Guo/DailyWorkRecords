@@ -70,12 +70,12 @@
 |T-054|R-05|PERFORMANCE|P2|慢查询、资源与大样本压测|SQLite 和运行时|脱敏有界统计、压力下核对结果|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/database.py|tests/test_workbench.py|T-054.json|进程内采样|本项停止，等待新授权|release|
 |T-055|R-01|RELEASE|P1|项目审计与 v2.3.0 发布准入|84ba5cb、隔离镜像及原仓库|版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_health.py|T-055.json|T-004 异地验收独立阻塞|本项停止，等待新授权|release|
 |T-056|R-01|MAINTENANCE|P2|消除六处主程序版本重复维护|FastAPI、MCP、健康、配置与系统包|版本只有一个来源，各入口和新包元数据一致，原备份可验真|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/__init__.py|tests/test_system_backup.py|T-056.json|旧包保留原标识|本项停止，等待新授权|release|
-|T-057|R-08|BUG|P1|项目回收与备份一致性|项目与插件联合回归|回收中及还原后严格检查与演练正常|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|NONE|不追补旧数据|联合验收|release|
-|T-058|R-09|BUG|P1|复盘隔离与保存防重|项目与插件联合回归|切换和失败不串写，重试不重复|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|plugins/project-retro-aggregator/backend/entry.py|tests/test_project_integration.py|NONE|去重限保留的回执|联合验收|release|
-|T-059|R-09|BUG|P1|插件重载可靠性|项目与插件联合回归|并发注册唯一，失败保留可用入口|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/plugin-loader.js|tests/test_business_loops.py|NONE|个别模块异常需重试|联合验收|release|
-|T-060|R-03|BUG|P1|里程碑校验和知识多项目引用|项目与插件联合回归|拒绝跨项目来源，取消引用保留原归属|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|NONE|引用依赖原库|联合验收|release|
-|T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|NONE|进程内通知|联合验收|release|
-|T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|NONE|工具需启用|联合验收|release|
-|T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|NONE|限最近 500 条状态变化|联合验收|release|
+|T-057|R-08|BUG|P1|项目回收与备份一致性|项目与插件联合回归|回收中及还原后严格检查与演练正常|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|T-057.json|不追补旧数据|本项停止，等待新授权|release|
+|T-058|R-09|BUG|P1|复盘隔离与保存防重|项目与插件联合回归|切换和失败不串写，重试不重复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/project-retro-aggregator/backend/entry.py|tests/test_project_integration.py|T-058.json|去重限保留的回执|本项停止，等待新授权|release|
+|T-059|R-09|BUG|P1|插件重载可靠性|项目与插件联合回归|并发注册唯一，失败保留可用入口|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/plugin-loader.js|tests/test_business_loops.py|T-059.json|个别模块异常需重试|本项停止，等待新授权|release|
+|T-060|R-03|BUG|P1|里程碑校验和知识多项目引用|项目与插件联合回归|拒绝跨项目来源，取消引用保留原归属|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-060.json|引用依赖原库|本项停止，等待新授权|release|
+|T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|T-061.json|进程内通知|本项停止，等待新授权|release|
+|T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|T-062.json|工具需启用|本项停止，等待新授权|release|
+|T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-063.json|限最近 500 条状态变化|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
