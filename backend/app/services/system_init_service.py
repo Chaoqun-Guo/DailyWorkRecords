@@ -367,7 +367,9 @@ class SystemInitService:
                     verified = backup.inspect_system_backup(blob)
                     if not verified.get("valid") or not verified.get("logical_sha256"):
                         raise AppError("E-5003", "恢复点无法通过完整性核验", status_code=503)
-                with FileBatch(self.db, self.settings).initialization(recovery_point):
+                with FileBatch(self.db, self.settings).initialization(
+                    recovery_point, created["sha256"] if recovery_point else None
+                ):
                     result = self._reset(selected, root, plugin_manager, t0, plans)
                 if plans:
                     result["plugin_data_ids"] = list(plans)

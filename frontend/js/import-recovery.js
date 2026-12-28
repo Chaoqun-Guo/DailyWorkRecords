@@ -74,6 +74,35 @@ export async function recoveryReady(container, reload, reason = "", rejected = f
   if (rejected && tx === null) sessionStorage.removeItem(pendingKey);
   if (state.recovery_locked || manual) {
     const info = state.lock_info;
+    if (info?.operation === "system.initialize") {
+      const message = "初始化未完成，已冻结写入。保留现场和恢复点，禁止重复初始化或删锁。" +
+        (info.snapshot_filename || "缺少恢复点，请人工检查。") +
+        (info.snapshot_filename && !info.check_available ? " 缺少关联摘要，请人工核对。" : "");
+      panel(container, message, reload, false);
+      if (info.snapshot_filename && info.check_available) {
+        const check = document.createElement("button");
+        check.className = "btn";
+        check.id = "init-check-backup";
+        check.textContent = "隔离核查初始化恢复点";
+        const banner = container.querySelector("#recovery-freeze-banner");
+        banner.append(check);
+        check.onclick = async () => {
+          check.disabled = true;
+          const status = banner.querySelector("[role=status]");
+          status.textContent = message + " 正在核查…";
+          try {
+            const report = await api.get("/system/recovery/initialization-check");
+            if (!report?.verified || !report.isolated) throw new Error("未确认演练通过");
+            status.textContent = message + " 恢复点隔离演练通过。仍需人工恢复，写入继续冻结。";
+          } catch (err) {
+            status.textContent = message + " 核查未通过。" + describe(err);
+          } finally {
+            check.disabled = false;
+          }
+        };
+      }
+      return false;
+    }
     panel(container, [reason, "写入已冻结，需要人工恢复。", id, info?.reason, info?.snapshot_filename]
       .filter(Boolean).join(" "), reload, state.recovery_locked);
     return false;

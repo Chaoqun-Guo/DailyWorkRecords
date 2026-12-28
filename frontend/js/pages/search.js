@@ -2,7 +2,7 @@ import { api } from "../api.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { store } from "../state.js";
+import { store, refreshLookups } from "../state.js";
 import { debounce, entityHref, escapeHtml, renderSafeMarkdown, sanitizeSnippet } from "../utils.js";
 
 const ENTITY_LABELS = {
@@ -33,7 +33,7 @@ export async function renderSearch(container, { query }) {
   `;
   const projOptionsHtml = `
     <option value="">全部项目</option>
-    ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
+    ${store.projects.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}
   `;
 
   container.innerHTML = `
@@ -57,6 +57,7 @@ export async function renderSearch(container, { query }) {
           <option value="">全部标签</option>
           ${store.tags.map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("")}
         </select>
+        <button type="button" id="sr-clear" class="btn btn-sm">清空筛选</button>
         <input id="sr-start" type="date" class="input" style="width:145px" title="开始日期" />
         <span>~</span>
         <input id="sr-end" type="date" class="input" style="width:145px" title="结束日期" />
@@ -200,12 +201,73 @@ export async function renderSearch(container, { query }) {
   }
 
   let searchSequence = 0;
+  let batchBusy = false;
+  function bindRecordTags(out, sequence) {
+    const boxes = [...out.querySelectorAll("[data-sr-record]")];
+    if (!boxes.length) return;
+    const bar = document.createElement("div");
+    bar.className = "card";
+    bar.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px";
+    bar.innerHTML = `
+      <label><input type="checkbox" id="sr-all"> 本页工作记录</label>
+      <span id="sr-count" role="status"></span>
+      <input id="sr-tags" class="input" style="flex:1;min-width:150px" aria-label="追加标签" placeholder="标签用逗号分隔，保留原标签">
+      <button class="btn btn-sm btn-primary" id="sr-apply">追加标签</button>`;
+    out.prepend(bar);
+    const all = bar.querySelector("#sr-all");
+    const count = bar.querySelector("#sr-count");
+    const tags = bar.querySelector("#sr-tags");
+    const apply = bar.querySelector("#sr-apply");
+    const selected = () => boxes.filter(b => b.checked).map(b => b.dataset.srRecord);
+    const names = () => [...new Set(tags.value.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
+    function update() {
+      const n = selected().length;
+      all.indeterminate = n > 0 && n < boxes.length;
+      all.checked = n === boxes.length;
+      count.textContent = `已选 ${n}/${boxes.length}`;
+      apply.disabled = batchBusy || !n || !names().length;
+    }
+    all.onchange = () => { boxes.forEach(b => { b.checked = all.checked; }); update(); };
+    boxes.forEach(b => { b.onchange = update; });
+    tags.oninput = update;
+    apply.onclick = async () => {
+      if (batchBusy || apply.disabled || sequence !== searchSequence || !bar.isConnected) return;
+      const ids = selected();
+      batchBusy = true;
+      out.inert = true;
+      update();
+      try {
+        const result = await api.post("/records/batch", {ids, action:"add_tags", payload:{tags:names()}});
+        if (result?.affected !== ids.length) throw new Error("服务返回数量不符");
+        showToast(`已为 ${ids.length} 条工作记录追加标签`, "success");
+        await refreshLookups();
+        const filter = container.querySelector("#sr-tag");
+        if (filter?.isConnected) {
+          const known = new Set([...filter.options].map(o => o.value));
+          for (const t of store.tags) if (!known.has(t.name)) filter.add(new Option(t.name, t.name));
+        }
+      } catch (error) {
+        showToast("批量标签未确认，请刷新核对。" + error.message, "error");
+      } finally {
+        batchBusy = false;
+        out.inert = false;
+        if (out.isConnected) await runSearch();
+      }
+    };
+    update();
+  }
+
   async function runSearch() {
+    if (!container.querySelector("#sr-q")) return;
     const sequence = ++searchSequence;
     const q = container.querySelector("#sr-q").value.trim();
     const out = container.querySelector("#sr-results");
     const pagEl = container.querySelector("#sr-pagination");
     pagEl.innerHTML = "";
+    if (batchBusy) {
+      out.innerHTML = skeletonLines(2);
+      return;
+    }
     if (!q) {
       out.innerHTML = emptyState("🔍", "输入至少 1 个字符开始检索");
       return;
@@ -219,6 +281,10 @@ export async function renderSearch(container, { query }) {
     const tag = container.querySelector("#sr-tag").value;
     const start = container.querySelector("#sr-start").value;
     const end = container.querySelector("#sr-end").value;
+    if (start && end && start > end) {
+      out.innerHTML = emptyState("📅", "开始日期不能晚于结束日期");
+      return;
+    }
     if (types) qs.set("types", types);
     if (proj) qs.set("project_id", proj);
     if (tag) qs.set("tags", tag);
@@ -228,6 +294,10 @@ export async function renderSearch(container, { query }) {
     try {
       const res = await api.get(`/search?${qs.toString()}`);
       if (sequence !== searchSequence) return;
+      if (page > 1 && !res.items.length) {
+        page = 1;
+        return runSearch();
+      }
       renderPagination(pagEl, {
         page,
         pageSize,
@@ -244,24 +314,39 @@ export async function renderSearch(container, { query }) {
           .map((it) => {
             const href = entityHref(it.entity_type, it.id);
             return `
-              <a href="${href}" class="card" style="display:block;margin-bottom:10px">
+              <div class="card" style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+              ${it.entity_type === "record" ? `<input type="checkbox" aria-label="选择工作记录 ${escapeHtml(it.title)}" data-sr-record="${escapeHtml(it.id)}">` : ""}
+              <a href="${escapeHtml(href)}" style="display:block;flex:1;min-width:0;overflow-wrap:anywhere">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
                   <strong><span class="badge">${escapeHtml(it.entity_type)}</span> ${escapeHtml(it.title)}</strong>
                   <span style="font-size:12px;color:var(--color-text-muted)">${escapeHtml(it.date)}</span>
                 </div>
                 <div style="font-size:13px;color:var(--color-text-secondary)">${sanitizeSnippet(it.snippet)}</div>
-              </a>`;
+              </a></div>`;
           })
           .join("")}
       `;
+      bindRecordTags(out, sequence);
     } catch (err) {
       if (sequence !== searchSequence) return;
       out.innerHTML = `<div class="card">搜索失败: ${escapeHtml(err.message)}</div>`;
     }
   }
 
-  const resetAndSearch = () => { page = 1; runSearch(); };
-  container.querySelector("#sr-q").addEventListener("input", debounce(resetAndSearch, 300));
+  const resetAndSearch = () => { page = 1; return runSearch(); };
+  const deferred = debounce(sequence => { if (sequence === searchSequence) resetAndSearch(); }, 300);
+  container.querySelector("#sr-q").addEventListener("input", () => {
+    ++searchSequence;
+    container.querySelector("#sr-results").replaceChildren();
+    container.querySelector("#sr-pagination").replaceChildren();
+    deferred(searchSequence);
+  });
+  container.querySelector("#sr-clear").onclick = () => {
+    for (const key of ["types","proj","tag","start","end"]) container.querySelector("#sr-" + key).value = "";
+    if (!ragTypesDirty) container.querySelector("#rag-types").value = "";
+    if (!ragProjDirty) container.querySelector("#rag-proj").value = "";
+    return resetAndSearch();
+  };
   container.querySelector("#sr-btn").onclick = resetAndSearch;
   container.querySelector("#sr-mode").onchange = resetAndSearch;
   container.querySelector("#sr-types").onchange = () => {
@@ -299,7 +384,12 @@ export async function renderSearch(container, { query }) {
   for (const [id, key] of [["types", "types"], ["proj", "project_id"], ["tag", "tags"],
                            ["start", "start_date"], ["end", "end_date"]]) {
     const control = container.querySelector("#sr-" + id);
-    control.value = query.get(key) || "";
+    const value = query.get(key) || "";
+    if (value && ["proj", "tag"].includes(id) && ![...control.options].some(o => o.value === value)) {
+      control.add(new Option(id === "proj" ? "指定项目（未载入）" : value, value));
+      if (id === "proj") container.querySelector("#rag-proj").add(new Option("指定项目（未载入）", value));
+    }
+    control.value = value;
     if (!control.value) control.value = "";
     const rag = container.querySelector("#rag-" + id);
     if (rag) rag.value = control.value;

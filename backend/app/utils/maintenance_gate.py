@@ -75,7 +75,7 @@ class WorkspaceMaintenanceGate:
     def __init__(self, data_path: Path) -> None:
         self.data_path = Path(data_path).resolve()
         self._cond = threading.Condition()
-        self._writers = set()
+        self._writers: dict[tuple, tuple[str, float]] = {}
         self._maintenance_owner = None
         self._frozen = False
         self._maintenance_active = False
@@ -128,6 +128,10 @@ class WorkspaceMaintenanceGate:
                 "maintenance_active": self._maintenance_active,
                 "maintenance_holder": self._maintenance_holder,
                 "active_writers": self._active_writers,
+                "writers": [
+                    {"source": source, "elapsed_ms": int((time.monotonic() - started) * 1000)}
+                    for source, started in self._writers.values()
+                ],
                 "recovery_locked": self.is_recovery_locked(),
             }
 
@@ -227,13 +231,17 @@ class WorkspaceMaintenanceGate:
                     detail=f"holder={self._maintenance_holder}, op={operation}",
                 )
             self._active_writers += 1
-            self._writers.add(owner)
+            # HTTP paths and plugin-supplied operation strings may contain private data.
+            known = {"scheduler.notification", "scheduler.backup", "scheduler.plugins",
+                     "health.probe", "db.transaction", "plugins.runtime", "startup"}
+            source = operation if operation in known else ("http" if operation.startswith("http:") else "other")
+            self._writers[owner] = (source, time.monotonic())
 
         try:
             yield
         finally:
             with self._cond:
-                self._writers.remove(owner)
+                del self._writers[owner]
                 self._active_writers = max(0, self._active_writers - 1)
                 if self._active_writers == 0:
                     self._cond.notify_all()

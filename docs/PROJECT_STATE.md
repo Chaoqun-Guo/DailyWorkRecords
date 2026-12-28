@@ -53,5 +53,9 @@
 |T-037|R-07|BUG|P0|ZIP 高压缩比回读失败仍轮换，手动留存缺保护|原导入策略和调度|重复正文可导回，坏包、异常配置和时钟不误删旧包|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/backup_service.py|tests/test_audit_regression.py|T-037.json|内容包不替代系统包|本项停止，等待新授权|release|
 |T-038|R-07|BUG|P0|初始化跨阶段失败、悬空附件及残留分享|维护门、同步锁和恢复点|中断冻结可跨重启，保护未选引用，核验严格一致性及回收站分享|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/system_init_service.py|tests/test_audit_regression.py|T-038.json|冻结后需人工核验|本项停止，等待新授权|release|
 |T-039|R-02|BUG|P1|批量整理中途失效时仅部分提交|记录事务、页面|批量整理及其追加标签原子提交，失败反馈与刷新正确|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_service.py|tests/test_audit_regression.py|T-039.json|旧页面可能仍分次请求，超时先回读|本项停止，等待新授权|release|
+|T-040|R-07|ENHANCEMENT|P1|初始化中断后识别恢复点并支持隔离恢复演练|加密备份、恢复门和设置|验真后临时恢复并严格核对，失败拒绝通过，不解冻或覆盖现用数据|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/system_backup_service.py|tests/test_delivery.py|NONE|本机演练不含异地和外部依赖|核对联合发布门禁及候选镜像|release|
+|T-041|R-08|ENHANCEMENT|P1|维护门显示写入来源，防止手动与调度并发重入|维护门及插件调度|活动来源和时长可查，重复触发被拦截，完成或异常后可再执行|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|NONE|单 Worker 进程内|核对联合发布门禁及候选镜像|release|
+|T-042|R-05|ENHANCEMENT|P2|全文检索跨模块筛选与工作记录批量加标签|搜索页面与批量事务|筛选重置与翻页无误选，仅选中记录加标签，保留整理状态并刷新|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/search.js|tests/test_business_loops.py|NONE|仅本页|核对联合发布门禁及候选镜像|release|
+|T-043|R-09|ENHANCEMENT|P2|声明式事件订阅自动装配及生命周期查看|插件装载、事件总线与管理页|声明订阅可查可派发，停用卸载生效，异常安装回滚且不重复派发|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_delivery.py|NONE|仅可信插件|核对联合发布门禁及候选镜像|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

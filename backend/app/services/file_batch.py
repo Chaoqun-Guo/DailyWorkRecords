@@ -125,15 +125,17 @@ class FileBatch:
             atomic_write_json(lock, {
                 "operation": "system.initialize", "state": "FAILED_NEEDS_MANUAL_RECOVERY",
                 "snapshot_filename": journal.get("snapshot_filename"),
+                "snapshot_sha256": journal.get("snapshot_sha256"),
                 "reason": "初始化未完成，请保留现场和加密恢复点并在隔离环境核对",
             })
 
     @contextmanager
-    def initialization(self, snapshot):
+    def initialization(self, snapshot, digest=None):
         """L0-M, import and sync locks held. sync.sh also honors this durable barrier."""
         if os.path.lexists(self.marker):
             raise AppError("E-5003", "有未完成的文件操作，禁止初始化", 503)
-        journal = {"operation": "system.initialize", "tx": self.tx, "snapshot_filename": snapshot}
+        journal = {"operation": "system.initialize", "tx": self.tx, "snapshot_filename": snapshot,
+                   "snapshot_sha256": digest}
         try:
             atomic_write_json(self.marker, journal)
             yield

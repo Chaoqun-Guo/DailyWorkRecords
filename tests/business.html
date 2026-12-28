@@ -203,6 +203,7 @@ try {
 
   step = "project";
   await renderProjects(main, {param:project_id});
+  check($("#ph-search").hash === "#/search?project_id=" + project_id, "project search entry");
   $('[data-phtab="summary"]').click();
   $("#new-manual-sum").click();
   $("#msum-title").value = "Saved summary";
@@ -258,6 +259,41 @@ try {
   const report = await api.post("/reports/project/" + project_id + "/generate");
   await renderReports(main, {param:report.id});
   check(main.textContent.includes("LoopTask"), "report integration");
+  step = "scoped record search";
+  {
+    const keyword = "TagSweep";
+    for (let n = 0; n < 21; n++) await api.post("/records", {
+      project_id, title:keyword + n, content:keyword, tags:["before"]
+    });
+    const outside = await api.post("/records", {source:"inbox",content:keyword});
+    await renderSearch(main, {query:new URLSearchParams({q:keyword,project_id,types:"record"})});
+    const checkboxes = () => [...main.querySelectorAll("[data-sr-record]")];
+    check(checkboxes().length === 20 && $("#pg-next"), "search first page");
+    $("#sr-all").click();
+    $("#pg-next").click();
+    await until(() => checkboxes().length === 1, "one matching record left");
+    check(!$("#sr-all").checked && $("#sr-apply").disabled, "cross page selection");
+    const id = checkboxes()[0].dataset.srRecord;
+    const before = await api.get("/records/" + id);
+    $("#sr-all").click();
+    $("#sr-tags").value = "review，review";
+    $("#sr-tags").dispatchEvent(new Event("input"));
+    await $("#sr-apply").onclick();
+    const after = await api.get("/records/" + id);
+    check(after.status === before.status && after.project_id === project_id && after.tags.includes("before") &&
+      after.tags.includes("review") && !$("#sr-all").checked, "tag round trip");
+    $("#sr-tag").value = "review";
+    await $("#sr-tag").onchange();
+    check(checkboxes().length === 1 && checkboxes()[0].dataset.srRecord === id, "new tag filter");
+    check(!(await api.get("/records/" + outside.id)).tags.includes("review"), "wrong scope");
+    $("#sr-all").click();
+    $("#sr-start").value = "2026-10-01";
+    $("#sr-end").value = "2026-09-30";
+    await $("#sr-end").onchange();
+    check(!$("#sr-apply") && $("#sr-results").textContent.includes("开始日期"), "invalid range");
+    await $("#sr-clear").onclick();
+    check($("#sr-q").value === keyword && !$("#sr-proj").value && !$("#sr-tag").value && !$("#sr-all").checked, "clear");
+  }
   step = "search";
   await renderSearch(main, {query:new URLSearchParams({q:"LoopTask", project_id, types:"task"})});
   check($("#sr-types").value === "task" && $("#sr-proj").value === project_id &&
@@ -461,6 +497,14 @@ try {
   verify.click();
   await until(() => !verify.disabled, "verify timeout");
   check(current.textContent.includes("验真通过"), current.textContent);
+  check($('[data-plugin-id="automation-rules"] [data-event-topics]')?.textContent.includes("record.created") &&
+        $('[data-plugin-id="workflow-pipelines"] [data-event-topics]')?.textContent.includes("全部事件"), "event bindings");
+  $("#gate-inspect").click();
+  await until(() => $("#gate-status").textContent.includes("当前进程"), "gate diagnostic");
+  const rehearse = $("[data-rehearse-system]");
+  rehearse.click();
+  await until(() => !rehearse.disabled, "rehearsal timeout");
+  check(current.textContent.includes("隔离恢复演练通过"), current.textContent);
   const originalClick = HTMLAnchorElement.prototype.click;
   const originalDownload = api.download;
   let savedName;

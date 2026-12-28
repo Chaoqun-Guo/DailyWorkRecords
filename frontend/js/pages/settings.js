@@ -166,6 +166,7 @@ function systemArchiveRows(result) {
         <small> · ${(size_bytes / 1048576).toFixed(2)} MB</small>
       </span>
       <button class="btn btn-sm" data-verify-system="${escapeHtml(filename)}">验真</button>
+      <button class="btn btn-sm" data-rehearse-system="${escapeHtml(filename)}">隔离恢复演练</button>
       <button class="btn btn-sm" data-download-system="${escapeHtml(filename)}">验真并下载</button>
     </div>`).join("");
 }
@@ -186,7 +187,7 @@ function bindSystemArchives(container) {
     if (!btn || busy) return;
     busy = true;
     panel.querySelectorAll("button").forEach(b => b.disabled = true);
-    const filename = btn.dataset.verifySystem || btn.dataset.downloadSystem;
+    const filename = btn.dataset.verifySystem || btn.dataset.downloadSystem || btn.dataset.rehearseSystem;
     status.textContent = filename ? "正在解密验真…" : "正在处理…";
     try {
       if (!filename) {
@@ -196,6 +197,14 @@ function bindSystemArchives(container) {
         return;
       }
       const base = systemArchivesPath + "/" + encodeURIComponent(filename);
+      if (btn.dataset.rehearseSystem) {
+        status.textContent = "正在临时目录恢复并核对文件、数据库和索引…";
+        const drill = await api.post(base + "/rehearse");
+        if (!drill?.verified || !drill.isolated || drill.restored_counts?.db !== 1) throw new Error("演练未确认通过");
+        const counts = drill.restored_counts;
+        status.textContent = `${filename} 隔离恢复演练通过。正文与附件等 ${counts.worklog} 个文件，插件数据 ${counts.plugins_data} 个文件。现用数据未变，外部服务未验证。`;
+        return;
+      }
       const verified = await api.post(base + "/verify");
       if (!verified.valid || verified.db_integrity !== "ok" || !verified.sha256) {
         throw new Error("系统包完整性检查未通过");
@@ -914,6 +923,7 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
             </div>
             <div class="settings-row-meta">
               ${escapeHtml(p.description || "")}
+              ${p.event_topics?.length ? `<div data-event-topics style="overflow-wrap:anywhere">事件订阅${p.enabled ? "" : "（已暂停）"} · ${p.event_topics.map(topic => escapeHtml(topic === "*" ? "全部事件" : topic)).join("、")}</div>` : ""}
               ${perms ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${perms}</div>` : ""}
               ${p.load_error ? `<div style="color:var(--color-danger);margin-top:4px">错误: ${p.recovery_failed ? "恢复失败，插件已隔离，需检查恢复记录" : escapeHtml(p.load_error)}</div>` : ""}
             </div>
@@ -1557,6 +1567,8 @@ export async function renderSettings(container, { query } = {}) {
       </div>
 
       <button class="btn btn-sm" id="btn-recovery-refresh">刷新恢复状态</button>
+      <button class="btn btn-sm" id="gate-inspect">查看写入状态</button>
+      <span id="gate-status" role="status"></span>
 
       ${renderModuleCard("sync", "🔄 WebDAV 自动同步 (rclone)", `${cfg.sync_enabled ? "已启用" : "未启用"} · 读取中…`, syncBodyHtml, { openSet: openModules })}
       ${renderModuleCard("backup", "💾 数据备份与恢复", `${cfg.total_files} 文件 · ${(archivesRes.items || []).length} 快照`, backupBodyHtml, { openSet: openModules })}
@@ -1668,6 +1680,30 @@ export async function renderSettings(container, { query } = {}) {
       a.click();
       URL.revokeObjectURL(url);
       showToast("ZIP 备份导出成功", "success");
+    };
+
+    container.querySelector("#gate-inspect").onclick = async ({currentTarget: button}) => {
+      const out = container.querySelector("#gate-status");
+      const labels = {
+        "scheduler.notification": "通知调度", "scheduler.backup": "备份调度",
+        "scheduler.plugins": "插件调度", "health.probe": "健康探针",
+        "db.transaction": "数据库事务", "plugins.runtime": "插件运行",
+        startup: "启动", http: "接口请求", other: "其他写入",
+      };
+      button.disabled = true;
+      out.textContent = "读取中…";
+      try {
+        const state = await api.get("/system/recovery/status");
+        const gate = state.gate;
+        const phase = state.recovery_locked ? "写入冻结" : state.active_tx || gate.maintenance_active ? "维护中"
+          : gate.active_writers ? "有写入" : "空闲";
+        const details = gate.writers.map(w => (labels[w.source] || "其他") + " " + w.elapsed_ms + " ms");
+        out.textContent = `当前进程${phase} · ${gate.active_writers} 个写入` + (details.length ? " · " + details.join("，") : "");
+      } catch {
+        out.textContent = "无法核实写入状态，请稍后刷新";
+      } finally {
+        button.disabled = false;
+      }
     };
 
     bindImports(container, async () => {
@@ -2589,7 +2625,7 @@ export async function renderSettings(container, { query } = {}) {
                     </div>
                   </div>
                   <div class="settings-row-actions">
-                    <button type="button" class="btn btn-sm btn-primary" data-run-job="${escapeHtml(j.plugin_id)}">立即执行</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-run-job="${escapeHtml(j.plugin_id)}" ${j.running || !j.enabled ? "disabled" : ""}>${j.running ? "执行中" : j.enabled ? "立即执行" : "已停用"}</button>
                   </div>
                 </div>`
                 )
@@ -2623,14 +2659,15 @@ export async function renderSettings(container, { query } = {}) {
                   btn.disabled = true;
                   btn.textContent = "执行中…";
                   try {
-                    await api.post(`/plugins/scheduler/jobs/${encodeURIComponent(btn.dataset.runJob)}/run`);
+                    const result = await api.post(`/plugins/scheduler/jobs/${encodeURIComponent(btn.dataset.runJob)}/run`);
                     const [j2, l2] = await Promise.all([
                       api.get("/plugins/scheduler/jobs"),
                       api.get("/plugins/scheduler/logs"),
                     ]);
                     box.querySelector(".modal-body").innerHTML = renderJobsBody(j2.items, l2.items);
                     bindRun();
-                    showToast("插件定时任务已执行完毕", "success");
+                    if (result?.status === "ok") showToast("插件定时任务已执行完毕", "success");
+                    else showToast("插件定时任务失败，请核对近期执行记录", "error");
                   } catch (err) {
                     showToast(err.message || "触发执行失败", "error");
                     btn.disabled = false;

@@ -34,6 +34,14 @@ dev 在临时副本监听 127.0.0.1 随机端口。按控制台显示的临时�
 
 生成 ZIP 若因留存保护返回 409，先检查现有文件。初始化中断冻结后写请求返回 503，插件停止写入和重试，按运维手册核对恢复状态。
 
+### 演练与运行状态
+
+以下接口均要求管理员登录。批量追加标签时对 `POST /api/v1/records/batch` 传 `{"ids":["记录ID"],"action":"add_tags","payload":{"tags":["复核"]}}`。检查 affected，再回读原记录和检索结果。此操作不改变整理状态。
+
+- `POST /api/v1/backup/system-archives/{filename}/rehearse` 从列表选择服务器上的加密包。禁止传密钥、目标路径。成功核对 verified、isolated、sha256 及 restored_counts.db 等于 1。不存在返回 404，包无法验真返回 400，演练冲突、空间不足或一致性失败返回 409，异常中止可能返回 503。
+- `GET /api/v1/system/recovery/status` 的 gate.writers 给出 source 和 elapsed_ms。active_writers 不含其他进程。只有 lock_info.operation 为 system.initialize 且 check_available 为真时，才由管理员点击触发 `GET /api/v1/system/recovery/initialization-check`。禁止轮询或预取。仅使用锁内的文件名和摘要，响应不缓存，原锁保留。
+- `GET /api/v1/plugins/scheduler/jobs` 增加 running。手动 `POST /api/v1/plugins/scheduler/jobs/{plugin_id}/run` 同一插件执行中返回 409，停用返回 403。成功响应仍需检查 data.status 是否为 ok，error 表示回调异常，错误信息仅含异常类型。自动调度遇重叠本轮不执行。
+
 ### 每日内容 ZIP 计划
 
 认证后使用 `GET /api/v1/backup/schedule` 查询。更新时用 PUT 发送完整配置，例如 `{"auto_backup_enabled":true,"auto_backup_time":"03:30","auto_backup_keep":7}`。保存成功只说明计划已生效。服务时区当天已到计划点且未成功时，调度器会在可用时补一次，并按原上限轮换手动与自动 ZIP。通过 last_auto_backup_date 和 `GET /api/v1/backup/archives` 回查。非法时间和超出 1 至 90 的份数返回 422。插件不要另行定时调用手动快照接口补跑。
@@ -138,6 +146,26 @@ export async function register(uiCtx) {
 - [PluginManager](../backend/app/plugins/manager.py) 先扫描内置，再扫描 data/custom_plugins。即使插件停用也可能导入或注册后端。模块顶层和 register 不应发请求、执行迁移或写入用户内容。通过 ctx.create_router 和 include_router 保留管理员鉴权与启用检查。
 - 配置清单 `settings_schema` 示例为 `[{"key":"limit","label":"上限","type":"number","default":5,"min":1,"max":20},{"key":"credential","type":"secret","label":"服务凭据"}]`。后端再次校验输入。ctx.config.get 可返回明文，get_all 默认脱敏。设置页 PUT /plugins/{id}/settings 使用 {"config": {...}} 包装配置。页面留空会省略密钥并保留原值，直接调用接口显式传空字符串则会清除。勿将凭据放到前端代码、返回体或调度日志。
 - 文件放 ctx.data_dir，按插件 ID 分区。防越界、限制文件大小，使用临时写与原子替换。升级要考虑私有数据格式和降级兼容。插件的私有文件不随普通工作区 ZIP 迁移。
+
+### 声明式事件订阅
+
+可信插件可在 plugin.json 的 backend 中声明主题和回调。下例在入口文件中接收事件，沿用现有 SDK 权限。
+
+```json
+{"id":"event-probe","version":"1.0.0","backend":{"entry":"entry.py:register","subscriptions":{"record.created":"receive"}}}
+```
+
+```python
+def register(ctx):
+    pass  # 入口仍可注册路由或调度
+
+def receive(ctx, topic, payload):
+    return {"has_id": bool(payload.get("id"))}
+```
+
+名称须指向入口模块内定义的公开同步函数，接受 ctx、topic、payload 三个位置参数。主题用 1 至 120 位英文字母、数字、点、冒号、下划线或连字符，以字母或数字开头。通配符只允许旧式显式注册。同一插件禁止为声明主题再手动注册相同主题或星号。装配冲突、函数缺失或签名错误会导致装载失败，覆盖安装由原安装事务回退。旧插件仍用 ctx.subscribe_event 注册双参数回调。
+
+管理员查询 `GET /api/v1/plugins` 的 mounted、enabled、event_topics。停用保留绑定但停止新派发。卸载移除订阅，重新安装会绑定新版本回调。事件递归上限按调用上下文计算。事件载荷仅传业务所需字段，避免在返回值和日志中留下隐私。
 
 ## 后端能力与约束
 

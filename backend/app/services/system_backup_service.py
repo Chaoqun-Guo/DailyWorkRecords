@@ -39,6 +39,7 @@ from app.utils.time_utils import get_tz, now_dt, now_iso
 
 logger = logging.getLogger("worklog.services.system_backup")
 
+_REHEARSAL_LOCK = threading.Lock()
 SYSTEM_BACKUP_FORMAT_VERSION = "dailyworkrecords-system-backup-v1"
 HEADER_MAGIC = b"DWRSBKP\x00"
 ENVELOPE_VERSION = 1
@@ -901,6 +902,53 @@ class SystemBackupService:
             verified.append(fname)
         return {"compatible": True, "checked_archives": len(verified), "archives": verified}
 
+    def rehearse(self, filename: str, expected_digest: str | None = None) -> dict[str, Any]:
+        """Only a new, private target. Do not boot the restored application or plugins."""
+        from app.services.integrity_service import IntegrityService
+
+        if not _REHEARSAL_LOCK.acquire(blocking=False):
+            raise AppError("E-4007", "另一个恢复演练正在进行", 409)
+        try:
+            target = self.settings.data_path / "backups" / "system" / filename
+            if not SYSTEM_ARCHIVE_NAME_RE.fullmatch(filename) or target.resolve() != target or not target.is_file():
+                raise AppError("E-2001", "找不到对应的加密恢复点", 404)
+            blob = target.read_bytes()
+            digest = _sha256_bytes(blob)
+            if expected_digest is not None and digest != expected_digest:
+                raise AppError("E-4009", "恢复点摘要与初始化记录不符", 409)
+            temp_root = Path(tempfile.gettempdir()).resolve()
+            if any(temp_root.is_relative_to(path) for path in (
+                self.settings.root_path, self.settings.data_path, self.settings.plugins_path
+            )):
+                raise AppError("E-4009", "临时目录与现用目录重叠，已停止演练", 409)
+            with tempfile.TemporaryDirectory(prefix="dwr-rehearse-", dir=temp_root) as tmp:
+                base = Path(tmp).resolve()
+                worklog, data = base / "worklog", base / "data"
+                result = self.restore_system_backup(
+                    blob, None, target_worklog_dir=worklog, target_data_dir=data,
+                    forbidden_paths=(self.settings.plugins_path,), _rehearsal=True,
+                )
+                isolated = self.settings.model_copy(update={
+                    "worklog_root": str(worklog), "worklog_data_dir": str(data)
+                })
+                restored_db = Database(isolated.db_path)
+                if restored_db.schema_state() != "current":
+                    raise AppError("E-4009", "演练副本数据库版本不兼容，请单独核查迁移", 409)
+                report = IntegrityService(restored_db, isolated).check_strict()
+                if not report["is_consistent"]:
+                    raise AppError("E-4009", "演练副本未通过严格一致性检查", 409,
+                                   detail=",".join(report["error_categories"]))
+                return {"verified": True, "isolated": True, "sha256": digest,
+                        "restored_counts": result["restored_counts"]}
+        except AppError as exc:
+            if exc.code in {"E-4009", "E-2001"}:
+                raise
+            raise AppError("E-4004", "演练失败，请核对备份、密钥和隔离路径", 400) from exc
+        except Exception as exc:
+            raise AppError("E-5003", "演练未通过，请核对可用空间和备份版本", 503) from exc
+        finally:
+            _REHEARSAL_LOCK.release()
+
     def restore_system_backup(
         self,
         archive_bytes: bytes,
@@ -911,6 +959,7 @@ class SystemBackupService:
         allow_overwrite_production: bool = False,
         forbidden_paths: tuple[Path, ...] = (),
         _trusted_tx_capability: _TrustedRollbackCapability | None = None,
+        _rehearsal: bool = False,
     ) -> dict[str, Any]:
         """Decrypt, verify, and restore full system state into explicit target directories."""
         if allow_overwrite_production:
@@ -941,6 +990,10 @@ class SystemBackupService:
 
         with tempfile.TemporaryDirectory(prefix="dwr_sysbak_restore_stage_") as stage_str:
             stage = Path(stage_str)
+            if _rehearsal:
+                required = sum(map(len, extracted.values())) + len(extracted["db/worklog.db"])
+                if shutil.disk_usage(stage).free < required + 64 * 1024 * 1024:
+                    raise AppError("E-4009", "临时空间不足，已停止演练", 409)
             stage_db = stage / "worklog.db"
             stage_db.write_bytes(extracted["db/worklog.db"])
             chk = sqlite3.connect(stage_db.resolve().as_uri() + "?mode=ro&immutable=1", uri=True, timeout=15.0)
@@ -991,6 +1044,16 @@ class SystemBackupService:
             os.replace(tmp_db, dst_db)
             fsync_dir(dst_db.parent)
             restored_counts["db"] = 1
+            if _rehearsal:
+                roots = {"worklog": dst_wl, "plugins_data": dst_data / "plugins",
+                         "custom_plugins": dst_data / "custom_plugins", "db": dst_data}
+                for name, content in extracted.items():
+                    if name == "manifest.json" or name.startswith("config/"):
+                        continue
+                    group, rel = name.split("/", 1)
+                    restored = safe_join(roots[group], rel)
+                    if _sha256_file(restored) != _sha256_bytes(content):
+                        raise AppError("E-4009", "演练副本文件回读失败", 409)
 
         return {
             "restore_status": "verified_full_data_external_env_required",

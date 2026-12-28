@@ -119,6 +119,11 @@ try {
     }
   }
   sessionStorage.clear();
+  api.get = async url => url.includes("initialization-check") ? {isolated:true, verified:true} :
+    {...blank(), recovery_locked:true, lock_info:{operation:"system.initialize", snapshot_filename:"demo.dwrbackup", check_available:true}};
+  check(!await recoveryReady(host, reload) && $("#btn-recovery-unlock").hidden, "initialization cannot unlock");
+  await $("#init-check-backup").onclick();
+  check(host.textContent.includes("写入继续冻结"), "drill must not unlock");
   api.get = async () => ({});
   check(!await recoveryReady(host, reload) && host.innerText.includes("查询失败"), "malformed initial status");
   document.body.dataset.result = "passed";

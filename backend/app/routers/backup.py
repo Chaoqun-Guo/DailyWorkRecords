@@ -225,6 +225,13 @@ def create_system_archive(
     return ok_response(_svc(request, db).create_system_backup(None))
 
 
+@router.post("/system-archives/{filename}/rehearse")
+def rehearse_archive(filename: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
+    from app.services.system_backup_service import SystemBackupService
+
+    return ok_response(SystemBackupService(db, request.app.state.settings).rehearse(filename))
+
+
 @router.post("/system-archives/{filename:path}/verify")
 def verify_system_archive(
     filename: str,

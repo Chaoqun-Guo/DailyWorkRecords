@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import ipaddress
 import json
 import logging
@@ -13,8 +14,9 @@ import socket
 import sys
 import time
 import threading
-from functools import wraps
 from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -977,9 +979,11 @@ class PluginManager:
         self._routers: dict[str, list[APIRouter]] = {}
         self._scheduled_jobs: list[dict[str, Any]] = []
         self._scheduler_logs: list[dict[str, Any]] = []
+        self._job_lock = threading.Lock()
+        self._running_jobs: set[str] = set()
         self._event_subscribers: dict[str, dict[str, Callable[[str, dict[str, Any]], Any]]] = {}
         self._event_logs: list[dict[str, Any]] = []
-        self._event_depth = 0
+        self._event_depth = ContextVar("dwr_event_depth", default=0)
         self._mounted_plugin_ids: set[str] = set()
         self._frontend_route_registered = False
         self._im_bot_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None
@@ -1042,11 +1046,12 @@ class PluginManager:
         self, topic: str, payload: dict[str, Any] | None = None, *, source: str = "core"
     ) -> list[dict[str, Any]]:
         clean_topic = str(topic or "").strip()
-        if not clean_topic or self._event_depth >= 3:
+        depth = self._event_depth.get()
+        if not clean_topic or depth >= 3:
             return []
-        self._event_depth += 1
         outcomes: list[dict[str, Any]] = []
         ts = now_iso(self.settings.tz)
+        token = self._event_depth.set(depth + 1)
         try:
             subs = dict(self._event_subscribers.get(clean_topic, {}))
             subs.update(self._event_subscribers.get("*", {}))
@@ -1075,7 +1080,7 @@ class PluginManager:
             )
             self._event_logs = self._event_logs[:60]
         finally:
-            self._event_depth -= 1
+            self._event_depth.reset(token)
         return outcomes
 
     def list_recent_events(self, limit: int = 40) -> list[dict[str, Any]]:
@@ -1121,6 +1126,8 @@ class PluginManager:
             raise AppError("E-2001", f"插件不存在: {plugin_id}", status_code=404)
         if entry.get("load_error"):
             raise AppError("E-4001", f"插件清单无效: {entry['load_error']}", status_code=400)
+        if self._app is not None and plugin_id not in self._mounted_plugin_ids:
+            raise AppError("E-4007", "插件尚未成功挂载", 409)
         return entry
 
     def _get_uninstalled_map(self) -> dict[str, dict[str, Any]]:
@@ -1249,7 +1256,10 @@ class PluginManager:
         self._contexts[pid] = ctx
 
         backend_cfg = manifest.get("backend") or {}
+        subscriptions = backend_cfg.get("subscriptions", {})
         entry_spec = backend_cfg.get("entry")
+        if not isinstance(subscriptions, dict) or (subscriptions and not entry_spec):
+            raise ValueError("backend.subscriptions requires a topic mapping and backend.entry")
         if not entry_spec:
             self._mounted_plugin_ids.add(pid)
             return
@@ -1272,8 +1282,24 @@ class PluginManager:
             exec(compile(module_path.read_bytes(), str(module_path), "exec"), module.__dict__)
         else:
             spec.loader.exec_module(module)
+        callbacks = {}
+        for topic, name in subscriptions.items():
+            if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,119}", topic)
+                    or not isinstance(name, str) or not name.isidentifier() or name.startswith("_")):
+                raise ValueError("Invalid event subscription")
+            callback = vars(module).get(name)
+            if (not inspect.isfunction(callback) or callback.__module__ != mod_name
+                    or inspect.iscoroutinefunction(callback) or inspect.isgeneratorfunction(callback)
+                    or inspect.isasyncgenfunction(callback)):
+                raise ValueError("Expected a synchronous event function in the entry module")
+            inspect.signature(callback).bind(ctx, topic, {})
+            callbacks[topic] = partial(callback, ctx)
         reg_fn = getattr(module, func_name)
         reg_fn(ctx)
+        for topic, handler in callbacks.items():
+            if any(pid in self._event_subscribers.get(key, {}) for key in (topic, "*")):
+                raise ValueError("Conflicting event subscriptions")
+            ctx.subscribe_event(topic, handler)
         self._mounted_plugin_ids.add(pid)
 
     def _register_frontend_asset_route(self, app: FastAPI) -> None:
@@ -1755,7 +1781,11 @@ class PluginManager:
             raise AppError("E-2001", f"插件不存在: {plugin_id}", status_code=404)
         manifest = entry["manifest"]
         fe = manifest.get("frontend") or {}
-        has_error = bool(entry.get("load_error"))
+        mounted = plugin_id in self._mounted_plugin_ids
+        error = entry.get("load_error")
+        if self._app is not None and not mounted and not error:
+            error = "插件未挂载，请检查装载结果"
+        has_error = bool(error)
         ctx = self._contexts.get(plugin_id)
         if ctx is None and not has_error:
             ctx = PluginContext(plugin_id, entry["dir"], manifest, self)
@@ -1779,7 +1809,10 @@ class PluginManager:
             "removable": plugin_id not in self._failed_plugins,
             "permissions": manifest.get("permissions") or [],
             "enabled": False if has_error else self.is_enabled(plugin_id),
-            "load_error": entry.get("load_error"),
+            "load_error": error,
+            "mounted": mounted,
+            "event_topics": sorted(topic for topic, handlers in self._event_subscribers.items()
+                                   if plugin_id in handlers) if mounted else [],
             "has_backend": bool((manifest.get("backend") or {}).get("entry")),
             "has_frontend": bool(fe.get("entry")),
             "frontend_entry": f"/plugins/{plugin_id}/{fe['entry']}" if fe.get("entry") else None,
@@ -1816,9 +1849,25 @@ class PluginManager:
         ctx.config.update(values)
         return self.get_plugin_info(plugin_id)
 
-    def _execute_job(self, job: dict[str, Any], now_mono: float, trigger: str = "auto") -> dict[str, Any]:
+    def _execute_job(self, job: dict[str, Any], now_mono: float, trigger: str = "auto") -> dict[str, Any] | None:
         pid = job["plugin_id"]
-        job["last_run"] = now_mono
+        with self._job_lock:
+            if pid in self._running_jobs:
+                if trigger == "manual":
+                    raise AppError("E-4007", "该插件任务正在执行，请稍后刷新", 409)
+                return None
+            if trigger == "auto" and now_mono - job["last_run"] < job["interval"]:
+                return None
+            self._running_jobs.add(pid)
+            job["last_run"] = now_mono
+        try:
+            return self._invoke_job(job, trigger)
+        finally:
+            with self._job_lock:
+                self._running_jobs.remove(pid)
+
+    def _invoke_job(self, job: dict[str, Any], trigger: str) -> dict[str, Any]:
+        pid = job["plugin_id"]
         started = time.monotonic()
         ts = now_iso(self.settings.tz)
         status = "ok"
@@ -1827,7 +1876,7 @@ class PluginManager:
             job["fn"]()
         except Exception as exc:
             status = "error"
-            err_msg = str(exc)[:300]
+            err_msg = type(exc).__name__
             logger.warning(
                 "Plugin scheduled job failed",
                 extra={"data": {"plugin": pid, "error": err_msg}},
@@ -1856,12 +1905,12 @@ class PluginManager:
         with self.db.maintenance_gate.writer_guard("plugins.run_scheduled_tasks"):
             for job in list(self._scheduled_jobs):
                 pid = job["plugin_id"]
-                if not self.is_enabled(pid):
-                    continue
-                if now_monotonic - job["last_run"] >= job["interval"]:
+                if self.is_enabled(pid):
                     self._execute_job(job, now_monotonic, trigger="auto")
 
     def list_scheduled_jobs(self) -> list[dict[str, Any]]:
+        with self._job_lock:
+            running = self._running_jobs.copy()
         out: list[dict[str, Any]] = []
         for job in self._scheduled_jobs:
             pid = job["plugin_id"]
@@ -1873,6 +1922,7 @@ class PluginManager:
                     "plugin_name": manifest.get("name", pid),
                     "job_name": job["name"],
                     "interval_seconds": job["interval"],
+                    "running": pid in running,
                     "enabled": self.is_enabled(pid),
                     "last_run_at": job["last_run_at"],
                     "last_status": job["last_status"],
@@ -1891,7 +1941,10 @@ class PluginManager:
             raise AppError("E-2001", f"插件 {plugin_id} 未注册定时任务", status_code=404)
         if not self.is_enabled(plugin_id):
             raise AppError("E-4004", f"插件 {plugin_id} 当前已停用", status_code=403)
-        return self._execute_job(job, time.monotonic(), trigger="manual")
+        result = self._execute_job(job, time.monotonic(), trigger="manual")
+        if result is None:
+            raise AppError("E-4007", "任务未启动", 409)
+        return result
 
     def list_scheduler_logs(self) -> list[dict[str, Any]]:
         return list(self._scheduler_logs)

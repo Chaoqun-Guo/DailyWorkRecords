@@ -165,6 +165,7 @@ export async function renderProjects(container, { param }) {
                 <select id="ph-status" class="select" style="width:120px">
                   ${["active", "paused", "completed", "archived"].map((s) => `<option value="${s}" ${proj.status === s ? "selected" : ""}>${s}</option>`).join("")}
                 </select>
+                <a class="btn btn-sm" id="ph-search" href="#/search?project_id=${encodeURIComponent(pid)}">搜索本项目</a>
                 <button class="btn btn-sm" id="ph-archive">归档</button>
                 <span id="ph-plugin-actions" style="display:contents"></span>
                 <button class="btn btn-sm btn-danger" id="ph-delete">删除</button>

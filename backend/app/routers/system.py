@@ -192,6 +192,9 @@ def system_recovery_status(
         try:
             info = json.loads(tx_svc.recovery_lock_path.read_text(encoding="utf-8"))
             lock_info = {k: info.get(k) for k in ("tx_id", "state", "snapshot_filename", "reason")}
+            if info.get("operation") == "system.initialize":
+                lock_info["operation"] = "system.initialize"
+                lock_info["check_available"] = bool(info.get("snapshot_filename") and info.get("snapshot_sha256"))
         except (OSError, ValueError, AttributeError):
             lock_info = {"raw_present": True}
     try:
@@ -214,6 +217,26 @@ def system_recovery_status(
             "gate": db.maintenance_gate.status(),
         }
     )
+
+
+@router.get("/system/recovery/initialization-check")
+def check_initialization_snapshot(
+    request: Request, _user: dict[str, Any] = Depends(require_auth), db: Database = Depends(get_db)
+) -> JSONResponse:
+    """Frozen diagnostic only. No client-supplied filename or destination."""
+    from app.exceptions import AppError
+    from app.services.system_backup_service import SystemBackupService
+
+    settings = request.app.state.settings
+    lock = ImportTxService(db, settings).recovery_lock_path
+    try:
+        info = json.loads(lock.read_bytes()) if lock.is_file() and not lock.is_symlink() else {}
+        if info.get("operation") == "system.initialize" and info.get("snapshot_filename") and info.get("snapshot_sha256"):
+            result = SystemBackupService(db, settings).rehearse(info["snapshot_filename"], info["snapshot_sha256"])
+            return JSONResponse(ok_response(result), headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError, AttributeError):
+        pass
+    raise AppError("E-4009", "没有可核对摘要的初始化恢复点，请保留现场并人工核查", 409)
 
 
 @router.post("/system/recovery/unlock")
