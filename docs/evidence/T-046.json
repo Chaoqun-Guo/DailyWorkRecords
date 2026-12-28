@@ -1,0 +1,88 @@
+{
+  "task": "T-046",
+  "requirement": "R-05",
+  "criterion": "可保存恢复删除，跨页可控且条件变化清空",
+  "implementation": "frontend/js/pages/search.js",
+  "test": "tests/test_workflows.py",
+  "run": {
+    "task": "T-046",
+    "time": "2026-12-28T09:53:47+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-044",
+      "T-045",
+      "T-046",
+      "T-047",
+      "T-048"
+    ],
+    "contract": "86a62ccc8672ae4c74e4551374de106337b5998023c024d85952d200edf556c9",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-044 --task T-045 --task T-046 --task T-047 --task T-048",
+    "fingerprint": "695a0d18b14b67c59f3dde52e72744a27ca0963f9ce771faad55daa516ef4ede",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "510 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "493948c06351abed4e86cf1a3170ad411b700169",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "同源明文保存，限私人设备。跨页追加上限 100 条，只处理工作记录。",
+  "review": "核查默认关闭、不在后台保存、确认次数和选择作用域。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 48 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t048-187c47fc -f Dockerfile.T048 .",
+      "exit": 0,
+      "result": "以 t043-691242eb 为基底，替换 app、static 和 plugins，sha256:a6c621a8fd73fded50848b947eec5e4a16a342dd2df46cbf6b9f31200ebd15a7，pip check 通过，316 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_workflows.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，40 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-171 可保存恢复删除，跨页可控且条件变化清空",
+    "G02": "PASS 保存七项搜索条件，显式开启跨页勾选，复用批量追加标签。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS Chrome 回环使用真实检索与 records/batch，结果核对影响条数。",
+    "G05": "PASS 恢复、删除条件，跨两页选择 21 条，取消并确认后按新标签回查。",
+    "G06": "PASS 重绘重读本机条件，保留项目、旧标签与状态。",
+    "G07": "PASS 验证日期逆序、默认翻页清空、取消不写。",
+    "G08": "PASS 项目外的同词记录未被修改，选择与条件绑定。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 提交防重，序号隔离旧请求，复用原批量文件事务。",
+    "G11": "PASS 510 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 核查默认关闭、不在后台保存、确认次数和选择作用域。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 3b484df，范围已审查，保留旧镜像 t043-691242eb。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "task": "T-044",
+  "requirement": "R-07",
+  "criterion": "预览不删包，演练成功失败可查并提示异常",
+  "implementation": "backend/app/routers/backup.py",
+  "test": "tests/test_workflows.py",
+  "run": {
+    "task": "T-044",
+    "time": "2026-12-28T09:53:47+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-044",
+      "T-045",
+      "T-046",
+      "T-047",
+      "T-048"
+    ],
+    "contract": "17030feb29331a5481c4a8c40ae497a2780c69c66bd4ee6f7c628d3cf1d778af",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-044 --task T-045 --task T-046 --task T-047 --task T-048",
+    "fingerprint": "695a0d18b14b67c59f3dde52e72744a27ca0963f9ce771faad55daa516ef4ede",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "510 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "493948c06351abed4e86cf1a3170ad411b700169",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "预览假设新包最新且检查通过，记录不是持续验真。异地 T-004 保持阻塞。",
+  "review": "初次浏览器测试因整表替换使按钮失效，改为局部更新并重验。复核清理范围与默认份数。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 48 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t048-187c47fc -f Dockerfile.T048 .",
+      "exit": 0,
+      "result": "以 t043-691242eb 为基底，替换 app、static 和 plugins，sha256:a6c621a8fd73fded50848b947eec5e4a16a342dd2df46cbf6b9f31200ebd15a7，pip check 通过，316 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_workflows.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，40 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-169 预览不删包，演练成功失败可查并提示异常",
+    "G02": "PASS 沿用轮换份数，额外预览不触发创建。管理员演练完成时写入限长记录。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS 设置从 ZIP 清单估算轮换，系统包列表显示履历及预警。",
+    "G05": "PASS Chrome 预览、建包、验真、演练和下载，API 截断至空文件并回读失败。",
+    "G06": "PASS 测试读取成功 SHA-256 和两次结果，隔离初始化后清除履历且保留系统包。",
+    "G07": "PASS 缺包、空包和最近失败均有告警。",
+    "G08": "PASS 备份初始化同步统计配置与 ZIP，冻结诊断仍不改库。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 沿用演练锁与事务内限长读改写，验真下载按密文摘要核对。",
+    "G11": "PASS 510 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 初次浏览器测试因整表替换使按钮失效，改为局部更新并重验。复核清理范围与默认份数。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 3b484df，范围已审查，保留旧镜像 t043-691242eb。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}
