@@ -1,0 +1,89 @@
+{
+  "task": "T-053",
+  "requirement": "R-02",
+  "criterion": "快捷创建、跨页改项目确认及窄屏可用",
+  "implementation": "frontend/js/pages/search.js",
+  "test": "tests/test_workbench.py",
+  "run": {
+    "task": "T-053",
+    "time": "2026-12-28T14:02:38+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-049",
+      "T-050",
+      "T-051",
+      "T-052",
+      "T-053",
+      "T-054"
+    ],
+    "contract": "769ebfa9612a08e9f34143fbe255729d7d9cf3a13879fa6998844c23cecdde8c",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-049 --task T-050 --task T-051 --task T-052 --task T-053 --task T-054",
+    "fingerprint": "f6778d7b5a357815b86a82552ac4329dca6a44e6f4a311b6db7125e1ddbc07aa",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "516 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "ad0b6b124920bddef83b03cd7f637278db0af963",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "窄屏为 Chrome 内嵌 375px 视口，未覆盖物理手机。单次至多 100 条记录。",
+  "review": "核对条件切换、目标名称转义及提交后清选择，窄屏实测按钮至少 44px 且无横向溢出。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 54 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t054-4d82d0bd -f Dockerfile.T054 .",
+      "exit": 0,
+      "result": "以 t048-187c47fc 为基底，替换 app、static 和 plugins，sha256:3f558fa4cfbd85bdf06e8b58a973c85e461534cbcee42802e6b389f3e7b05138，pip check 通过，318 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_workflows.py tests/test_workbench.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，46 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-178 快捷创建、跨页改项目确认及窄屏可用",
+    "G02": "PASS 命令面板增加直达入口，搜索复用 assign_project 事务和显式选择。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS 窄屏换行，项目变更弹出确认，保留标签并重读。",
+    "G05": "PASS tests/business.html 验证快捷创建回调、逾期路由、跨页改项目及 375px 窄屏。",
+    "G06": "PASS 两页各一条改归新项目，19 条仍留原范围，已加标签保留。",
+    "G07": "PASS 取消后项目不变，过期记录整批回滚见 test_batch_all_or_nothing。",
+    "G08": "PASS 点击仅提交勾选 ID，保留原标签及非项目字段。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 使用现有批量事务、查询序号和提交防重。",
+    "G11": "PASS 516 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 核对条件切换、目标名称转义及提交后清选择，窄屏实测按钮至少 44px 且无横向溢出。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 127cace，范围已审查，保留旧镜像 t048-187c47fc。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}

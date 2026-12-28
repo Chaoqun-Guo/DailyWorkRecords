@@ -1,0 +1,89 @@
+{
+  "task": "T-050",
+  "requirement": "R-03",
+  "criterion": "逾期优先、进度和任务详情可核对",
+  "implementation": "backend/app/services/dashboard_service.py",
+  "test": "tests/test_workbench.py",
+  "run": {
+    "task": "T-050",
+    "time": "2026-12-28T14:02:38+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-049",
+      "T-050",
+      "T-051",
+      "T-052",
+      "T-053",
+      "T-054"
+    ],
+    "contract": "d4ccabebee62dde473f44383368e161a4e73fb01bed3ad27945814c56509be1b",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-049 --task T-050 --task T-051 --task T-052 --task T-053 --task T-054",
+    "fingerprint": "f6778d7b5a357815b86a82552ac4329dca6a44e6f4a311b6db7125e1ddbc07aa",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "516 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "ad0b6b124920bddef83b03cd7f637278db0af963",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "进度只表示当前清单，非全项目历史完成率。",
+  "review": "复核清单范围与任务页一致，浏览器日期夹具改用固定历史日。",
+  "checks": [
+    {
+      "command": "make doctor trace",
+      "exit": 0,
+      "result": "依赖与 54 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:t054-4d82d0bd -f Dockerfile.T054 .",
+      "exit": 0,
+      "result": "以 t048-187c47fc 为基底，替换 app、static 和 plugins，sha256:3f558fa4cfbd85bdf06e8b58a973c85e461534cbcee42802e6b389f3e7b05138，pip check 通过，318 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_workflows.py tests/test_workbench.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，46 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-175 逾期优先、进度和任务详情可核对",
+    "G02": "PASS 每日清单复用 TaskRepo，按到期日和状态稳定分组。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS 仪表盘展示进度和详情跳转，保留勾选完成入口。",
+    "G05": "PASS 定日数据模拟逾期、今日、进行中与取消，浏览器核对进度及任务入口。",
+    "G06": "PASS 读取已创建的各状态任务，统计与今日列表对照。",
+    "G07": "PASS 已取消排除，无期限进行中保留，空清单分母有界。",
+    "G08": "PASS 派生 focus 不改变状态关系或完成时间。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 沿用只读查询与原任务写入路径，不增加状态写入。",
+    "G11": "PASS 516 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 复核清单范围与任务页一致，浏览器日期夹具改用固定历史日。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 127cace，范围已审查，保留旧镜像 t048-187c47fc。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}
