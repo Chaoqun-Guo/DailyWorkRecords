@@ -1,0 +1,97 @@
+{
+  "task": "T-055",
+  "requirement": "R-01",
+  "criterion": "版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯",
+  "implementation": "backend/app/__init__.py",
+  "test": "tests/test_health.py",
+  "run": {
+    "task": "T-055",
+    "time": "2026-12-28T19:29:50+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-055",
+      "T-056"
+    ],
+    "contract": "202bc57d5f7dac1bf933aedf5f20b5cd784b7b35ca74644abd59b400500542b1",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-055 --task T-056",
+    "fingerprint": "a540cbe5c9fe01fb134c29f9b234083e623f0304d2957f91ba0fe3a9cd5d17a0",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "517 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "d0a86f2baf3950faf0cb9d0569f8037e091e64f2",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md"
+  ],
+  "boundary": "隔离发布准入与本机发布前恢复点，未验证独立异地、外部模型或真实 WebDAV 写入。按 D04 保留 T-004。",
+  "review": "独立复核新增 diff、版本调用链、变更日志、敏感路径、挂载与回退。六处重复版本已整改。离线 27 条警告含依赖弃用与重复 ZIP 名测试，无发布阻断。",
+  "checks": [
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-sync:v2.3.0-faf87efb -f docker/sync.Dockerfile .",
+      "exit": 0,
+      "result": "镜像 7609a685f331，rclone v1.76.0，脚本语法和两项摘要通过，未启动真实同步"
+    },
+    {
+      "command": "WORKLOG_PLUGINS_DIR=/old/plugins PYTHONPATH=/old/backend python -B /old/upgrade.py old && PYTHONPATH=/app python -B /old/upgrade.py new",
+      "exit": 0,
+      "result": "临时禁网容器。3b94839 TestClient 写合成记录及系统包，候选在空目录恢复，原库及恢复库登录回读、严格检查通过。初次临时密钥权限过宽，旧版按 E-4006 拒绝，改用 umask 077 重验。"
+    },
+    {
+      "command": "POST /api/v1/backup/system-archives + verify + download",
+      "exit": 0,
+      "result": "本机部署前 19:38:32 +08:00，旧包保留，密文摘要、清单和数据库完整性、v1 通过"
+    },
+    {
+      "command": "make trace doctor",
+      "exit": 0,
+      "result": "依赖与 56 项追踪通过"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤及本地 rclone 协议、密文往返与恢复通过，异地未执行"
+    },
+    {
+      "command": "docker build --network=none --pull=false -t dailyworkrecords-backend:v2.3.0-faf87efb -f Dockerfile.T055 .",
+      "exit": 0,
+      "result": "以 t054-4d82d0bd 为基底，替换 app、static 和 plugins，sha256:99bb43291c4ba8873884d0b853ade43f555235741b9819ff70eaf7bc14d86e55，pip check 通过，318 文件一致"
+    },
+    {
+      "command": "python -B -m pytest /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes -p no:cacheprovider -q --tb=short --disable-warnings",
+      "exit": 0,
+      "result": "候选隔离容器与本地 rclone 共享断网回环，模型替身、合成数据和凭证，11 通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_health.py tests/test_phase3_ecosystem_plugins.py::test_mcp_jsonrpc_gateway tests/test_delivery.py tests/test_audit_regression.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_notifications_reliability.py::test_migration_requires_secret_and_no_nested_l3 tests/test_system_backup.py tests/test_workflows.py tests/test_workbench.py",
+      "exit": 0,
+      "result": "Linux 候选容器断网临时目录，含迁移、失败回滚及加密恢复，50 通过，与离线范围重叠"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 正式版审计。 版本一致、全回归、镜像及升级恢复核验通过，备份与回退可追溯",
+    "G02": "PASS 核对 v2.2.0 后 38 个既有提交和本次实现，版本统一为 2.3.0。",
+    "G03": "PASS 沿用服务、门控、权限与既有数据表。",
+    "G04": "PASS 核对配置、健康、OpenAPI、MCP 和插件宿主版本取值。",
+    "G05": "PASS 浏览器业务操作、候选服务写读、旧版升级和恢复回读。",
+    "G06": "PASS 旧版合成库与加密包恢复后按 ID 回读正文并核验严格一致性。",
+    "G07": "PASS 对损坏包、错误密钥、迁移故障和空源保护进行回归。",
+    "G08": "PASS 校验 318 个运行文件、库 v1、FTS 和恢复前后数据。",
+    "G09": "PASS 管理员入口与隔离测试，核对输入、权限和敏感项。",
+    "G10": "PASS 单 Worker，保留原维护门控，WAL 并发备份及事务故障回滚通过。",
+    "G11": "PASS 517 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS Chrome 回环与候选容器验证，见 checks。",
+    "G13": "PASS 完整发布回归和 Linux 候选补测。",
+    "G14": "PASS 独立复核新增 diff、版本调用链、变更日志、敏感路径、挂载与回退。六处重复版本已整改。离线 27 条警告含依赖弃用与重复 ZIP 名测试，无发布阻断。",
+    "G15": "PASS 实现提交含联动手册和异常路径，trace 通过。",
+    "G16": "PASS 回执关联需求、实现、命令、环境与指纹。",
+    "G17": "PASS 基线 84ba5cb，范围已审查，保留旧镜像 t054-4d82d0bd。",
+    "G18": "PASS 技术验收限隔离场景，用户签收及本机部署分列。"
+  }
+}
