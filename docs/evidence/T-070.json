@@ -1,0 +1,96 @@
+{
+  "task": "T-070",
+  "requirement": "R-09",
+  "criterion": "可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存",
+  "implementation": "plugins/daily-hotspots/backend/entry.py",
+  "test": "tests/test_daily_hotspots.py",
+  "run": {
+    "task": "T-070",
+    "time": "2026-12-29T23:30:33+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-070"
+    ],
+    "contract": "61d1b3387ccb44489ead7040f372be7af9d50606e81edab28a9ad4f8e31c7d5a",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-070",
+    "fingerprint": "895f839888d611762d8079b45d7d6fdd1f6e1b5e4e729fc8ffa86b3452890d56",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "531 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "32c54d0f86233647330187867d63510c5c6a5b85",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "2026-12-29 北京时间。仅验 F-132，公开 RSS 内容会变。临时容器仅向官方 www.36kr.com/feed 发送 GET，浏览器使用合成源。未更改真实订阅、触发生产抓取、调用模型、改同步或验证异地灾备。",
+  "review": "原先按单一文章路径核对的临时探针失败。核对真实返回含文章、快讯和查询参数后，按主机、合法路径与数字 ID、非空标题和日期逐条验证，保留原始链接。独立反查旧默认地址的四项匹配，保留自建、改址、改类型和停用的用户选择。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_daily_hotspots.py::test_36kr_preset_upgrade_and_non_feed_response",
+      "exit": 1,
+      "result": "实现前旧预设确认为裸域，新增用例失败。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_daily_hotspots.py",
+      "exit": 0,
+      "result": "7 通过，0 跳过。"
+    },
+    {
+      "command": "make doctor, make context, make webdav",
+      "exit": 0,
+      "result": "依赖一致；323 个必需文件、37 个排除样例。rclone 隔离传输、冲突保护、加密往返与回读通过。"
+    },
+    {
+      "command": "docker build --network=none --pull=false",
+      "exit": 1,
+      "result": "断网时 apt 缓存不足，curl 安装失败。"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t070-7c152e47 .",
+      "exit": 0,
+      "result": "sha256:2802554c2ba8e0310668b032ac475e31094db66b533346d319967c7aecd1cecc"
+    },
+    {
+      "command": "docker run --network none (isolated) python -B -m pytest tests/test_daily_hotspots.py tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "13 passed"
+    },
+    {
+      "command": "临时 feed.py，TestClient /overview、/fetch、/briefing、/save、/knowledge/articles/{id}、strict=true",
+      "exit": 0,
+      "result": "23:33 旧后端配套修复插件，只读临时挂载。23:37 最终镜像再验，321 文件摘要及 pip check 通过。两轮各两次 HTTP 200 application/rss+xml，首次 20（文章 10、快讯 10），重建应用后新增 0，知识回读和严格完整性通过。"
+    },
+    {
+      "command": "临时 launch.py，Chrome for Testing 151，quality.copy_workspace，回环地址，替身 RSS",
+      "exit": 0,
+      "result": "探针初次误选同源后台目标，限定 page 后在 #/daily-hotspots 验证手动抓取、HTML 报错、缓存可见、成功重试、停用开关不变。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存",
+    "G02": "PASS 官方 www 域名 RSS 进入原抓取和解析流程，单源失败由 failed_sources 与 last_error 呈现。",
+    "G03": "PASS 沿用原插件 HTTP SDK、预设 ID、源列表与原子写入。无新增平台或迁库。",
+    "G04": "PASS 网页展示有效地址，手动抓取按钮调用 /fetch，失败展示错误，成功后刷新。",
+    "G05": "PASS 实测 36氪 RSS → 热点 → 单项简报 → 知识入库 → 重启回读。另用 Chrome 验证已停用预设手动抓取。",
+    "G06": "PASS 只读旧列表不落盘。成功抓取后将有效预设地址随正常保存持久化，重建应用后读取热点和文章。",
+    "G07": "PASS HTML 非订阅页明确报错，失败不冲掉旧条目，恢复后清除错误。",
+    "G08": "PASS 重复拉取新增 0，保持原源 ID，严格一致性通过。",
+    "G09": "PASS 仅请求公开 RSS，无模型调用或真实数据写入测试。保持出站权限、重定向、地址及体积校验。",
+    "G10": "PASS 沿用原锁内重读和合并；tests/test_daily_hotspots.py 并发编辑与手工录入覆盖通过。",
+    "G11": "PASS 531 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 真实公开源、浏览器隔离交互、镜像与插件、知识服务联动验证分列在 checks。",
+    "G13": "PASS 完整离线回归、context、隔离 WebDAV、镜像内旧库迁移与加密恢复。",
+    "G14": "PASS 独立轮次反查预设初始化、编辑与恢复、调度、旧源兼容、单源失败和缓存。未发现未处理阻断项。",
+    "G15": "PASS 核对 F-132 和用户手册今日热点入口、旧配置、用户改址、HTML 失败提示。",
+    "G16": "PASS 回执绑定版本、环境和契约。Docker 输入 7c152e47456aef9b76f18070e6d22bf5327974eda0695f047cb17cd0733f535a。",
+    "G17": "PASS 限定路径提交，审查自 2964348 起的差异。保留旧镜像 t067-a321fd07 与 7e4d4ad 对应插件。",
+    "G18": "PASS 隔离验收、用户签收及本机状态分列，发布后复查见项目状态。"
+  }
+}
