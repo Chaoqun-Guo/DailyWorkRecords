@@ -77,9 +77,9 @@
 |T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|T-061.json|进程内通知|本项停止，等待新授权|release|
 |T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|T-062.json|工具需启用|本项停止，等待新授权|release|
 |T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-063.json|限最近 500 条状态变化|本项停止，等待新授权|release|
-|T-064|R-03|FEATURE|P2|补充项目管理，解决多项目跟进和记录入口缺失|现有任务、里程碑、问题、记录|聚合可筛选，结项提示可下钻，项目内新增记录回读|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|NONE|提示不自动结项|联合验收|release|
-|T-065|R-08|AUDIT|P1|第二轮深度审计与关联缺陷复核|T-064 与隔离副本|核心六模块、插件、故障恢复和跨项目一致性有证据，关联阻断问题已修复|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_business_loops.py|NONE|异地验收独立|联合验收|release|
-|T-066|R-06|SECURITY|P0|项目回收后原报告在公开分享与检索仍可读，查询缺回收过滤|报告及分享服务|回收后分享、详情、列表与检索均不可见，还原后有效链接恢复|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/report_repo.py|tests/test_project_integration.py|NONE|不自动吊销|联合验收|release|
-|T-067|R-03|BUG|P1|旧页面缺少正文及知识角色校验，记录仅校验日期格式|项目编辑与工作记录|冲突不覆盖、不误解除归属，拒绝无效日期，切换失败保留草稿|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|NONE|兼容未带预期值的旧调用|联合验收|release|
+|T-064|R-03|FEATURE|P2|补充项目管理，解决多项目跟进和记录入口缺失|现有任务、里程碑、问题、记录|聚合可筛选，结项提示可下钻，项目内新增记录回读|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|T-064.json|提示不自动结项|本项停止，等待新授权|release|
+|T-065|R-08|AUDIT|P1|第二轮深度审计与关联缺陷复核|T-064 与隔离副本|核心六模块、插件、故障恢复和跨项目一致性有证据，关联阻断问题已修复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_business_loops.py|T-065.json|异地验收独立|本项停止，等待新授权|release|
+|T-066|R-06|SECURITY|P0|项目回收后原报告在公开分享与检索仍可读，查询缺回收过滤|报告及分享服务|回收后分享、详情、列表与检索均不可见，还原后有效链接恢复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/report_repo.py|tests/test_project_integration.py|T-066.json|不自动吊销|本项停止，等待新授权|release|
+|T-067|R-03|BUG|P1|旧页面缺少正文及知识角色校验，记录仅校验日期格式|项目编辑与工作记录|冲突不覆盖、不误解除归属，拒绝无效日期，切换失败保留草稿|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-067.json|兼容未带预期值的旧调用|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

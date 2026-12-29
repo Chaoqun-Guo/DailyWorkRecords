@@ -1,0 +1,112 @@
+{
+  "task": "T-064",
+  "requirement": "R-03",
+  "criterion": "聚合可筛选，结项提示可下钻，项目内新增记录回读",
+  "implementation": "frontend/js/pages/projects.js",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-064",
+    "time": "2026-12-29T18:22:03+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-064",
+      "T-065",
+      "T-066",
+      "T-067"
+    ],
+    "contract": "81dc72d5af038e34c2b0def893cc32cb7acfc780597ab54653ec19bf946af16d",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-064 --task T-065 --task T-066 --task T-067",
+    "fingerprint": "932bec1d2cec60555506f467d8d19f99a665108f5dd43b1075732a9fd3480f7c",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "530 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "c5d36d994dc84832dcbcf9c0b386b30e05bee82b",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "仅合成数据、浏览器和断网镜像，外部模型为替身。未写真实 WebDAV、未接入外部账号、未执行异地恢复。首次联合运行中断，UNKNOWN 回执未作为通过，完整重跑结果见 run。",
+  "review": "从项目卡片逆查 SQL 与实体明细。已取消、已完成、已删除、失约和七日边界均有样本。浏览器按范围过滤、打开结项检查、转到手写总结、补记并核对归属和日期。结项仅提示。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py",
+      "exit": 1,
+      "result": "修复前 4 失败、8 通过。回收分享仍可读、角色变化误解绑、无效日期被接受、旧稿覆盖新内容。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_project_report_delayed_commit",
+      "exit": 1,
+      "result": "修复前写入时项目已回收却返回成功，无法安全还原。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py tests/test_shares_manage.py tests/test_reports.py tests/test_records.py",
+      "exit": 0,
+      "result": "首轮修复后 29 通过。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py tests/test_project_integration.py tests/test_consistency_and_init_trash.py::test_project_reports_move_rebuild_restore_and_purge tests/test_projects.py",
+      "exit": 0,
+      "result": "新增延迟写入、六个项目工具及草稿保存验证，23 通过。浏览器早期测试遇到详情重新加载空窗，等待挂载后保留原断言。"
+    },
+    {
+      "command": "make doctor static",
+      "exit": 0,
+      "result": "依赖、隔离、Python 3.11 语法及 JS 语法通过。"
+    },
+    {
+      "command": "make context webdav",
+      "exit": 0,
+      "result": "构建过滤、合并重试、锁竞争、密文往返、损坏拒绝及隔离恢复通过。"
+    },
+    {
+      "command": "docker build --network=none --pull=false -q -t dailyworkrecords-sync:t067-a321fd07 -f docker/sync.Dockerfile .",
+      "exit": 0,
+      "result": "7609a685f331，rclone v1.76.0，脚本语法、两项摘要通过。未触发真实同步。"
+    },
+    {
+      "command": "docker build --network=none --pull=false -q -t dailyworkrecords-backend:t067-a321fd07 -f Dockerfile.T067 .",
+      "exit": 0,
+      "result": "复用 t063-08360abe，替换 app、static 与 plugins。sha256:53609276cd2667acb3d82a393d7969b76efe7f0e5971f7d2528cb8e6993e0e5b，pip check 及 321 个运行文件核验通过。"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short tests/test_project_integration.py tests/test_projects.py tests/test_shares_manage.py tests/test_reports.py tests/test_records.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_notifications_reliability.py::test_migration_fault_rollback tests/test_system_backup.py tests/test_workflows.py tests/test_workbench.py",
+      "exit": 0,
+      "result": "候选镜像断网隔离验证 52 通过。"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --disable-warnings --tb=short /suite/tests/test_system_e2e_live.py --dwr-live-config /tmp/fixture.cfg --dwr-live-writes",
+      "exit": 0,
+      "result": "只读插件目录、回环 rclone 和本机模型替身，11 通过。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 聚合可筛选，结项提示可下钻，项目内新增记录回读",
+    "G02": "PASS 从项目卡片逆查 SQL 与实体明细。已取消、已完成、已删除、失约和七日边界均有样本。浏览器按范围过滤、打开结项检查、转到手写总结、补记并核对归属和日期。结项仅提示。",
+    "G03": "PASS 复用项目仓库、报告可见性、编辑器保存队列和文件撤销日志，无迁库",
+    "G04": "PASS 项目列表、详情、状态和冲突响应经浏览器与 API 交叉核验",
+    "G05": "PASS tests/business.html 关联操作及 tests/test_project_integration.py 服务闭环",
+    "G06": "PASS 项目补记、回收还原、正确日期和正文重读，镜像恢复演练通过",
+    "G07": "PASS 旧页面、失效预选、保存失败重试及非法日期有反例",
+    "G08": "PASS 文件与 SQLite、报告索引、分享、回收站及恢复联动核验",
+    "G09": "PASS 隔离数据和凭证，回收分享不可读，吊销后不恢复",
+    "G10": "PASS 报告持锁复查、手写总结事务、主页冲突检查及延迟写入实测",
+    "G11": "PASS 530 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 镜像 52 项和回环系统 11 项通过",
+    "G13": "PASS 离线全回归和 38 插件注册及启停",
+    "G14": "PASS 从项目卡片逆查 SQL 与实体明细。已取消、已完成、已删除、失约和七日边界均有样本。浏览器按范围过滤、打开结项检查、转到手写总结、补记并核对归属和日期。结项仅提示。",
+    "G15": "PASS 核对需求、用户操作、架构、SDK 和运维，见 documentation",
+    "G16": "PASS 回执绑定契约、环境及候选，镜像输入 a321fd073c204911ad92b03c524377215c1d2b661fddd6460becc5300df57233",
+    "G17": "PASS 限定路径与敏感检查，保留 35b4518 配套基线与旧镜像",
+    "G18": "PASS 隔离、用户签收、本机部署分列"
+  }
+}
