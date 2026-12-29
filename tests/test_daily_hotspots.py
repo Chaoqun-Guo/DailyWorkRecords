@@ -732,3 +732,54 @@ def test_daily_hotspots_batch_sources_items_and_selected_briefing(client, auth_h
     ov_final = client.get("/api/v1/plugins/daily-hotspots/overview?page_size=50", headers=auth_headers).json()["data"]
     assert all(s["id"] not in {sid1, sid2} for s in ov_final["sources"])
     assert all(it["title"] != "批量热点-3" for it in ov_final["items"])
+
+
+@pytest.mark.integration
+def test_36kr_preset_upgrade_and_non_feed_response(client, auth_headers, isolated_env, monkeypatch):
+    mod = sys.modules["worklog_plugin_daily_hotspots"]
+    prefix = "/api/v1/plugins/daily-hotspots"
+    old = "https://36kr.com/feed"
+    new = "https://www.36kr.com/feed"
+
+    def overview():
+        return client.get(prefix + "/overview?matched_only=false", headers=auth_headers).json()["data"]
+
+    def fetch():
+        return client.post(prefix + "/fetch", headers=auth_headers, json={}).json()["data"]
+
+    src = next(s for s in overview()["sources"] if s["id"] == "preset-36kr")
+    assert src["url"] == new
+    store = isolated_env["data"] / "plugins" / "daily-hotspots" / "sources.json"
+    legacy = dict(src, url=old, enabled=False, name="保留名称", topic_id="finance")
+    custom = dict(src, id="custom-36kr", url=old, builtin=False)
+    store.write_text(json.dumps([legacy, custom]), encoding="utf-8")
+    before = store.read_bytes()
+    assert overview()["sources"] == [dict(legacy, url=new), custom]
+    assert store.read_bytes() == before
+    for override in ({"url": old + "?custom=1"}, {"source_type": "html_links"}, {"builtin": False}):
+        changed = dict(legacy, **override)
+        store.write_text(json.dumps([changed]), encoding="utf-8")
+        assert overview()["sources"] == [changed]
+
+    store.write_text(json.dumps([dict(legacy, enabled=True), custom]), encoding="utf-8")
+    broken = set()
+    calls = []
+
+    def read(ctx, url, *args, **kwargs):
+        calls.append(url)
+        if url in broken:
+            return "\ufeff  <!DOCTYPE html>\n<html><body>unclosed", url
+        return f"<rss><channel><item><title>测试快讯</title><link>{url}/1</link></item></channel></rss>", url
+
+    monkeypatch.setattr(mod, "fetch_url_text_safely", read)
+    assert fetch()["new_items"] == 2
+    assert calls == [new, old]
+    broken.add(new)
+    result = fetch()
+    assert (result["failed_sources"], result["fetched_sources"], result["new_items"]) == (1, 1, 0)
+    snapshot = overview()
+    assert "HTML" in snapshot["sources"][0]["last_error"]
+    assert {item["source_id"] for item in snapshot["items"]} == {"custom-36kr", "preset-36kr"}
+    broken.clear()
+    assert fetch()["new_items"] == 0
+    assert not overview()["sources"][0]["last_error"]

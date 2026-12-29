@@ -86,6 +86,8 @@ DEFAULT_TOPICS: list[dict[str, Any]] = [
     },
 ]
 
+KR36_FEED_URL = "https://www.36kr.com/feed"
+
 DEFAULT_SOURCES: list[dict[str, Any]] = [
     {
         "id": "preset-hn-rss",
@@ -100,7 +102,7 @@ DEFAULT_SOURCES: list[dict[str, Any]] = [
     {
         "id": "preset-36kr",
         "name": "36氪科技快讯",
-        "url": "https://36kr.com/feed",
+        "url": KR36_FEED_URL,
         "source_type": "rss",
         "topic_id": "tech",
         "enabled": True,
@@ -452,6 +454,8 @@ def _child_text(node: ET.Element, *names: str) -> str:
 def parse_rss_or_atom(xml_text: str, max_items: int = 15, max_summary_chars: int = 0) -> list[dict[str, str]]:
     """Parse RSS 2.0 or Atom 1.0 XML into normalized hotspot records."""
     cleaned = (xml_text or "").lstrip("\ufeff \t\r\n")
+    if re.match(r"<(?:!doctype\s+html|html)\b", cleaned, re.IGNORECASE):
+        raise AppError("E-4001", "订阅地址返回了 HTML 网页，请检查 RSS/Atom 地址或稍后重试。", status_code=422)
     try:
         root = ET.fromstring(cleaned)
     except ET.ParseError as exc:
@@ -706,6 +710,12 @@ def _ensure_focus_config(focus_path: Path) -> dict[str, Any]:
 def _ensure_sources(sources_path: Path) -> list[dict[str, Any]]:
     raw = _read_json_file(sources_path, None)
     if isinstance(raw, list) and len(raw) > 0:
+        # Upgrade only the shipped RSS address. Reads never persist this change.
+        for src in raw:
+            if (isinstance(src, dict) and src.get("id") == "preset-36kr"
+                    and src.get("builtin") is True and src.get("source_type") == "rss"
+                    and src.get("url") == "https://36kr.com/feed"):
+                src["url"] = KR36_FEED_URL
         return raw
     init = [{**src, "last_fetched_at": "", "last_error": "", "item_count": 0} for src in DEFAULT_SOURCES]
     _write_json_file(sources_path, init)
