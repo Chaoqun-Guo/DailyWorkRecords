@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 RecordType = Literal["note", "log", "snippet", "meeting", "idea", "inbox"]
 RecordStatus = Literal["active", "inbox", "organized", "archived"]
 RecordSource = Literal["inbox", "manual", "backfill"]
 
 
-class RecordCreate(BaseModel):
+class _RecordDate(BaseModel):
+    @field_validator("record_date", check_fields=False)
+    @classmethod
+    def validate_day(cls, value: str | None) -> str | None:
+        if value:
+            date.fromisoformat(value)
+        return value
+
+
+class RecordCreate(_RecordDate):
     title: str = ""
     content: str = ""
     type: RecordType = "note"
@@ -25,7 +35,7 @@ class RecordCreate(BaseModel):
     status: RecordStatus | None = None
 
 
-class RecordUpdate(BaseModel):
+class RecordUpdate(_RecordDate):
     title: str | None = None
     content: str | None = None
     type: RecordType | None = None

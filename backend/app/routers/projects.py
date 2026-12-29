@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -44,9 +44,10 @@ def list_projects(
     request: Request,
     status: str | None = None,
     sort: str = "-updated_at",
+    include_follow_up: bool = False,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    items = _svc(request, db).list_projects(status=status, sort=sort)
+    items = _svc(request, db).list_projects(status=status, sort=sort, include_follow_up=include_follow_up)
     return ok_response({"items": items, "total": len(items)})
 
 
@@ -175,10 +176,12 @@ def unlink_project_knowledge(
     project_id: str,
     article_id: str,
     request: Request,
+    expected_role: Literal["owner", "reference"] | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     """Remove project association from a knowledge article without deleting it."""
-    return ok_response(_svc(request, db).unlink_knowledge(project_id, article_id), message="已取消项目与该知识文档的关联")
+    result = _svc(request, db).unlink_knowledge(project_id, article_id, expected_role=expected_role)
+    return ok_response(result, message="已取消项目与该知识文档的关联")
 
 
 @router.post("/{project_id}/archive")

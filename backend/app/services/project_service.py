@@ -129,9 +129,11 @@ class ProjectService:
                 on_task(task)
         return result
 
-    def list_projects(self, status: str | None = None, sort: str = "-updated_at") -> list[dict[str, Any]]:
+    def list_projects(self, status: str | None = None, sort: str = "-updated_at",
+                      *, include_follow_up: bool = False) -> list[dict[str, Any]]:
         with self.db.read_conn() as conn:
-            return ProjectRepo.list_projects(conn, status=status, sort=sort)
+            today = today_str(self.settings.tz) if include_follow_up else None
+            return ProjectRepo.list_projects(conn, status=status, sort=sort, follow_up_day=today)
 
     @staticmethod
     def _alignment_target(milestone: dict[str, Any]) -> str | None:
@@ -198,6 +200,10 @@ class ProjectService:
                 raise AppError("E-2001", "项目不存在", status_code=404, detail=project_id)
             meta, old_body = self.md.read_entity(existing["file_path"])
             old_plan = self._read_plan(meta)
+            if ((req.expected_content is not None and req.expected_content != old_body)
+                    or (req.expected_name is not None and req.expected_name != existing["name"])
+                    or (req.expected_description is not None and req.expected_description != existing["description"])):
+                raise AppError("E-4007", "项目已被修改，请先复制草稿，刷新后核对", status_code=409)
             if meta.get("id") != project_id:
                 raise AppError("E-4007", "项目文件标识冲突", status_code=409)
             if req.name is not None and not req.name.strip():
@@ -526,10 +532,10 @@ class ProjectService:
     def link_knowledge(self, project_id: str, article_id: str):
         return self._knowledge_link(project_id, article_id, remove=False)
 
-    def unlink_knowledge(self, project_id: str, article_id: str):
-        return self._knowledge_link(project_id, article_id, remove=True)
+    def unlink_knowledge(self, project_id: str, article_id: str, *, expected_role=None):
+        return self._knowledge_link(project_id, article_id, remove=True, expected_role=expected_role)
 
-    def _knowledge_link(self, project_id, article_id, *, remove):
+    def _knowledge_link(self, project_id, article_id, *, remove, expected_role=None):
         from app.services.knowledge_service import KnowledgeService
 
         with mutation(self, "project.knowledge") as batch, batch.transaction() as conn:
@@ -545,6 +551,9 @@ class ProjectService:
             if remove and not linked:
                 raise AppError("E-2001", "项目未关联此文档", status_code=404)
             if remove:
+                role = "owner" if owner == project_id else "reference"
+                if expected_role and role != expected_role:
+                    raise AppError("E-4007", "知识归属已变化，请刷新后重新确认", status_code=409)
                 conn.execute("DELETE FROM wikilinks WHERE " + clause, ids)
             if (remove and owner == project_id) or (not remove and not linked and not owner):
                 # Retain first assignment for previously unowned articles.
@@ -580,20 +589,20 @@ class ProjectService:
         return sorted(summaries, key=lambda item: (str(item.get("created_at")), item["file_path"]), reverse=True)
 
     def create_summary(self, project_id: str, req: ProjectSummaryCreate) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
+        with mutation(self, "project.summary") as batch, batch.transaction() as conn:
             proj = ProjectRepo.get_by_id(conn, project_id)
-        if not proj:
-            raise AppError("E-2001", "项目不存在", status_code=404)
-        sid = str(uuid.uuid4())
-        ts = now_iso(self.settings.tz)
-        rel_path = f"projects/{proj['slug']}/summaries/{sid}.md"
-        fm = {
-            "id": sid,
-            "type": "summary",
-            "title": req.title.strip(),
-            "project_id": project_id,
-            "created_at": ts,
-            "updated_at": ts,
-        }
-        self.md.write_entity(rel_path, fm, req.content)
+            if not proj:
+                raise AppError("E-2001", "项目不存在", status_code=404)
+            sid = str(uuid.uuid4())
+            ts = now_iso(self.settings.tz)
+            rel_path = f"projects/{proj['slug']}/summaries/{sid}.md"
+            fm = {
+                "id": sid,
+                "type": "summary",
+                "title": req.title.strip(),
+                "project_id": project_id,
+                "created_at": ts,
+                "updated_at": ts,
+            }
+            batch.entity(rel_path, fm, req.content)
         return {**fm, "content": req.content, "file_path": rel_path}

@@ -200,6 +200,11 @@ class ReportService:
         with mutation(self, "report.save_report") as batch:
             with self.db.read_conn() as conn:
                 current = ReportRepo.get_by_path(conn, file_path)
+                if report_type == "project":
+                    pid = project_id or (existing or {}).get("project_id")
+                    project = ProjectRepo.get_by_id(conn, pid) if pid else None
+                    if not project or not file_path.startswith(f"projects/{project['slug']}/summaries/"):
+                        raise AppError("E-4007", "项目已变更，报告未保存，请刷新", status_code=409)
             if current != existing:
                 raise AppError("E-4007", "报告已变更，请刷新后重试", status_code=409)
             if not existing and batch.target(file_path).exists():

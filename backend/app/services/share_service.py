@@ -42,7 +42,8 @@ def _to_admin_dict(row: dict[str, Any]) -> dict[str, Any]:
         "view_count": int(row.get("view_count", 0)),
         "revoked_at": row.get("revoked_at"),
         "created_at": row["created_at"],
-        "is_active": is_active,
+        "is_active": is_active and bool(row.get("target_available", True)),
+        "suspended": is_active and not row.get("target_available", True),
         "share_path": f"#/share/{share_code}",
     }
 

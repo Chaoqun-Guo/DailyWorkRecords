@@ -105,6 +105,7 @@ function renderShareStatusBadge(share) {
   if (share.revoked_at) {
     return `<span class="badge badge-danger">已吊销</span>`;
   }
+  if (share.suspended) return '<span class="badge badge-warning">目标不可用</span>';
   if (!share.is_active) {
     return `<span class="badge badge-warning">已过期</span>`;
   }
@@ -144,8 +145,12 @@ function renderSharesSection(sharesRes) {
         <div class="settings-row-actions">
           ${
             s.is_active
-              ? `<button class="btn btn-sm" data-copy-share="${escapeHtml(s.share_code)}">复制链接</button>
-                 <button class="btn btn-sm" data-revoke-share="${escapeHtml(s.id)}" data-share-title="${escapeHtml(s.title_snapshot || s.share_code)}">吊销</button>`
+              ? `<button class="btn btn-sm" data-copy-share="${escapeHtml(s.share_code)}">复制链接</button>`
+              : ""
+          }
+          ${
+            s.is_active || s.suspended
+              ? `<button class="btn btn-sm" data-revoke-share="${escapeHtml(s.id)}" data-share-title="${escapeHtml(s.title_snapshot || s.share_code)}">吊销</button>`
               : ""
           }
           <button class="btn btn-sm btn-danger" data-delete-share="${escapeHtml(s.id)}" data-share-title="${escapeHtml(s.title_snapshot || s.share_code)}">删除</button>
@@ -1267,7 +1272,7 @@ export async function renderSettings(container, { query } = {}) {
       openModules.add("plugins");
     }
     const inactiveTokensCount = (tokensRes.items || []).filter((t) => !t.is_active).length;
-    const inactiveSharesCount = (sharesRes.items || []).filter((s) => !s.is_active).length;
+    const inactiveSharesCount = (sharesRes.items || []).filter((s) => !s.is_active && !s.suspended).length;
 
     const syncBodyHtml = `
       <p style="font-size:13px;color:var(--color-text-secondary)">

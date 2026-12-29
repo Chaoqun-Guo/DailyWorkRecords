@@ -29,6 +29,44 @@ function form(title, bodyHtml, submit, reload) {
   });
 }
 
+export function newProjectRecord(project, reload) {
+  form("新建项目记录", `<p>所属项目 · ${esc(project.name)}</p>
+    <label>记录日期<input type="date" class="input" id="record-day" value="${esc(project.today)}"></label>
+    <label>标题<input class="input" id="record-title"></label>
+    <label>正文<textarea class="textarea" id="record-body" rows="6"></textarea></label>`,
+    value => {
+      const title = value("record-title"), content = value("record-body"), day = value("record-day");
+      if (!day || (!title && !content)) throw new Error("请选择日期并填写标题或正文");
+      return api.post("/records", {title, content, record_date: day, project_id: project.id,
+        type: "log", source: day < project.today ? "backfill" : "manual"});
+    }, reload);
+}
+
+function renderReview(el, project, tasks, issues) {
+  const pending = tasks.filter(t => ["todo", "doing"].includes(t.status));
+  const open = issues.filter(i => i.status !== "resolved");
+  const milestones = project.milestones.filter(m => m.status !== "completed");
+  const total = pending.length + open.length + milestones.length;
+  const due = day => !day ? "未排期" : (day < project.today ? "已逾期 · " : "") + esc(day);
+  el.innerHTML = `<h3>${total ? "还有 " + total + " 项待核对" : "当前无待结事项"}</h3>
+    <p>仅检查当前未完成任务、里程碑与未解决问题。完成或归档项目仍需手动操作。</p>
+    <div class="grid-2">
+      <section class="card"><h4>任务 · ${pending.length}</h4>${rows(pending.map(t =>
+        link("tasks",t.id,t.title) + " · " + due(t.due_date)), "无待办或进行中任务")}</section>
+      <section class="card"><h4>问题 · ${open.length}</h4>${rows(open.map(i =>
+        link("problems",i.id,i.title) + " · " + esc(i.severity)), "无未解决问题")}</section>
+      <section class="card"><h4>里程碑 · ${milestones.length}</h4>${rows(milestones.map(m =>
+        esc(m.title) + " · " + (m.status === "missed" ? "已标记延期" : due(m.target_date))), "无待完成里程碑")}
+        <button class="btn btn-sm" data-open-tab="milestones">核对里程碑</button></section>
+      <section class="card"><h4>交付资料</h4>
+        <button class="btn btn-sm" data-open-tab="summary">撰写阶段总结</button>
+        <button class="btn btn-sm" data-open-tab="resources">查看报告和附件</button></section>
+    </div>`;
+  for (const button of el.querySelectorAll("[data-open-tab]")) {
+    button.onclick = () => el.parentElement.querySelector('[data-phtab="' + button.dataset.openTab + '"]').click();
+  }
+}
+
 export function editProject(project, reload) {
   const plan = project.plan;
   form("编辑项目", `
@@ -43,6 +81,7 @@ export function editProject(project, reload) {
       const start = value("project-start"), end = value("project-end");
       if (!name || (end && start > end)) throw new Error("请检查项目名称和起止日期");
       return api.put("/projects/" + project.id, { name, description: value("project-description"),
+        expected_name: project.name, expected_description: project.description,
         expected_plan: plan, plan: { ...plan, goal: value("project-goal"), start, end } });
     }, reload);
 }
@@ -162,6 +201,7 @@ export async function renderProjectPanel(el, tab, project, tasks, records, timel
       return;
     }
     const issues = await list("/problems?project_id=" + pid);
+    if (tab === "review") return renderReview(el, project, tasks, issues.items);
     if (tab === "plan") return renderPlan(el, project, tasks, timeline, issues.items, reload);
     el.innerHTML = `<button class="btn btn-primary btn-sm" id="project-issue">新建项目问题</button>
       ${rows(issues.items.map(i => link("problems", i.id, i.title) + " · " + esc(i.status) + " · " + esc(i.severity)), "暂无项目问题")}`;

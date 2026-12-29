@@ -36,6 +36,9 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    expected_content: str | None = None
+    expected_name: str | None = None
+    expected_description: str | None = None
     plan: ProjectPlan | None = None
     expected_plan: ProjectPlan | None = None
     name: str | None = Field(default=None, min_length=1)

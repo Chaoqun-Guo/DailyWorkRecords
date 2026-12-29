@@ -134,3 +134,124 @@ def test_sdk_events(api, client):
     events = [e["topic"] for e in manager.list_recent_events()]
     assert events.count("task.created") == events.count("task.completed") == 1
     assert api("tasks")["total"] == 2
+
+
+def test_project_follow_up(api, client):
+    from datetime import date, timedelta
+    from app.utils.time_utils import today_str
+
+    today = date.fromisoformat(today_str(client.app.state.settings.tz))
+    def day(delta):
+        return (today + timedelta(days=delta)).isoformat()
+
+    a, b = [api("projects", "POST", name=n)["id"] for n in ("One", "Two")]
+    for status, delta in (("done", -1), ("cancelled", -2), ("doing", -1), ("todo", 0), ("todo", 7)):
+        api("tasks", "POST", project_id=a, title=status, due_date=day(delta), status=status)
+    removed = api("tasks", "POST", project_id=a, title="removed", due_date=day(-3))
+    api("tasks/" + removed["id"], "DELETE")
+    api("problems", "POST", project_id=a, title="One issue")
+    for status, delta in (("missed", 1), ("pending", 6), ("completed", -5)):
+        api(f"projects/{a}/milestones", "POST", title=status, target_date=day(delta), status=status)
+    def rows():
+        return {p["id"]: p for p in api("projects?include_follow_up=true")["items"]}
+    assert all("follow_up" not in p for p in api("projects")["items"])
+    assert rows()[a]["follow_up"] == dict(tasks=3, milestones=2, issues=1, overdue=2, upcoming=2)
+    assert sum(rows()[b]["follow_up"].values()) == 0
+    api("projects/" + a, "DELETE")
+    assert a not in rows()
+    api(f"trash/project/{a}/restore", "POST")
+    assert rows()[a]["follow_up"]["overdue"] == 2
+
+
+def test_recycled_project_report_boundary(api, client):
+    project = api("projects", "POST", name="RoundTwoProbe")
+    pid = project["id"]
+    api("records", "POST", project_id=pid, title="audit log", content="body")
+    api("problems", "POST", project_id=pid, title="audit issue")
+    api("tasks", "POST", project_id=pid, title="audit task")
+    report = api(f"reports/project/{pid}/generate", "POST")
+    assert all(title in report["content"] for title in ("audit log", "audit issue", "audit task"))
+    rid = report["id"]
+    share = api("shares", "POST", entity_type="report", entity_id=rid)
+    public = "/api/v1/public/shares/" + share["share_code"]
+    base = "/api/v1/reports/" + rid
+    assert client.get(public).is_success
+    api("projects/" + pid, "DELETE")
+    assert client.get(public).status_code == 404
+    assert not api("shares?status=active")["items"]
+    assert api("shares")["items"][0]["suspended"]
+    assert api("shares/inactive", "DELETE")["removed"] == 0
+    for suffix in ("", "/export", "/versions", "/sources"):
+        assert client.get(base + suffix).status_code == 404
+    assert client.put(base, json={"content":"do not write here"}).status_code == 404
+    assert client.delete(base).status_code == 404
+    assert api("reports?project_id=" + pid)["total"] == 0
+    for mode in ("fts", "semantic", "hybrid"):
+        assert api("search?q=RoundTwoProbe&types=report&mode=" + mode)["total"] == 0
+    assert api("system/integrity-check?strict=true")["is_consistent"]
+    api(f"trash/project/{pid}/restore", "POST")
+    assert client.get(public).is_success and api("reports/" + rid)["content"] == report["content"]
+    assert api("search?q=RoundTwoProbe&types=report")["total"] == 1
+    api("projects/" + pid, "DELETE")
+    api("shares/" + share["id"], "DELETE")
+    api(f"trash/project/{pid}/restore", "POST")
+    assert client.get(public).status_code == 404
+    assert api("reports/" + rid)["id"] == rid
+
+
+def test_stale_knowledge_unlink(api, client):
+    a, b = [api("projects", "POST", name=n)["id"] for n in ("Owner", "Reference")]
+    article = api("knowledge/articles", "POST", project_id=a, title="Shared", content="article")
+    path = "knowledge/articles/" + article["id"]
+    links = f"projects/{b}/knowledge-links"
+    api(links, "POST", article_id=article["id"])
+    api(path, "PUT", project_id=b)
+    url = "/api/v1/" + links + "/" + article["id"]
+    assert client.delete(url + "?expected_role=reference").status_code == 409
+    assert api(path)["project_id"] == b
+    assert client.delete(url + "?expected_role=owner").is_success
+    assert api(path)["project_id"] is None
+
+
+def test_calendar_record_dates(api, client):
+    pid = api("projects", "POST", name="Calendar")["id"]
+    item = dict(title="backfill", project_id=pid, record_date="2027-02-29")
+    assert client.post("/api/v1/records", json=item).status_code == 422
+    item["record_date"] = "2028-02-29"
+    record = api("records", "POST", **item)
+    url = "/api/v1/records/" + record["id"]
+    assert client.put(url, json={"record_date": "2027-02-29"}).status_code == 422
+    assert client.get(url).json()["data"]["record_date"] == "2028-02-29"
+
+
+def test_stale_project_edit(api, client):
+    p = api("projects", "POST", name="Editor")
+    path = "projects/" + p["id"]
+    api(path, "PUT", content="Latest")
+    assert client.put("/api/v1/" + path, json={"expected_content":p["content"], "content":"Old"}).status_code == 409
+    assert api(path)["content"] == "Latest"
+    api(path, "PUT", name="Renamed", description="New")
+    for field in ("name", "description"):
+        stale = {"expected_" + field: p[field], field: "Older"}
+        assert client.put("/api/v1/" + path, json=stale).status_code == 409
+    assert api(path)["name"] == "Renamed" and api(path)["description"] == "New"
+
+
+def test_project_report_delayed_commit(api, client, monkeypatch):
+    """A project can move between rendering and taking the file writer lock."""
+    from app.services.report_service import ReportService
+    from app.services.project_service import ProjectService
+
+    p = api("projects", "POST", name="Delayed")
+    original = ReportService._save_report
+
+    def after_recycle(service, *args, **kwargs):
+        ProjectService(service.db, service.settings).soft_delete(p["id"])
+        return original(service, *args, **kwargs)
+
+    monkeypatch.setattr(ReportService, "_save_report", after_recycle)
+    result = client.post("/api/v1/reports/project/" + p["id"] + "/generate")
+    assert result.status_code == 409
+    api("trash/project/" + p["id"] + "/restore", "POST")
+    assert api("system/integrity-check?strict=true")["is_consistent"]
+    assert api("reports?project_id=" + p["id"])["total"] == 0

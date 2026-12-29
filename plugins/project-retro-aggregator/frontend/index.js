@@ -435,10 +435,13 @@ export function register(uiCtx) {
           })
           .join("");
 
-        const chosen =
-          initialProjectId && projects.some((p) => p.id === initialProjectId)
-            ? initialProjectId
-            : projects[0].id;
+        if (initialProjectId && !projects.some(p => p.id === initialProjectId)) {
+          selectEl.add(new Option("原项目不可用，请重新选择", ""), 0);
+          selectEl.value = "";
+          await loadPreview("");
+          return;
+        }
+        const chosen = initialProjectId || projects[0].id;
         selectEl.value = chosen;
         await loadPreview(chosen);
       } catch (err) {

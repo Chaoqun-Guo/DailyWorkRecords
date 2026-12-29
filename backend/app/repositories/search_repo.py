@@ -8,6 +8,8 @@ import re
 import sqlite3
 from typing import Any
 
+from app.repositories.report_repo import visible_report
+
 
 def _make_highlight_snippet(text: str, query: str, max_len: int = 160) -> str:
     clean = " ".join((text or "").split())
@@ -57,7 +59,7 @@ class SearchRepo:
                 continue
             if tags and kind not in ("knowledge", "record"):
                 continue
-            where = [] if kind == "report" else ["e.is_deleted = 0"]
+            where = [visible_report("e")] if kind == "report" else ["e.is_deleted = 0"]
             if project_id:
                 from app.repositories.knowledge_repo import project_scope
                 where.append(project_scope("e") if kind == "knowledge" else "e.project_id = ?")

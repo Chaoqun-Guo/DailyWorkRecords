@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from app.repositories.report_repo import visible_report
+
 _SAFE_COLUMNS = (
     "id, share_code, entity_type, entity_id, title_snapshot, "
     "(password_hash != '') AS has_password, expires_at, view_count, revoked_at, created_at"
@@ -55,7 +57,15 @@ class ShareRepo:
             params.append(entity_id)
         where_sql = " AND ".join(where)
         rows = conn.execute(
-            f"SELECT {_SAFE_COLUMNS} FROM share_links WHERE {where_sql} ORDER BY created_at DESC",
+            f"""SELECT {_SAFE_COLUMNS},
+                CASE entity_type
+                    WHEN 'report' THEN EXISTS(SELECT 1 FROM report_metadata r
+                        WHERE r.id=share_links.entity_id AND {visible_report("r")})
+                    WHEN 'record' THEN EXISTS(SELECT 1 FROM records WHERE id=share_links.entity_id AND is_deleted=0)
+                    WHEN 'knowledge' THEN EXISTS(SELECT 1 FROM knowledge_articles WHERE id=share_links.entity_id AND is_deleted=0)
+                    ELSE 0
+                END AS target_available
+                FROM share_links WHERE {where_sql} ORDER BY created_at DESC""",
             params,
         ).fetchall()
         return [dict(r) for r in rows]

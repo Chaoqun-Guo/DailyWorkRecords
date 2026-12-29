@@ -1,16 +1,21 @@
-import { renderProjectPanel, editProject } from "../components/project-panel.js";
+import { mountProjectList } from "../components/project-list.js";
+import { renderProjectPanel, editProject, newProjectRecord } from "../components/project-panel.js";
 import { api } from "../api.js";
 import { confirmDialog, openModal } from "../components/modal.js";
-import { emptyState, skeletonLines } from "../components/skeleton.js";
+import { skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { mountMarkdownEditor } from "../markdown-editor.js";
+import { mountMarkdownEditor, pendingMarkdownEditors } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups } from "../state.js";
 import { entityHref, escapeHtml, formatTimeShort } from "../utils.js";
 
 export async function renderProjects(container, { param }) {
   let selectedId = param || "";
-  let filterStatus = "";
+  const pending = () => pendingMarkdownEditors(container.querySelector("#proj-home-area"));
+  async function flushHome() {
+    for (const guard of pending()) if (!await guard.flush()) return false;
+    return true;
+  }
 
   container.innerHTML = `
     <div class="page-header">
@@ -30,7 +35,8 @@ export async function renderProjects(container, { param }) {
     <div id="proj-home-area" style="margin-top:20px"></div>
   `;
 
-  container.querySelector("#proj-create-btn").onclick = () => {
+  container.querySelector("#proj-create-btn").onclick = async () => {
+    if (pending().length && !await flushHome()) return;
     openModal({
       title: "新建项目",
       bodyHtml: `
@@ -76,43 +82,12 @@ export async function renderProjects(container, { param }) {
     });
   };
 
-  async function loadProjects() {
-    const area = container.querySelector("#proj-list-area");
-    const qs = filterStatus ? `?status=${filterStatus}` : "";
-    const res = await api.get(`/projects${qs}`);
-    if (!res.items.length) {
-      area.innerHTML = emptyState("📁", "暂无项目");
-      return;
-    }
-    area.innerHTML = `
-      <div class="grid-2">
-        ${res.items
-          .map(
-            (p) => `
-          <div class="card" style="cursor:pointer;border-color:${p.id === selectedId ? "var(--color-primary)" : "var(--color-border)"}" data-proj-card="${p.id}">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <strong>📁 ${escapeHtml(p.name)}</strong>
-              <span class="badge badge-${p.status}">${p.status}</span>
-            </div>
-            <p style="margin:0 0 8px;color:var(--color-text-secondary);font-size:13px">${escapeHtml(p.description || "暂无简介")}</p>
-            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--color-text-muted);margin-bottom:4px">
-              <span>任务 ${p.done_tasks}/${p.total_tasks} · 记录 ${p.total_records}</span>
-              <span>${p.progress_percent}%</span>
-            </div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${p.progress_percent}%"></div></div>
-          </div>`
-          )
-          .join("")}
-      </div>
-    `;
-    area.querySelectorAll("[data-proj-card]").forEach((card) => {
-      card.onclick = () => {
-        selectedId = card.dataset.projCard;
-        loadProjects();
-        loadProjectHome(selectedId);
-      };
-    });
-  }
+  const loadProjects = mountProjectList(container, () => selectedId, async (id, tab) => {
+    if (!await flushHome()) return;
+    selectedId = id;
+    await loadProjectHome(id, tab);
+    container.querySelector("#proj-home-area")?.scrollIntoView({block:"start"});
+  });
 
   async function projectItems(path) {
     const items = [];
@@ -126,6 +101,8 @@ export async function renderProjects(container, { param }) {
 
   let detailGeneration = 0;
   async function loadProjectHome(pid, initialTab = "overview") {
+    if (pid !== selectedId) return;
+    if (pending().length && !await flushHome()) return;
     if (pid !== selectedId) return;
     const version = ++detailGeneration;
     const home = container.querySelector("#proj-home-area");
@@ -154,7 +131,7 @@ export async function renderProjects(container, { param }) {
           title,
         });
         showToast("已标记为项目里程碑", "success");
-        await loadProjectHome(pid, activeTab);
+        await Promise.all([loadProjects(), loadProjectHome(pid, activeTab)]);
       };
       const MS_SOURCE_META = {
         task: { label: "来源任务", icon: "✅" },
@@ -163,6 +140,7 @@ export async function renderProjects(container, { param }) {
         timeline: { label: "来源时间线", icon: "🕒" },
       };
 
+      const reloadMilestones = () => Promise.all([loadProjects(), loadProjectHome(pid, "milestones")]);
       const renderTabs = () => {
         home.innerHTML = `
           <div class="card">
@@ -186,6 +164,7 @@ export async function renderProjects(container, { param }) {
               ${[
                 ["overview", "主页文档"],
                 ["plan", "计划与风险"],
+                ["review", "结项检查"],
                 ["problems", "项目问题"],
                 ["resources", "报告与资源"],
                 ["tasks", `任务 (${tasksRes.total})`],
@@ -206,8 +185,15 @@ export async function renderProjects(container, { param }) {
           await Promise.all([refreshLookups(), loadProjects()]);
           await loadProjectHome(pid, tab);
         };
-        home.querySelector("#ph-edit").onclick = () => editProject(proj, reload);
+        home.querySelector("#ph-edit").onclick = async () => {
+          if (pending().length && !await flushHome()) return;
+          editProject(proj, reload);
+        };
         async function changeStatus(select, save, label) {
+          if (pending().length && !await flushHome()) {
+            select.value = proj.status;
+            return;
+          }
           select.disabled = true;
           try {
             await save();
@@ -223,41 +209,54 @@ export async function renderProjects(container, { param }) {
           () => api.put(`/projects/${pid}`, { status: e.target.value }), "项目状态已更新");
         mountEntityActions(home.querySelector("#ph-plugin-actions"), "project", proj);
         home.querySelector("#ph-archive").onclick = async () => {
-          await api.post(`/projects/${pid}/archive`);
-          showToast("项目已归档", "success");
-          loadProjects();
-          loadProjectHome(pid);
+          if (pending().length && !await flushHome()) return;
+          try {
+            await api.post(`/projects/${pid}/archive`);
+            showToast("项目已归档", "success");
+            await reload();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         };
         home.querySelector("#ph-delete").onclick = async () => {
+          if (pending().length && !await flushHome()) return;
           const ok = await confirmDialog({
             title: "删除项目",
-            message: "项目目录将整体移入回收站，可在回收站中恢复。",
+            message: "项目目录将整体移入回收站，项目报告分享暂时不可用。还原后未吊销且未过期的链接会恢复访问。",
             confirmText: "移入回收站",
           });
           if (!ok) return;
-          await api.del(`/projects/${pid}`);
+          try {
+            await api.del(`/projects/${pid}`);
+          } catch (err) {
+            return showToast(err.message, "error");
+          }
+          if (selectedId === pid) {
+            selectedId = "";
+            home.innerHTML = "";
+          }
           await refreshLookups();
-          selectedId = "";
-          home.innerHTML = "";
           showToast("项目已移入回收站", "success");
           loadProjects();
         };
         home.querySelectorAll("[data-phtab]").forEach((btn) => {
-          btn.onclick = () => {
+          btn.onclick = async () => {
+            if (pending().length && !await flushHome()) return;
+            if (!btn.isConnected) return;
             activeTab = btn.dataset.phtab;
             renderTabs();
           };
         });
 
         const tabBody = home.querySelector("#ph-tab-body");
-        if (["plan", "problems", "resources"].includes(activeTab)) {
+        if (["plan", "problems", "resources", "review"].includes(activeTab)) {
           renderProjectPanel(tabBody, activeTab, proj, tasksRes.items, recsRes.items, timelineRes.items, projectItems, reload);
         } else if (activeTab === "overview") {
           mountMarkdownEditor(tabBody, {
             initialValue: proj.content,
             onSave: async (val) => {
-              await api.put(`/projects/${pid}`, { content: val });
-              proj.content = val;
+              const saved = await api.put(`/projects/${pid}`, { content: val, expected_content: proj.content });
+              proj.content = saved.content;
             },
           });
         } else if (activeTab === "tasks") {
@@ -331,7 +330,7 @@ export async function renderProjects(container, { param }) {
               markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
           });
         } else if (activeTab === "records") {
-          tabBody.innerHTML = recsRes.items.length
+          tabBody.innerHTML = '<button class="btn btn-sm btn-primary" id="project-record">新建项目记录</button>' + (recsRes.items.length
             ? recsRes.items
                 .map(
                   (r) => `
@@ -347,7 +346,8 @@ export async function renderProjects(container, { param }) {
                 </div>`
                 )
                 .join("")
-            : "<p>该项目暂无关联记录</p>";
+            : "<p>该项目暂无关联记录</p>");
+          tabBody.querySelector("#project-record").onclick = () => newProjectRecord(proj, reload);
           tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
             btn.onclick = () =>
               markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
@@ -487,6 +487,7 @@ export async function renderProjects(container, { param }) {
                     milestone_status: ms.status,
                   });
                   showToast("已按任务状态更新里程碑", "success");
+                  await loadProjects();
                 } catch (err) {
                   showToast(err.message || "对齐失败，请核对当前状态", "error");
                 } finally {
@@ -500,7 +501,7 @@ export async function renderProjects(container, { param }) {
               btn.onclick = async () => {
                 const next = btn.dataset.cur === "completed" ? "pending" : "completed";
                 await api.put(`/projects/${pid}/milestones/${btn.dataset.msToggle}`, { status: next });
-                loadProjectHome(pid, "milestones");
+                reloadMilestones();
               };
             });
             tabBody.querySelectorAll("[data-ms-edit]").forEach((btn) => {
@@ -527,7 +528,7 @@ export async function renderProjects(container, { param }) {
                       });
                       close();
                       showToast("里程碑已更新", "success");
-                      loadProjectHome(pid, "milestones");
+                      reloadMilestones();
                     };
                   },
                 });
@@ -544,7 +545,7 @@ export async function renderProjects(container, { param }) {
                 if (!ok) return;
                 await api.del(`/projects/${pid}/milestones/${btn.dataset.msDel}`);
                 showToast("里程碑已删除", "success");
-                loadProjectHome(pid, "milestones");
+                reloadMilestones();
               };
             });
           }
@@ -572,7 +573,7 @@ export async function renderProjects(container, { param }) {
               source_type: "custom",
             });
             showToast("自定义里程碑已添加", "success");
-            loadProjectHome(pid, "milestones");
+            reloadMilestones();
           };
           tabBody.querySelector("#ms-mark-btn").onclick = () => {
             const candidates = [
@@ -665,7 +666,7 @@ export async function renderProjects(container, { param }) {
                         pbtn.classList.remove("btn-primary");
                         pbtn.textContent = "已为里程碑";
                         showToast("已标记为项目里程碑", "success");
-                        await loadProjectHome(pid, "milestones");
+                        await reloadMilestones();
                       } catch (err) {
                         pbtn.disabled = false;
                         pbtn.textContent = "设为里程碑";
@@ -696,7 +697,7 @@ export async function renderProjects(container, { param }) {
                     <a href="#/knowledge/${a.id}" style="flex:1"><strong>${a.type === "memory" ? "🧠" : "📖"} ${escapeHtml(a.title)}</strong></a>
                     <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
                       <span class="badge">${escapeHtml(a.reading_status)}</span>
-                      <button type="button" class="btn btn-sm" data-pk-unlink="${a.id}" data-pk-title="${escapeHtml(a.title)}">${a.project_id === pid ? "解除归属" : "取消引用"}</button>
+                      <button type="button" class="btn btn-sm" data-pk-unlink="${escapeHtml(a.id)}" data-role="${a.project_id === pid ? "owner" : "reference"}" data-pk-title="${escapeHtml(a.title)}">${a.project_id === pid ? "解除归属" : "取消引用"}</button>
                     </div>
                   </div>`
                     )
@@ -785,8 +786,12 @@ export async function renderProjects(container, { param }) {
                 confirmText: "确认取消关联",
               });
               if (!ok) return;
-              await api.del(`/projects/${pid}/knowledge-links/${btn.dataset.pkUnlink}`);
-              showToast("已取消知识文档关联", "info");
+              try {
+                await api.del(`/projects/${pid}/knowledge-links/${encodeURIComponent(btn.dataset.pkUnlink)}?expected_role=${btn.dataset.role}`);
+                showToast("已取消知识文档关联", "info");
+              } catch (err) {
+                showToast(err.message, "error");
+              }
               await loadProjectHome(pid, "knowledge");
             };
           });
@@ -855,11 +860,6 @@ export async function renderProjects(container, { param }) {
       home.innerHTML = `<div class="card">加载项目详情失败: ${escapeHtml(err.message)}</div>`;
     }
   }
-
-  container.querySelector("#proj-status-filter").onchange = (e) => {
-    filterStatus = e.target.value;
-    loadProjects();
-  };
 
   await loadProjects();
   if (selectedId) await loadProjectHome(selectedId);

@@ -507,6 +507,24 @@ try {
     const dated = (await api.get("/projects/" + p.id + "/tasks")).items[0];
     await api.put("/tasks/" + dated.id, {due_date:"2025-06-01"});
     await renderProjects(main, {param:p.id});
+    step = "project save guard";
+    const homeDraft = $("#ph-tab-body .md-textarea");
+    homeDraft.value = "KeepMyChange";
+    homeDraft.dispatchEvent(new Event("input"));
+    const save = api.put;
+    api.put = async () => { throw new Error("offline"); };
+    try { await $('[data-phtab="review"]').onclick(); } finally { api.put = save; }
+    check(homeDraft.isConnected && homeDraft.value === "KeepMyChange", "lost draft");
+    await $('[data-phtab="review"]').onclick();
+    check((await api.get("/projects/" + p.id)).content === "KeepMyChange", "home save retry");
+    step = "project plans";
+    const filter = $("#proj-focus");
+    filter.value = "overdue";
+    filter.onchange();
+    const search = $("#proj-list-area").previousElementSibling.querySelector("input");
+    search.value = "browserflow";
+    search.oninput();
+    check(document.querySelectorAll("[data-proj-card]").length === 1, "portfolio filter");
     $("#ph-edit").click();
     $("#project-goal").value = "Verify reload";
     await $("#project-submit").onclick();
@@ -523,12 +541,34 @@ try {
     $("#issue-name").value = "PanelIssue";
     await $("#project-submit").onclick();
     await until(() => main.textContent.includes("PanelIssue"), "missing project issue");
+    step = "project review and recording";
+    $('[data-proj-card] [data-review]').click();
+    await until(() => $("#ph-tab-body")?.textContent.includes("还有 5 项待核对"), "open project checklist");
+    check($("#ph-status").value === "active" && $("#ph-tab-body").textContent.includes("PanelIssue"), "review unexpected state");
+    $('[data-open-tab="summary"]').click();
+    check($("#proj-sum-history"), "review to summary");
+    $('[data-phtab="records"]').click();
+    $("#project-record").click();
+    $("#record-day").value = "2025-06-01";
+    $("#record-body").value = "PortfolioProbe";
+    await $("#project-submit").onclick();
+    await until(() => $("#ph-tab-body")?.textContent.includes("PortfolioProbe"), "record missing");
+    const log = (await api.get("/projects/" + p.id + "/records")).items[0];
+    check(log.record_date === "2025-06-01" && log.project_id === p.id && log.status === "active", "project record");
     $('[data-phtab="resources"]').click();
     await until(() => $('#ph-tab-body a[href*="project-retro-aggregator"]'), "missing tools");
     const retro = $('#ph-tab-body a[href*="project-retro-aggregator"]').hash;
-    location.hash = $('#ph-tab-body a[href*="focus-timer"]').hash;
+    const tools = [...document.querySelectorAll("#ph-tab-body a[href*='?project_id=']")].map(a => a.hash);
+    for (const [route, selector] of [["focus-timer","#ft-project-select"],["doc-importer","#di-imp-proj"],
+        ["meeting-extractor","#mae-project"],["git-activity-sync","#gas-draft-proj"],["issue-tracker-sync","#its-project"]]) {
+      step = "project handoff " + route;
+      location.hash = tools.find(hash => hash.startsWith("#/" + route + "?"));
+      await navigate();
+      await until(() => $(selector)?.value === p.id, "project handoff " + route);
+    }
+    location.hash = "#/project-retro-aggregator?project_id=gone";
     await navigate();
-    check($("#ft-project-select")?.value === p.id, "focus project");
+    check(!$("#pra-project-select").value && $("#pra-save-btn").disabled, "missing project silently replaced");
     step = "retro preview isolation";
     location.hash = retro;
     await navigate();

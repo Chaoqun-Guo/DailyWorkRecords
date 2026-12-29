@@ -64,7 +64,8 @@ class ProjectRepo:
 
     @staticmethod
     def list_projects(
-        conn: sqlite3.Connection, status: str | None = None, sort: str = "-updated_at"
+        conn: sqlite3.Connection, status: str | None = None, sort: str = "-updated_at",
+        *, follow_up_day: str | None = None
     ) -> list[dict[str, Any]]:
         where = ["p.is_deleted = 0"]
         params: list[Any] = []
@@ -72,14 +73,35 @@ class ProjectRepo:
             where.append("p.status = ?")
             params.append(status)
         order = "p.updated_at DESC" if sort == "-updated_at" else "p.created_at DESC"
+        # Aggregate once for the portfolio. Leave ordinary lookups and reports unchanged.
+        prefix = fields = join = ""
+        if follow_up_day:
+            params[:0] = [follow_up_day, follow_up_day]
+            prefix = """
+                WITH scheduled(pid,kind,due,missed) AS (
+                    SELECT project_id,'task',NULLIF(due_date,''),0 FROM tasks
+                    WHERE is_deleted=0 AND project_id IS NOT NULL AND status IN ('todo','doing')
+                    UNION ALL
+                    SELECT project_id,'milestone',NULLIF(target_date,''),status='missed'
+                    FROM milestones WHERE status IN ('pending','missed')
+                ), counts AS (
+                    SELECT pid, SUM(kind='task') AS pending_tasks, SUM(kind='milestone') AS pending_ms,
+                           SUM(missed OR due < ?) AS overdue,
+                           SUM(NOT missed AND julianday(due)-julianday(?) BETWEEN 0 AND 6) AS upcoming
+                    FROM scheduled GROUP BY pid
+                )
+            """
+            fields = "c.pending_tasks, c.pending_ms, c.overdue, c.upcoming,"
+            join = "LEFT JOIN counts c ON p.id=c.pid"
         rows = conn.execute(
             f"""
-            SELECT p.*,
+            {prefix}
+            SELECT p.*, {fields}
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.is_deleted = 0) AS total_tasks,
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.is_deleted = 0 AND t.status = 'done') AS done_tasks,
                    (SELECT COUNT(*) FROM records r WHERE r.project_id = p.id AND r.is_deleted = 0) AS total_records,
                    (SELECT COUNT(*) FROM problems pr WHERE pr.project_id = p.id AND pr.is_deleted = 0 AND pr.status != 'resolved') AS open_problems
-            FROM projects p
+            FROM projects p {join}
             WHERE {' AND '.join(where)}
             ORDER BY {order}
             """,
@@ -88,6 +110,10 @@ class ProjectRepo:
         results: list[dict[str, Any]] = []
         for r in rows:
             d = dict(r)
+            if follow_up_day:
+                d["follow_up"] = dict(tasks=d.pop("pending_tasks") or 0, milestones=d.pop("pending_ms") or 0,
+                                      issues=d["open_problems"], overdue=d.pop("overdue") or 0,
+                                      upcoming=d.pop("upcoming") or 0)
             total_t = d["total_tasks"]
             done_t = d["done_tasks"]
             d["progress_percent"] = round((done_t / total_t) * 100) if total_t > 0 else 0

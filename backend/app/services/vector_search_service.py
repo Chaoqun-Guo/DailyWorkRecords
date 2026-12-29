@@ -9,6 +9,7 @@ from collections import Counter
 from typing import Any
 
 from app.database import Database
+from app.repositories.report_repo import visible_report
 
 _ASCII_TOK_RE = re.compile(r"[a-z0-9_]{2,}")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
@@ -232,7 +233,7 @@ class VectorSearchService:
                     )
 
             if "report" in wanted and not tags:
-                where = ["1=1"]
+                where = [visible_report("rm")]
                 params = []
                 if project_id:
                     where.append("rm.project_id = ?")

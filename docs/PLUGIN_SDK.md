@@ -288,3 +288,11 @@ make frontend
 通过 ctx.records、ctx.knowledge、ctx.tasks、ctx.problems 的直接创建或更新方法写入后，SDK 自动发出单数域名的 created、updated 事件。任务首次切到 done 使用 task.completed，问题切到 resolved 使用 problem.resolved。不要手动重复发送。写入异常不发，事件回调内的服务写入、自动化规则和工作流流水线不自动再广播。事件属当前进程的尽力通知，不能作为持久化队列。流水线新条目承接有效来源 project_id。
 
 复盘插件专用 POST /plugins/project-retro-aggregator/save 接受可选 request_id（UUID）。同一请求重试复用原值，修改正文或目标必须更换。冲突返回 409。临时网络失败先查历史，回执限最近 100 条且可被移除。该插件专用提交接口不开放任意文件路径或额外数据库权限。
+
+### 跟进清单及并发更新
+
+以下为鉴权后 /api/v1 下的相对路径。GET /projects?include_follow_up=true 在每项增加 follow_up，含 tasks、milestones、issues 三类待结数，以及 overdue、upcoming 两项时间统计。时间统计是子集，不参与待结合计。默认查询保持原结构。
+
+PUT /projects/{id} 编辑主页时同时传 content 和上次回读的 expected_content。资料编辑对应 expected_name、expected_description、expected_plan。DELETE /projects/{id}/knowledge-links/{article_id}?expected_role=reference 只解除独立引用，owner 只解除主归属。旧客户端省略预期字段仍可调用，但没有相应冲突检测。遇 409 保留草稿并重新读取，禁止直接移除预期字段重试。工作记录创建和更新传入不存在的日历日期返回 422。
+
+GET /shares 的 suspended 表示目标暂不可用且链接尚未吊销或过期。此时 is_active 为 false。项目复盘深链的 project_id 失效时等待重选，不自动替换。

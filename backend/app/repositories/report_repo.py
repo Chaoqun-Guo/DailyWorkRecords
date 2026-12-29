@@ -6,6 +6,14 @@ import sqlite3
 from typing import Any
 
 
+def visible_report(alias: str) -> str:
+    """Ordinary reads exclude reports moved into the project recycle bin."""
+    if alias not in {"r", "e", "rm"}:
+        raise ValueError("unexpected report alias")
+    return (f"({alias}.file_path NOT LIKE 'trash/%' AND ({alias}.type <> 'project' "
+            f"OR EXISTS (SELECT 1 FROM projects rp WHERE rp.id={alias}.project_id AND rp.is_deleted=0)))")
+
+
 class ReportRepo:
     @staticmethod
     def insert(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
@@ -46,7 +54,7 @@ class ReportRepo:
 
     @staticmethod
     def get_by_id(conn: sqlite3.Connection, report_id: str) -> dict[str, Any] | None:
-        row = conn.execute("SELECT * FROM report_metadata WHERE id = ?", (report_id,)).fetchone()
+        row = conn.execute("SELECT r.* FROM report_metadata r WHERE id = ? AND " + visible_report("r"), (report_id,)).fetchone()
         return dict(row) if row else None
 
     @staticmethod
@@ -77,7 +85,7 @@ class ReportRepo:
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
-        where = ["1 = 1"]
+        where = [visible_report("r")]
         params: list[Any] = []
         if report_type:
             where.append("r.type = ?")
