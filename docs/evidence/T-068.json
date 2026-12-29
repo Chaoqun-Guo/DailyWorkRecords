@@ -1,0 +1,77 @@
+{
+  "task": "T-068",
+  "requirements": ["R-09", "R-06", "F-111", "F-112", "F-114", "F-115", "F-118", "F-129", "F-130", "F-132", "F-139", "F-155", "N-14"],
+  "criteria": "用真实公开响应及授权的合成输入核对解析、归档、关联、刷新和失败反馈。以远端实际结果、隔离实体回读和重复导入为准。",
+  "day": "2026-12-29 Asia/Shanghai",
+  "head": "296434869f494220ee6335796c9fa59400b3e649",
+  "fingerprint": "a321fd073c204911ad92b03c524377215c1d2b661fddd6460becc5300df57233",
+  "image": "sha256:53609276cd2667acb3d82a393d7969b76efe7f0e5971f7d2528cb8e6993e0e5b",
+  "environment": "Linux arm64 Python 3.11 镜像。公开访问使用无宿主挂载的只读临时容器，非特权用户，临时内存盘，独立库和鉴权，关闭同步。38 个活跃插件，8 个声明 network:outbound。临时探针按任务运行，未纳入自动门禁。",
+  "commands": {
+    "container": "docker run --rm -i --pull never --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=192m --memory 512m --pids-limit 90 <image> python -Bu - < <probe>",
+    "configured": "docker compose exec -T backend python -Bu - < once.py",
+    "browser": ".venv/bin/python -IB <probe-dir>/launch.py",
+    "warning": "临时文件名仅标识当次探针，禁止自动重放。使用现有配置的模型请求各一次已耗尽，未读取服务商账单。"
+  },
+  "probeSha256": {
+    "bridge.py": "321c3f81f08330d4614e5f0710803d4af6d8e04e4f50d42ca92184212d232ac9",
+    "extension.py": "a822c461173317cfe6e3979eb20e418d13d4ad7781e45a77528b7679fcf44d13",
+    "extra.py": "0f3c876d3923a5efb08f17a286ec34f874d888b5aeccb5a4a1afeece951bf32a",
+    "launch.py": "a42acb71508cce9d7e4c3716ed451f94c8352abd62bcfd392144f69c673e0d1c",
+    "once.py": "3ba98d720f3de855736a1788f197979a22bb207d009bb7f4b9a45d36b556cab9",
+    "public.py": "ba6520635fe3f9aca598c88d700cc6be1da77e9965e8ea9c6f994b134c2e6286",
+    "recheck.py": "3a894e627fe7c99114fc3dc65f06be62207b2be8c3d4f1c5f5bc332832475623",
+    "restart.py": "e8caa75b1d52e3b8018002666cb81e6a436c798ca946f9d4ed8d80bdde577c58"
+  },
+  "runs": [
+    {
+      "time": "18:47:59", "probe": "public.py", "command": "container", "exit": 1,
+      "path": "plugins/*/backend/entry.py，FastAPI TestClient 登录后使用插件 API，经 backend/app/plugins/manager.py 的实际传输层对公开源仅 GET，未带平台令牌。",
+      "results": [
+        "web-clipper /preview → /save → knowledge/articles 回读，Python 官网正文 7653 字符，事件未报失败。",
+        "ical-agenda /import-ics → /status，英国政府英格兰与威尔士公众假期日历 75 项内容一致。",
+        "rss-digest 新建 → 抓取 → 列表 → 本地简报 → 知识回读，BBC World 与 Django 各 10 条。初探标为 atom 的 Django 实返 RSS，另补测 Atom。",
+        "daily-hotspots /fetch 按源拉取并回读 /overview，HN、IT之家、BBC Business、CNBC、BBC World 各 20 条，Defense News 经 302 后入库 10 条。36氪 HTTP 200 text/html，XML 解析失败，0 条。含隔离环境手动指定的默认关闭源。",
+        "git-activity-sync /fetch-remote → /synthesize → /save → records 回读。GitHub python/cpython、GitLab gitlab-org/gitlab、Gitea gitea/tea、Codeberg forgejo/forgejo（Gitea 兼容）各取 2025 年首批 50 条，用前三条本地成稿。",
+        "issue-tracker-sync /fetch → /items → /import-issues → tasks。上述平台各返回 30 条，过滤后分别 6、30、30、30 条。各取一条创建任务，再导入更新。未写远端。",
+        "SQLite integrity_check、foreign_key_check 通过。容器内定时器另发起公开源读取，未接入现用计划。"
+      ]
+    },
+    {
+      "time": "18:48:46", "probe": "once.py", "command": "configured", "exit": 1,
+      "results": [
+        "现用 backend 内进程调用 SyncService.test_connection，内置 WebDAV PROPFIND Depth 0 返回 207。仅连接层，未触发上传、拉取或恢复。",
+        "LLMService.chat 合成短句一次，HTTP 200，精确匹配预期测试串，未走降级。",
+        "ocr-clipper _call_vision_ocr 经原 SDK 发送合成字符 PNG 一次，HTTP 404，未识别。只读复核 _build_chat_completions_url，现配路径以 /ocr 结束，追加 /chat/completions。路径或协议不匹配为待证假设，未改地址或重试。",
+        "按授权仅在容器内部使用现有配置，限制输出长度，不保存附件与业务历史。没有逐一调用共享文本服务的所有业务入口。"
+      ]
+    },
+    {
+      "time": "18:49:36", "probe": "extra.py", "command": "container", "exit": 1,
+      "results": ["GitHub CPython main 提交源 application/atom+xml，10 条，简报与知识回读通过。自定义 Python 官网 HTML 20 条、GitHub JSON 5 条，各取一项生成简报转记录并回读。36氪仍返回 HTML，SQLite 检查通过。"]
+    },
+    {
+      "time": "18:50:16", "probe": "bridge.py", "command": "container + --network none", "exit": 0,
+      "results": ["临时 Uvicorn 与独立 HTTP 客户端。实际下载的 MCP stdio 桥完成初始化、列 11 工具、读项目及只读令牌拒写。ICS 令牌订阅读到指定任务及日期，轮换后旧令牌 401。外部剪藏及收件箱回读一致，剪藏令牌越域 403。未连接外部机器人、桌面日历或第三方模型客户端。"]
+    },
+    {
+      "time": "18:51:35", "probe": "launch.py + extension.py", "command": "browser", "exit": 0,
+      "results": ["macOS Python 3.15.3，quality.copy_workspace 隔离副本。Chrome for Testing 151.0.7922.34 空配置加载 agent-companion 导出 MV3，打开扩展弹窗，自动抓取合成网页标题和正文，分别存知识和记录并核对内容。"]
+    },
+    {
+      "time": "18:52:22", "probe": "restart.py", "command": "container", "exit": 0,
+      "results": ["重建隔离应用实例，沿用测试库。Django RSS 10 条再次抓取新增 0，GitHub 工单转问题后重拉与重复导入保持原 ID、更新 1 新增 0，75 项日历内容一致，SQLite 完整性与外键通过。"]
+    },
+    {
+      "time": "23:25:05", "probe": "recheck.py", "command": "container", "exit": 1,
+      "results": ["36氪 200 text/html，订阅解析失败。同期 IT之家 200 text/xml 入库 20 条，SQLite 检查通过。"]
+    }
+  ],
+  "offline": [
+    {"command":"make doctor && make trace","exit":0},
+    {"command":"make integration","end":"18:56:38","exit":2,"result":"471 通过，3 项浏览器用例在 tests/browser.py 绑定回环端口时 PermissionError，67 未选。"},
+    {"command":"make integration","end":"18:58:01","exit":0,"result":"允许临时回环监听后同指纹整套重跑，474 通过，0 跳过，67 未选，27 警告，源漂移 0。未执行 system/e2e live。"}
+  ],
+  "notRun": ["用户确认无专用目标。飞书、钉钉、Webhook、SMTP 送达，语音转写，外部工单写回，机器人平台回调均未测。", "未授权私有仓库、真实业务数据外传、真实 WebDAV 写入、异地灾备或生产变更。浏览器听写未使用麦克风。"],
+  "review": "独立对照插件清单、外呼实现和远端状态。G05、G12 在 T-069、T-070 未通过。G11 离线通过不覆盖真实服务。只读审计无运行代码变动，无发布或部署结论。"
+}
