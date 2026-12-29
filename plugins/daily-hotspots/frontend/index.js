@@ -473,7 +473,8 @@ export function register(uiCtx) {
           btn.textContent = "抓取中…";
           try {
             const res = await uiCtx.api.post("fetch", { source_id: btn.dataset.fetchSrc });
-            uiCtx.showToast(`抓取完成：新增 ${res.new_items || 0} 条`, res.failed_sources ? "warning" : "success");
+            if (res.discarded_sources) uiCtx.showToast("新闻源已变更或有更新的抓取请求，本次结果已忽略", "warning");
+            else uiCtx.showToast(`抓取完成：新增 ${res.new_items || 0} 条`, res.failed_sources ? "warning" : "success");
             await refreshOverview();
           } catch (err) {
             uiCtx.showToast(err.message || "抓取失败", "error");
@@ -764,7 +765,8 @@ export function register(uiCtx) {
               });
               if (andFetch && source_type !== "manual_stream") {
                 const fres = await uiCtx.api.post("fetch", { source_id: src.id });
-                uiCtx.showToast(`已保存并抓取：新增 ${fres.new_items || 0} 条`, fres.failed_sources ? "warning" : "success");
+                if (fres.discarded_sources) uiCtx.showToast("配置已保存，本次抓取结果已过期，请查看最新状态", "warning");
+                else uiCtx.showToast(`已保存并抓取：新增 ${fres.new_items || 0} 条`, fres.failed_sources ? "warning" : "success");
               } else {
                 uiCtx.showToast("新闻源配置已更新", "success");
               }
@@ -1280,8 +1282,8 @@ export function register(uiCtx) {
         const res = await uiCtx.api.post("fetch", {});
         currentPage = 1;
         uiCtx.showToast(
-          `拉取完成：成功 ${res.fetched_sources} 源，失败 ${res.failed_sources} 源，新增 ${res.new_items} 条`,
-          res.failed_sources > 0 ? "warning" : "success"
+          `拉取完成：成功 ${res.fetched_sources} 源，失败 ${res.failed_sources} 源${res.discarded_sources ? `，忽略过期结果 ${res.discarded_sources} 源` : ""}，新增 ${res.new_items} 条`,
+          res.failed_sources || res.discarded_sources ? "warning" : "success"
         );
         await refreshOverview();
       } catch (err) {

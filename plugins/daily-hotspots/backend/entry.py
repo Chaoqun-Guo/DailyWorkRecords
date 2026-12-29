@@ -30,6 +30,8 @@ MAX_FETCH_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
 DEFAULT_FETCH_TIMEOUT = 20.0
 _DATA_LOCK = threading.RLock()
+# A later refresh or a source change invalidates the earlier request, even for a restored preset.
+_PENDING: dict[str, object] = {}
 DEFAULT_USER_AGENT = "WorklogDailyHotspots/1.0"
 
 
@@ -679,9 +681,12 @@ def _read_json_file(path: Path, default: Any) -> Any:
     if not path.is_file():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return default
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(default, list) and (not isinstance(data, list) or not all(isinstance(row, dict) for row in data)):
+            raise ValueError("Invalid hotspot list")
+        return data
+    except (OSError, ValueError) as exc:
+        raise AppError("E-5001", "无法读取热点数据，请检查文件后重试", status_code=500) from exc
 
 
 def _write_json_file(path: Path, payload: Any) -> None:
@@ -708,18 +713,21 @@ def _ensure_focus_config(focus_path: Path) -> dict[str, Any]:
 
 
 def _ensure_sources(sources_path: Path) -> list[dict[str, Any]]:
-    raw = _read_json_file(sources_path, None)
-    if isinstance(raw, list) and len(raw) > 0:
-        # Upgrade only the shipped RSS address. Reads never persist this change.
-        for src in raw:
-            if (isinstance(src, dict) and src.get("id") == "preset-36kr"
-                    and src.get("builtin") is True and src.get("source_type") == "rss"
-                    and src.get("url") == "https://36kr.com/feed"):
-                src["url"] = KR36_FEED_URL
-        return raw
-    init = [{**src, "last_fetched_at": "", "last_error": "", "item_count": 0} for src in DEFAULT_SOURCES]
-    _write_json_file(sources_path, init)
-    return init
+    with _DATA_LOCK:
+        raw = _read_json_file(sources_path, None)
+        if sources_path.exists():
+            if not isinstance(raw, list) or not all(isinstance(src, dict) for src in raw):
+                raise AppError("E-5001", "热点源列表格式异常，已停止写入", status_code=500)
+            # Upgrade only the shipped RSS address. Reads never persist this change.
+            for src in raw:
+                if (src.get("id") == "preset-36kr"
+                        and src.get("builtin") is True and src.get("source_type") == "rss"
+                        and src.get("url") == "https://36kr.com/feed"):
+                    src["url"] = KR36_FEED_URL
+            return raw
+        init = [{**src, "last_fetched_at": "", "last_error": "", "item_count": 0} for src in DEFAULT_SOURCES]
+        _write_json_file(sources_path, init)
+        return init
 
 
 def _score_item_against_focus(
@@ -844,11 +852,10 @@ def _run_fetch_batch(
     sources_path = ctx.data_dir / "sources.json"
     items_path = ctx.data_dir / "items.json"
 
+    batch = object()
     with _DATA_LOCK:
         sources_snapshot = _ensure_sources(sources_path)
         existing_snapshot = _read_json_file(items_path, [])
-        if not isinstance(existing_snapshot, list):
-            existing_snapshot = []
         targets = [
             dict(s)
             for s in sources_snapshot
@@ -862,6 +869,9 @@ def _run_fetch_batch(
             for it in existing_snapshot
         }
 
+        for src in targets:
+            _PENDING[src["id"]] = batch
+
     max_per_source = _cfg_int(ctx, "max_items_per_source", 20)
     max_cached = _cfg_int(ctx, "max_cached_items", 500)
     max_summary_chars = _cfg_int(ctx, "max_summary_chars", 0)
@@ -869,22 +879,21 @@ def _run_fetch_batch(
     user_agent = str(ctx.config.get("custom_user_agent", DEFAULT_USER_AGENT) or DEFAULT_USER_AGENT)
 
     now_ts = now_iso(ctx.settings.tz)
-    fetched_sources = 0
-    failed_sources = 0
     collected_fresh: list[dict[str, Any]] = []
     source_updates: dict[str, dict[str, Any]] = {}
 
     for src in targets:
+        with _DATA_LOCK:
+            if _PENDING.get(src["id"]) is not batch:
+                continue
         stype = src.get("source_type", "rss")
         if stype == "manual_stream":
             source_updates[src["id"]] = {"last_fetched_at": now_ts, "last_error": ""}
-            fetched_sources += 1
             continue
 
         raw_url = str(src.get("url") or "").strip()
         if not raw_url:
             source_updates[src["id"]] = {"last_error": "缺少抓取 URL"}
-            failed_sources += 1
             continue
 
         try:
@@ -928,7 +937,6 @@ def _run_fetch_batch(
                 "last_error": "",
                 "item_count": len(parsed_rows),
             }
-            fetched_sources += 1
 
             for row in parsed_rows:
                 dkey = f"{src['id']}::{row.get('link') or row.get('title')}"
@@ -953,23 +961,27 @@ def _run_fetch_batch(
         except Exception as exc:
             source_updates[src["id"]] = {
                 "last_fetched_at": now_ts,
-                "last_error": getattr(exc, "message", str(exc))[:180],
+                "last_error": (exc.message if isinstance(exc, AppError) and exc.message else f"抓取异常: {type(exc).__name__}")[:180],
             }
-            failed_sources += 1
 
     with _DATA_LOCK:
         # Re-read latest on-disk state so concurrent API edits/adds during slow network fetches are never clobbered.
         focus_cfg = _ensure_focus_config(focus_path)
         latest_sources = _ensure_sources(sources_path)
         latest_src_map = {str(s.get("id") or ""): s for s in latest_sources}
+        applied = set()
+        failed_sources = 0
         for sid, upd in source_updates.items():
-            target = latest_src_map.get(sid)
-            if target is not None:
-                target.update(upd)
+            if _PENDING.get(sid) is not batch:
+                continue
+            del _PENDING[sid]
+            if sid in latest_src_map:
+                latest_src_map[sid].update(upd)
+                applied.add(sid)
+                if upd["last_error"]:
+                    failed_sources += 1
 
         latest_items = _read_json_file(items_path, [])
-        if not isinstance(latest_items, list):
-            latest_items = []
         latest_dkeys = {
             str(it.get("dedup_key") or f"{it.get('source_id')}::{it.get('link') or it.get('title')}")
             for it in latest_items
@@ -977,7 +989,7 @@ def _run_fetch_batch(
         deduped_fresh: list[dict[str, Any]] = []
         for it in collected_fresh:
             src_now = latest_src_map.get(str(it.get("source_id") or ""))
-            if src_now is None:
+            if src_now is None or it["source_id"] not in applied:
                 continue
             dkey = str(it.get("dedup_key") or "")
             if dkey in latest_dkeys:
@@ -989,11 +1001,13 @@ def _run_fetch_batch(
 
         merged = deduped_fresh + latest_items
         final_items = _rescore_and_sort_items(merged, latest_sources, focus_cfg, max_cached=max_cached)
-        _write_json_file(sources_path, latest_sources)
-        _write_json_file(items_path, final_items)
+        if applied:
+            _write_json_file(sources_path, latest_sources)
+            _write_json_file(items_path, final_items)
 
     return {
-        "fetched_sources": fetched_sources,
+        "fetched_sources": len(applied) - failed_sources,
+        "discarded_sources": len(targets) - len(applied),
         "failed_sources": failed_sources,
         "new_items": len(deduped_fresh),
         "total_cached": len(final_items),
@@ -1026,8 +1040,6 @@ def register(ctx: PluginContext) -> None:
         focus_cfg = _ensure_focus_config(focus_path)
         sources = _ensure_sources(sources_path)
         raw_items = _read_json_file(items_path, [])
-        if not isinstance(raw_items, list):
-            raw_items = []
         items = _rescore_and_sort_items(
             raw_items,
             sources,
@@ -1175,7 +1187,7 @@ def register(ctx: PluginContext) -> None:
 
             sources = _ensure_sources(sources_path)
             raw_items = _read_json_file(items_path, [])
-            if isinstance(raw_items, list) and raw_items:
+            if raw_items:
                 _write_json_file(
                     items_path,
                     _rescore_and_sort_items(
@@ -1240,16 +1252,20 @@ def register(ctx: PluginContext) -> None:
                 candidate_url = str(updates.get("url", target.get("url", ""))).strip()
                 updates["url"] = validate_public_http_url(candidate_url)
 
-            if "url" in updates or "source_type" in updates:
-                target["last_error"] = ""
+            fetch_fields = ("url", "source_type", "json_items_path", "title_field", "url_field", "summary_field")
+            if any(k in updates and updates[k] != target.get(k, "") for k in fetch_fields):
+                _PENDING.pop(source_id, None)
+                target.update(last_error="", last_fetched_at=None, item_count=0)
+            if updates.get("enabled") is False and target.get("enabled"):
+                _PENDING.pop(source_id, None)
 
             for key, val in updates.items():
                 target[key] = val.strip() if isinstance(val, str) else val
 
-            _write_json_file(sources_path, sources)
             focus_cfg = _ensure_focus_config(focus_path)
             raw_items = _read_json_file(items_path, [])
-            if isinstance(raw_items, list) and raw_items:
+            _write_json_file(sources_path, sources)
+            if raw_items:
                 if "name" in updates or "topic_id" in updates:
                     for it in raw_items:
                         if it.get("source_id") == source_id:
@@ -1273,11 +1289,10 @@ def register(ctx: PluginContext) -> None:
             kept = [s for s in sources if s.get("id") != source_id]
             if len(kept) == len(sources):
                 raise AppError("E-2001", f"新闻源不存在: {source_id}", status_code=404)
-            _write_json_file(sources_path, kept)
-
+            _PENDING.pop(source_id, None)
             raw_items = _read_json_file(items_path, [])
-            if isinstance(raw_items, list):
-                _write_json_file(items_path, [it for it in raw_items if it.get("source_id") != source_id])
+            _write_json_file(sources_path, kept)
+            _write_json_file(items_path, [it for it in raw_items if it.get("source_id") != source_id])
         return {"code": 0, "message": "新闻源已移除", "data": {"deleted_id": source_id}}
 
     @router.post("/sources/batch")
@@ -1289,13 +1304,15 @@ def register(ctx: PluginContext) -> None:
         with _DATA_LOCK:
             sources = _ensure_sources(sources_path)
             affected = 0
+            if body.action in ("delete", "disable"):
+                for sid in want_ids:
+                    _PENDING.pop(sid, None)
             if body.action == "delete":
                 kept = [s for s in sources if s.get("id") not in want_ids]
                 affected = len(sources) - len(kept)
-                _write_json_file(sources_path, kept)
                 raw_items = _read_json_file(items_path, [])
-                if isinstance(raw_items, list):
-                    _write_json_file(items_path, [it for it in raw_items if it.get("source_id") not in want_ids])
+                _write_json_file(sources_path, kept)
+                _write_json_file(items_path, [it for it in raw_items if it.get("source_id") not in want_ids])
             else:
                 enable_flag = body.action == "enable"
                 for src in sources:
@@ -1336,8 +1353,6 @@ def register(ctx: PluginContext) -> None:
             focus_cfg = _ensure_focus_config(focus_path)
             now_ts = now_iso(ctx.settings.tz)
             raw_items = _read_json_file(items_path, [])
-            if not isinstance(raw_items, list):
-                raw_items = []
 
             new_item = {
                 "id": str(uuid.uuid4()),
@@ -1380,7 +1395,7 @@ def register(ctx: PluginContext) -> None:
         raw_items = _read_json_file(items_path, [])
         max_cached = _cfg_int(ctx, "max_cached_items", 500)
         items = _rescore_and_sort_items(
-            raw_items if isinstance(raw_items, list) else [],
+            raw_items,
             sources,
             focus_cfg,
             max_cached=max_cached,
@@ -1482,8 +1497,6 @@ def register(ctx: PluginContext) -> None:
             focus_cfg = _ensure_focus_config(focus_path)
             sources = _ensure_sources(sources_path)
             raw_items = _read_json_file(items_path, [])
-            if not isinstance(raw_items, list):
-                raw_items = []
 
             if body.action == "delete":
                 kept = [it for it in raw_items if str(it.get("id") or "") not in want_ids]

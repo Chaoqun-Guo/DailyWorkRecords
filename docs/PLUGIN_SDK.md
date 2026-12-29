@@ -186,6 +186,8 @@ def receive(ctx, topic, payload):
 
 任务与问题的 HTTP 更新只有从其他状态转到 done 或 resolved 时才发 task.completed 或 problem.resolved，再次保存派发普通 updated 事件。调用服务本身不会自动触发路由事件。不要把多次事件当成多次用户授权。
 
+RSS 和今日热点的 `POST /fetch` 分别返回 discarded_feeds、discarded_sources，表示来源变更或请求被更新后忽略的数量，不计入成功或失败。例，第一次单源拉取未结束时再次拉取同一源，第一次返回成功 0、失败 0、忽略 1。前端应重新读取列表。RSS 的 feeds/batch 只接受 delete，items/batch 支持 delete 和 save_knowledge，未知操作返回 400。
+
 初始化通过 `GET /api/v1/system/initialize/preview` 读取 resources 中 plugins_data 的 plugins。核心扫描内置和上传插件，自动生成复选项，无需注册清理回调或修改页面。清单可添加如下字段。
 
 ```json

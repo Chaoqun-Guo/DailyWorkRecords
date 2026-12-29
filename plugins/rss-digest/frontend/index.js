@@ -4,6 +4,8 @@ export function register(uiCtx) {
     let items = [];
     let selectedFeedId = "";
     let lastDigest = null;
+    let feedsSeq = 0;
+    let itemsSeq = 0;
     const selFeedIds = new Set();
     const selItemIds = new Set();
 
@@ -254,7 +256,9 @@ export function register(uiCtx) {
           btn.textContent = "拉取中…";
           try {
             const res = await uiCtx.api.post("fetch", { feed_id: fid });
-            if ((res.failed_feeds || 0) > 0) {
+            if (res.discarded_feeds) {
+              uiCtx.showToast("订阅已变更或有更新的拉取请求，本次结果已忽略", "warning");
+            } else if ((res.failed_feeds || 0) > 0) {
               const errMsg = res.errors?.[0]?.error || "部分拉取失败";
               uiCtx.showToast(`拉取失败：${errMsg}`, "warning");
             } else {
@@ -389,26 +393,33 @@ export function register(uiCtx) {
     }
 
     async function loadFeeds() {
+      const seq = ++feedsSeq;
       try {
         const res = await uiCtx.api.get("feeds");
+        if (seq !== feedsSeq) return;
         feeds = res.items || [];
+        if (selectedFeedId && !feeds.some((f) => f.id === selectedFeedId)) selectedFeedId = "";
         renderFeeds();
       } catch (err) {
+        if (seq !== feedsSeq) return;
         uiCtx.showToast(err.message || "加载订阅源失败", "error");
         feedsListEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">加载失败：${uiCtx.escapeHtml(err.message || "未知错误")}</div>`;
       }
     }
 
     async function loadItems() {
+      const seq = ++itemsSeq;
       const qs = new URLSearchParams();
       if (selectedFeedId) qs.set("feed_id", selectedFeedId);
       if (searchQEl.value.trim()) qs.set("q", searchQEl.value.trim());
       try {
         const extra = qs.toString();
         const res = await uiCtx.api.get(`items?limit=0${extra ? "&" + extra : ""}`);
+        if (seq !== itemsSeq) return;
         items = res.items || [];
         renderItems();
       } catch (err) {
+        if (seq !== itemsSeq) return;
         uiCtx.showToast(err.message || "加载订阅文章失败", "error");
         itemsListEl.innerHTML = `<div style="color:var(--color-danger);font-size:13px">加载失败：${uiCtx.escapeHtml(err.message || "未知错误")}</div>`;
       }
@@ -531,8 +542,9 @@ export function register(uiCtx) {
         const msg =
           `拉取完成：成功 ${res.fetched_feeds || 0} 个源` +
           (res.failed_feeds ? `，失败 ${res.failed_feeds} 个` : "") +
+          (res.discarded_feeds ? `，忽略过期结果 ${res.discarded_feeds} 个` : "") +
           `，新增 ${res.new_items || 0} 篇`;
-        uiCtx.showToast(msg, res.failed_feeds ? "warning" : "success");
+        uiCtx.showToast(msg, res.failed_feeds || res.discarded_feeds ? "warning" : "success");
         await refreshAll();
       } catch (err) {
         uiCtx.showToast(err.message || "批量拉取失败", "error");

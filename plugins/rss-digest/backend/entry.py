@@ -7,6 +7,7 @@ import ipaddress
 import json
 import re
 import socket
+import threading
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
@@ -28,6 +29,9 @@ MAX_FETCH_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
 FETCH_TIMEOUT = 20.0
 MAX_SUMMARY_CHARS = 0
+_DATA_LOCK = threading.RLock()
+# Each source belongs to its last started refresh. Never hold the lock during HTTP.
+_PENDING: dict[str, object] = {}
 
 
 def _cfg_int(ctx: PluginContext, key: str, default: int, *, min_val: int = 0) -> int:
@@ -393,9 +397,11 @@ def _read_json_list(path: Path) -> list[dict[str, Any]]:
         return []
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
-        return [x for x in parsed if isinstance(x, dict)] if isinstance(parsed, list) else []
-    except Exception:
-        return []
+    except (OSError, ValueError) as exc:
+        raise AppError("E-5001", "无法读取 RSS 数据，请检查文件后重试", status_code=500) from exc
+    if not isinstance(parsed, list) or not all(isinstance(row, dict) for row in parsed):
+        raise AppError("E-5001", "RSS 数据格式异常，已停止写入", status_code=500)
+    return parsed
 
 
 def _write_json_list(path: Path, data: list[dict[str, Any]]) -> None:
@@ -416,110 +422,100 @@ def _dedupe_key_candidates(feed_id: str, item: dict[str, Any]) -> list[tuple[str
     return keys
 
 
+def _refresh_counts(feeds: list[dict[str, Any]], items: list[dict[str, Any]]) -> None:
+    counts: dict[str, int] = {}
+    for item in items:
+        fid = item["feed_id"]
+        counts[fid] = counts.get(fid, 0) + 1
+    for feed in feeds:
+        feed["item_count"] = counts.get(feed["id"], 0)
+
+
 def _run_fetch_batch(ctx: PluginContext, target_feed_id: str | None = None) -> dict[str, Any]:
     feeds_path = ctx.data_dir / "feeds.json"
     items_path = ctx.data_dir / "items.json"
-
-    feeds = _read_json_list(feeds_path)
-    items = _read_json_list(items_path)
-
-    if target_feed_id:
-        selected = [f for f in feeds if f.get("id") == target_feed_id]
-        if not selected:
-            raise AppError("E-2001", f"订阅源不存在: {target_feed_id}", status_code=404)
-    else:
-        selected = list(feeds)
-
     max_per_feed = _cfg_int(ctx, "max_items_per_feed", 10, min_val=0)
     max_summary_chars = _cfg_int(ctx, "max_summary_chars", 0, min_val=0)
     timeout_sec = float(_cfg_int(ctx, "fetch_timeout_seconds", 20, min_val=5))
     max_fetch_bytes = _cfg_int(ctx, "max_fetch_mb", 5, min_val=1) * 1024 * 1024
     user_agent = str(ctx.config.get("custom_user_agent") or "WorklogRSSDigest/1.0 (+https://localhost)")
-    existing_keys: set[tuple[str, str]] = set()
-    for it in items:
-        for k in _dedupe_key_candidates(str(it.get("feed_id") or ""), it):
-            existing_keys.add(k)
+    batch = object()
+    with _DATA_LOCK:
+        selected = {f["id"]: f["url"] for f in _read_json_list(feeds_path)
+                    if not target_feed_id or f["id"] == target_feed_id}
+        if target_feed_id and not selected:
+            raise AppError("E-2001", f"订阅源不存在: {target_feed_id}", status_code=404)
+        # A deletion during this request must also suppress the same incoming item.
+        seen = {key for it in _read_json_list(items_path)
+                for key in _dedupe_key_candidates(it["feed_id"], it)}
+        _PENDING.update(dict.fromkeys(selected, batch))
 
-    fetched_count = 0
-    failed_count = 0
-    new_items_count = 0
-    errors: list[dict[str, str]] = []
     ts = now_iso(ctx.settings.tz)
-
-    for feed in selected:
-        fid = str(feed["id"])
-        feed_url = str(feed["url"])
-        feed["last_fetched_at"] = ts
+    results = {}
+    failures = {}
+    for fid, url in selected.items():
+        with _DATA_LOCK:
+            if _PENDING.get(fid) is not batch:
+                continue
         try:
-            xml_text, final_url = fetch_feed_xml_safely(ctx,
-                feed_url,
-                timeout=timeout_sec,
-                max_bytes=max_fetch_bytes,
-                user_agent=user_agent,
+            xml_text, final_url = fetch_feed_xml_safely(
+                ctx, url, timeout=timeout_sec, max_bytes=max_fetch_bytes, user_agent=user_agent,
             )
-            parsed_items = parse_feed_xml(
-                xml_text,
-                base_url=final_url,
-                max_summary_chars=max_summary_chars,
-            )
-            feed["last_error"] = ""
-            fetched_count += 1
-
-            added_for_feed: list[dict[str, Any]] = []
-            slice_items = parsed_items[:max_per_feed] if max_per_feed > 0 else parsed_items
-            for pitem in slice_items:
-                cands = _dedupe_key_candidates(fid, pitem)
-                if any(k in existing_keys for k in cands):
-                    continue
-                for k in cands:
-                    existing_keys.add(k)
-                added_for_feed.append(
-                    {
-                        "id": str(uuid.uuid4())[:12],
-                        "feed_id": fid,
-                        "feed_name": feed.get("name") or feed_url,
-                        "title": pitem["title"],
-                        "link": pitem["link"],
-                        "guid": pitem["guid"],
-                        "published": pitem["published"],
-                        "summary": pitem["summary"],
-                        "tags": list(feed.get("tags") or []),
-                        "fetched_at": ts,
-                    }
-                )
-            new_items_count += len(added_for_feed)
-            # Prepend newest items for this feed, then trim per-feed retention if configured
-            other_items = [it for it in items if it.get("feed_id") != fid]
-            same_feed_items = [it for it in items if it.get("feed_id") == fid]
-            combined_feed_items = added_for_feed + same_feed_items
-            kept_feed_items = combined_feed_items[:max_per_feed] if max_per_feed > 0 else combined_feed_items
-            items = kept_feed_items + other_items
-            feed["item_count"] = len(kept_feed_items)
+            parsed = parse_feed_xml(xml_text, base_url=final_url, max_summary_chars=max_summary_chars)
+            results[fid] = parsed[:max_per_feed] if max_per_feed else parsed
         except AppError as exc:
-            failed_count += 1
-            feed["last_error"] = exc.message
-            errors.append({"feed_id": fid, "name": str(feed.get("name") or fid), "error": exc.message})
+            failures[fid] = exc.message
         except Exception as exc:
-            failed_count += 1
-            msg = f"拉取异常: {type(exc).__name__}"
-            feed["last_error"] = msg
-            errors.append({"feed_id": fid, "name": str(feed.get("name") or fid), "error": msg})
+            failures[fid] = f"拉取异常: {type(exc).__name__}"
 
-    # Recompute item counts cleanly
-    counts_by_feed: dict[str, int] = {}
-    for it in items:
-        fid = str(it.get("feed_id") or "")
-        counts_by_feed[fid] = counts_by_feed.get(fid, 0) + 1
-    for feed in feeds:
-        feed["item_count"] = counts_by_feed.get(str(feed.get("id") or ""), 0)
+    errors = []
+    fetched = added = 0
+    with _DATA_LOCK:
+        feeds = _read_json_list(feeds_path)
+        items = _read_json_list(items_path)
+        current = {feed["id"]: feed for feed in feeds}
+        for it in items:
+            seen.update(_dedupe_key_candidates(it["feed_id"], it))
+        for fid, url in selected.items():
+            if _PENDING.get(fid) is not batch:
+                continue
+            del _PENDING[fid]
+            feed = current.get(fid)
+            if not feed or feed["url"] != url:
+                continue
+            feed["last_fetched_at"] = ts
+            feed["last_error"] = failures.get(fid, "")
+            if fid in failures:
+                errors.append({"feed_id": fid, "name": feed.get("name") or fid, "error": failures[fid]})
+                continue
+            fetched += 1
+            fresh = []
+            for row in results[fid]:
+                keys = _dedupe_key_candidates(fid, row)
+                if any(key in seen for key in keys):
+                    continue
+                seen.update(keys)
+                fresh.append({
+                    **row, "id": str(uuid.uuid4())[:12], "feed_id": fid,
+                    "feed_name": feed.get("name") or url, "tags": list(feed.get("tags") or []),
+                    "fetched_at": ts,
+                })
+            added += len(fresh)
+            combined = fresh + [it for it in items if it["feed_id"] == fid]
+            kept = combined[:max_per_feed] if max_per_feed else combined
+            items = kept + [it for it in items if it["feed_id"] != fid]
 
-    _write_json_list(feeds_path, feeds)
-    _write_json_list(items_path, items)
+        if fetched or errors:
+            _refresh_counts(feeds, items)
+            if fetched:
+                _write_json_list(items_path, items)
+            _write_json_list(feeds_path, feeds)
 
     return {
-        "fetched_feeds": fetched_count,
-        "failed_feeds": failed_count,
-        "new_items": new_items_count,
+        "fetched_feeds": fetched,
+        "failed_feeds": len(errors),
+        "discarded_feeds": len(selected) - fetched - len(errors),
+        "new_items": added,
         "total_items": len(items),
         "feeds": feeds,
         "errors": errors,
@@ -590,32 +586,29 @@ def register(ctx: PluginContext) -> None:
                 raise
             validated_url = raw_url
 
-        feeds = _read_json_list(feeds_path)
-        if any(str(f.get("url") or "").strip() == validated_url for f in feeds):
-            raise AppError("E-3001", "该订阅源 URL 已存在", status_code=400)
+        with _DATA_LOCK:
+            feeds = _read_json_list(feeds_path)
+            if any(str(f.get("url") or "").strip() == validated_url for f in feeds):
+                raise AppError("E-3001", "该订阅源 URL 已存在", status_code=400)
 
-        parsed = urllib.parse.urlparse(validated_url)
-        name = req.name.strip() or (parsed.hostname or validated_url)
-        feed_entry = {
-            "id": str(uuid.uuid4())[:12],
-            "name": name,
-            "url": validated_url,
-            "tags": _normalize_tags(req.tags),
-            "created_at": now_iso(ctx.settings.tz),
-            "last_fetched_at": None,
-            "last_error": "",
-            "item_count": 0,
-        }
-        feeds.insert(0, feed_entry)
-        _write_json_list(feeds_path, feeds)
+            parsed = urllib.parse.urlparse(validated_url)
+            name = req.name.strip() or (parsed.hostname or validated_url)
+            feed_entry = {
+                "id": str(uuid.uuid4())[:12],
+                "name": name,
+                "url": validated_url,
+                "tags": _normalize_tags(req.tags),
+                "created_at": now_iso(ctx.settings.tz),
+                "last_fetched_at": None,
+                "last_error": "",
+                "item_count": 0,
+            }
+            feeds.insert(0, feed_entry)
+            _write_json_list(feeds_path, feeds)
         return {"code": 0, "message": "订阅源已添加", "data": feed_entry}
 
     @router.patch("/feeds/{feed_id}")
     def update_feed(feed_id: str, req: FeedUpdateRequest):
-        feeds = _read_json_list(feeds_path)
-        target = next((f for f in feeds if f.get("id") == feed_id), None)
-        if not target:
-            raise AppError("E-2001", f"订阅源不存在: {feed_id}", status_code=404)
         if req.url is not None:
             raw_url = req.url.strip()
             try:
@@ -624,56 +617,61 @@ def register(ctx: PluginContext) -> None:
                 if exc.code != "E-5001":
                     raise
                 validated_url = raw_url
-            if any(f.get("id") != feed_id and str(f.get("url") or "").strip() == validated_url for f in feeds):
-                raise AppError("E-3001", "该订阅源 URL 已存在", status_code=400)
-            target["url"] = validated_url
-        old_name = target.get("name")
-        if req.name is not None:
-            parsed = urllib.parse.urlparse(target["url"])
-            target["name"] = req.name.strip() or (parsed.hostname or target["url"])
-        if req.tags is not None:
-            target["tags"] = _normalize_tags(req.tags)
-        _write_json_list(feeds_path, feeds)
-        if target.get("name") != old_name:
-            items = _read_json_list(items_path)
-            changed_items = False
-            for it in items:
-                if it.get("feed_id") == feed_id:
-                    it["feed_name"] = target["name"]
-                    changed_items = True
-            if changed_items:
-                _write_json_list(items_path, items)
+        with _DATA_LOCK:
+            feeds = _read_json_list(feeds_path)
+            target = next((f for f in feeds if f.get("id") == feed_id), None)
+            if not target:
+                raise AppError("E-2001", f"订阅源不存在: {feed_id}", status_code=404)
+            if req.url is not None:
+                if any(f.get("id") != feed_id and str(f.get("url") or "").strip() == validated_url for f in feeds):
+                    raise AppError("E-3001", "该订阅源 URL 已存在", status_code=400)
+                if target["url"] != validated_url:
+                    _PENDING.pop(feed_id, None)
+                    target.update(url=validated_url, last_error="", last_fetched_at=None)
+            old_name = target.get("name")
+            if req.name is not None:
+                parsed = urllib.parse.urlparse(target["url"])
+                target["name"] = req.name.strip() or (parsed.hostname or target["url"])
+            if req.tags is not None:
+                target["tags"] = _normalize_tags(req.tags)
+            if target.get("name") != old_name:
+                items = _read_json_list(items_path)
+                changed_items = False
+                for it in items:
+                    if it.get("feed_id") == feed_id:
+                        it["feed_name"] = target["name"]
+                        changed_items = True
+                if changed_items:
+                    _write_json_list(items_path, items)
+            _write_json_list(feeds_path, feeds)
         return {"code": 0, "message": "订阅源已更新", "data": target}
+
+    def remove_feeds(ids: set[str]) -> int:
+        with _DATA_LOCK:
+            feeds = _read_json_list(feeds_path)
+            kept = [f for f in feeds if f["id"] not in ids]
+            if len(kept) == len(feeds):
+                return 0
+            items = _read_json_list(items_path)
+            for fid in ids:
+                _PENDING.pop(fid, None)
+            _write_json_list(feeds_path, kept)
+            remaining = [it for it in items if it["feed_id"] not in ids]
+            if len(remaining) != len(items):
+                _write_json_list(items_path, remaining)
+            return len(feeds) - len(kept)
 
     @router.post("/feeds/batch")
     def batch_feeds(req: FeedBatchRequest):
-        id_set = {x.strip() for x in req.ids if str(x).strip()}
-        if not id_set:
-            raise AppError("E-3001", "请选择至少一个订阅源", status_code=400)
-        feeds = _read_json_list(feeds_path)
-        kept = [f for f in feeds if f.get("id") not in id_set]
-        deleted = len(feeds) - len(kept)
-        if deleted > 0:
-            _write_json_list(feeds_path, kept)
-            items = _read_json_list(items_path)
-            kept_items = [it for it in items if it.get("feed_id") not in id_set]
-            if len(kept_items) != len(items):
-                _write_json_list(items_path, kept_items)
-        return {"code": 0, "message": "批量操作完成", "data": {"deleted": deleted}}
+        ids = {x.strip() for x in req.ids if x.strip()}
+        if not ids or req.action != "delete":
+            raise AppError("E-3001", "请选择要删除的订阅源并指定删除操作", status_code=400)
+        return {"code": 0, "message": "批量操作完成", "data": {"deleted": remove_feeds(ids)}}
 
     @router.delete("/feeds/{feed_id}")
     def delete_feed(feed_id: str):
-        feeds = _read_json_list(feeds_path)
-        kept = [f for f in feeds if f.get("id") != feed_id]
-        if len(kept) == len(feeds):
+        if not remove_feeds({feed_id}):
             raise AppError("E-2001", f"订阅源不存在: {feed_id}", status_code=404)
-        _write_json_list(feeds_path, kept)
-
-        items = _read_json_list(items_path)
-        kept_items = [it for it in items if it.get("feed_id") != feed_id]
-        if len(kept_items) != len(items):
-            _write_json_list(items_path, kept_items)
-
         return {"code": 0, "message": "订阅源已删除", "data": {"deleted_id": feed_id}}
 
     @router.post("/fetch")
@@ -711,14 +709,20 @@ def register(ctx: PluginContext) -> None:
         id_set = {x.strip() for x in req.ids if str(x).strip()}
         if not id_set:
             raise AppError("E-3001", "请选择至少一篇文章", status_code=400)
-        items = _read_json_list(items_path)
-        if req.action == "delete":
-            kept = [it for it in items if it.get("id") not in id_set]
-            deleted = len(items) - len(kept)
-            if deleted > 0:
-                _write_json_list(items_path, kept)
-            return {"code": 0, "message": f"已移除 {deleted} 篇文章", "data": {"affected": deleted}}
+        with _DATA_LOCK:
+            items = _read_json_list(items_path)
+            if req.action == "delete":
+                kept = [it for it in items if it.get("id") not in id_set]
+                deleted = len(items) - len(kept)
+                if deleted > 0:
+                    feeds = _read_json_list(feeds_path)
+                    _refresh_counts(feeds, kept)
+                    _write_json_list(items_path, kept)
+                    _write_json_list(feeds_path, feeds)
+                return {"code": 0, "message": f"已移除 {deleted} 篇文章", "data": {"affected": deleted}}
 
+        if req.action != "save_knowledge":
+            raise AppError("E-3001", "不支持的文章操作", status_code=400)
         saved_count = 0
         for it in items:
             if it.get("id") not in id_set:
