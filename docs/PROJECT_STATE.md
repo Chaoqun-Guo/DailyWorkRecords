@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 c5d36d9，联合验收 9eaf440，第二轮审计见 [T-065](evidence/T-065.json)。2026-12-29（北京时间）18:30:16 新建加密恢复点并验证清单、密文与 SQLite v1，旧包保留。原仓库与本机 main 从 35b4518 快进至 9eaf440。18:30:44 至 18:30:52 仅重建后端并配套切换直挂插件。容器 6ac3f78154f1，镜像 t067-a321fd07（53609276cd26）。保留 t063-08360abe（695e69b5981e）与 35b4518 配套插件。回退须另行授权并核对回收报告可见性风险。未新建版本标签。
+本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 32c54d0，验收 0c7b22a，见 [T-070](evidence/T-070.json)。2026-12-29（北京时间）23:39:31 新建加密恢复点并验证清单、密文与 SQLite v1，保留旧包。原仓库与本机 main 快进至 0c7b22a，23:40:11 至 23:40:18 仅重建 backend 并配套切换直挂插件。容器 4f71748568c7，镜像 t070-7c152e47（2802554c2ba8）。保留 t067-a321fd07（53609276cd26）与 7e4d4ad 配套插件。回退需另行授权。未迁库或新建版本标签。
 
-首次探针误在表单组件查找项目页按钮。修正探针后，运行约 26、46 秒两次回查通过。321 个文件一致，核对页面脚本响应字节、鉴权、健康、配置、OpenAPI、跟进列表、报告、分享、检索、38 个插件、恢复门控、完整性与加密恢复点。未见异常重启或启动错误，计划与 ZIP 清单摘要不变。现用项目列表为空，项目详情、写入、回收与还原在隔离副本验证。未迁库、初始化或覆盖恢复。已打开页面请刷新。
+上线比对 321 个运行文件，两轮复核健康、鉴权、严格一致性、恢复门控、38 个插件和加密恢复点。今日热点已按新地址读取内置 36氪 预设，保留原停用设置。23:41 回查时未主动刷新现用缓存，仍显示上次错误，下次成功抓取后清除。第二轮审计见 [T-065](evidence/T-065.json)，第三方实测边界见 [T-068](evidence/T-068.json)。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -83,6 +83,6 @@
 |T-067|R-03|BUG|P1|旧页面缺少正文及知识角色校验，记录仅校验日期格式|项目编辑与工作记录|冲突不覆盖、不误解除归属，拒绝无效日期，切换失败保留草稿|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-067.json|兼容未带预期值的旧调用|本项停止，等待新授权|release|
 |T-068|R-09|AUDIT|P1|真实第三方服务联动全面实测|公开源、专用目标及授权|逐项核对远端响应、本地回读、送达和未测边界|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|T-068.json|首测两项失败，复核分见 T-069、T-070，缺专用目标|等待可用视觉密钥和专用目标，模型调用不重放|integration|
 |T-069|R-09|AUDIT|P1|F-112 用户确认未提供对应视觉 API 密钥，首测 404 根因未定|视觉接口协议、合成调用授权|仅一次识别合成校验词，失败明确提示，人工编辑可用|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|plugins/ocr-clipper/backend/entry.py|tests/test_new_plugins_suite.py|NONE|见 T-068，不得盲改地址或转发密钥|待提供匹配的服务配置和另行授权后再验，不重试|integration|
-|T-070|R-09|BUG|P2|F-132 预置 36氪 源多次返回 HTML，无法解析订阅，远端原因 UNKNOWN|可用公开订阅|可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/daily-hotspots/backend/entry.py|tests/test_daily_hotspots.py|T-070.json|见 T-068，现有用户源须保留|本项停止，等待新授权|release|
+|T-070|R-09|BUG|P2|F-132 预置 36氪 源多次返回 HTML，无法解析订阅，远端原因 UNKNOWN|可用公开订阅|可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/daily-hotspots/backend/entry.py|tests/test_daily_hotspots.py|T-070.json|上游内容和可用性可变化，自建源不自动改址|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
