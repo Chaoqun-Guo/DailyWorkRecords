@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 fe103b9，联合验收 783e6e6，见 T-057～T-063。2026-12-29（北京时间）07:38:18 新建加密系统包，验真密文摘要、清单与 SQLite v1，旧包保留。原仓库 main 与本机从 3ce32d3 快进至 783e6e6。07:39:28 至 07:39:35 仅切换后端和配套直挂插件，容器 aeab06be88a9，镜像 t063-08360abe（695e69b5981e）。保留 v2.3.0-faf87efb（99bb43291c4b）及 3ce32d3 配套插件供另行授权回退。未新建公开版本或标签。
+本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 c5d36d9，联合验收 9eaf440，第二轮审计见 [T-065](evidence/T-065.json)。2026-12-29（北京时间）18:30:16 新建加密恢复点并验证清单、密文与 SQLite v1，旧包保留。原仓库与本机 main 从 35b4518 快进至 9eaf440。18:30:44 至 18:30:52 仅重建后端并配套切换直挂插件。容器 6ac3f78154f1，镜像 t067-a321fd07（53609276cd26）。保留 t063-08360abe（695e69b5981e）与 35b4518 配套插件。回退须另行授权并核对回收报告可见性风险。未新建版本标签。
 
-首次及启动后 53、66 秒回查均通过。鉴权、配置、OpenAPI、工作台、项目和复盘列表、38 个已启用插件、静态资源、严格完整性及恢复点正常，320 个文件一致，未见重启或启动错误。07:40:06 一次中间采样未通过恢复与写入门控联合空闲断言，具体字段未知。随后两轮分别确认无冻结、导入事务、维护或在写操作，未人为解锁。备份计划及 ZIP 清单摘要未变。现用项目列表为空，详情、写入、重建和故障恢复只在隔离副本验证。未迁库、初始化或覆盖恢复。已打开页面请刷新。
+首次探针误在表单组件查找项目页按钮。修正探针后，运行约 26、46 秒两次回查通过。321 个文件一致，核对页面脚本响应字节、鉴权、健康、配置、OpenAPI、跟进列表、报告、分享、检索、38 个插件、恢复门控、完整性与加密恢复点。未见异常重启或启动错误，计划与 ZIP 清单摘要不变。现用项目列表为空，项目详情、写入、回收与还原在隔离副本验证。未迁库、初始化或覆盖恢复。已打开页面请刷新。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -77,9 +77,9 @@
 |T-061|R-09|ENHANCEMENT|P1|插件事件与项目上下文|项目与插件联合回归|写入后派发，阻止循环，流水线保留项目|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/plugins/manager.py|tests/test_project_integration.py|T-061.json|进程内通知|本项停止，等待新授权|release|
 |T-062|R-03|FEATURE|P2|完善项目资料、任务、问题与资源入口|项目与插件联合回归|项目内可编辑、查看关联并直达详情|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/projects.js|tests/test_business_loops.py|T-062.json|工具需启用|本项停止，等待新授权|release|
 |T-063|R-03|FEATURE|P2|项目历史、风险、进度与计划|项目与插件联合回归|状态变化可追溯、风险及进度有据可查|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-063.json|限最近 500 条状态变化|本项停止，等待新授权|release|
-|T-064|R-03|FEATURE|P2|补充项目管理，解决多项目跟进和记录入口缺失|现有任务、里程碑、问题、记录|聚合可筛选，结项提示可下钻，项目内新增记录回读|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|T-064.json|提示不自动结项|本项停止，等待新授权|release|
-|T-065|R-08|AUDIT|P1|第二轮深度审计与关联缺陷复核|T-064 与隔离副本|核心六模块、插件、故障恢复和跨项目一致性有证据，关联阻断问题已修复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_business_loops.py|T-065.json|异地验收独立|本项停止，等待新授权|release|
-|T-066|R-06|SECURITY|P0|项目回收后原报告在公开分享与检索仍可读，查询缺回收过滤|报告及分享服务|回收后分享、详情、列表与检索均不可见，还原后有效链接恢复|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/repositories/report_repo.py|tests/test_project_integration.py|T-066.json|不自动吊销|本项停止，等待新授权|release|
-|T-067|R-03|BUG|P1|旧页面缺少正文及知识角色校验，记录仅校验日期格式|项目编辑与工作记录|冲突不覆盖、不误解除归属，拒绝无效日期，切换失败保留草稿|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-067.json|兼容未带预期值的旧调用|本项停止，等待新授权|release|
+|T-064|R-03|FEATURE|P2|补充项目管理，解决多项目跟进和记录入口缺失|现有任务、里程碑、问题、记录|聚合可筛选，结项提示可下钻，项目内新增记录回读|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|T-064.json|提示不自动结项|本项停止，等待新授权|release|
+|T-065|R-08|AUDIT|P1|第二轮深度审计与关联缺陷复核|T-064 与隔离副本|核心六模块、插件、故障恢复和跨项目一致性有证据，关联阻断问题已修复|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_business_loops.py|T-065.json|异地验收独立|本项停止，等待新授权|release|
+|T-066|R-06|SECURITY|P0|项目回收后原报告在公开分享与检索仍可读，查询缺回收过滤|报告及分享服务|回收后分享、详情、列表与检索均不可见，还原后有效链接恢复|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/repositories/report_repo.py|tests/test_project_integration.py|T-066.json|不自动吊销|本项停止，等待新授权|release|
+|T-067|R-03|BUG|P1|旧页面缺少正文及知识角色校验，记录仅校验日期格式|项目编辑与工作记录|冲突不覆盖、不误解除归属，拒绝无效日期，切换失败保留草稿|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-067.json|兼容未带预期值的旧调用|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
