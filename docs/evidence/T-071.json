@@ -1,0 +1,103 @@
+{
+  "task": "T-071",
+  "requirement": "R-09",
+  "criterion": "并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新",
+  "implementation": "plugins/rss-digest/backend/entry.py",
+  "test": "tests/test_subscription_refresh.py",
+  "run": {
+    "task": "T-071",
+    "time": "2026-12-30T07:05:46+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-071"
+    ],
+    "contract": "56cdef6558afd7024bce8bc3e51d0b1478846129a13ff3952f7f8a6cec957bac",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-071",
+    "fingerprint": "dbffdd82b1bd7d0cbed3e6235959679e777b9f0ba8294ad9e258ad302cde493c",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "547 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "750f2ceddb600b651e6b5864609330f513b0a41d",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "2026-12-30 北京时间。R-09 的 F-115 和 F-132，两个插件的 backend/entry.py 和 frontend/index.js。无真实 RSS、OCR 或通知外传，未测试异地灾备。生产仅按日常交付做恢复点与无损回查。",
+  "review": "复查重复拉取、用户改源、清空预设、误传操作、损坏文件和双向时间顺序。热点曾按错误字符串判定失败，空超时会记录为成功。未知异常改用异常类型，已重新验证。既有批量默认操作保留，显式传入未知操作返回 400。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_subscription_refresh.py",
+      "exit": 1,
+      "result": "修改前 8 项失败。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_subscription_refresh.py tests/test_daily_hotspots.py tests/test_phase2_ecosystem_plugins.py tests/test_plugin_crud_batch_filter_upgrades.py",
+      "exit": 0,
+      "result": "首候选 29 通过，0 跳过。"
+    },
+    {
+      "command": "docker run --network none 临时 failure.py 及 pytest -k latest_failure",
+      "exit": 1,
+      "result": "07:01 至 07:02，首候选 f7f68925。先发请求延迟成功，新请求抛出无消息 TimeoutError。热点 failed_sources 为 0，RSS 对照通过。弃用首候选回执。"
+    },
+    {
+      "command": "docker build --pull=false -t dailyworkrecords-backend:t071-c3787bac -f backend/Dockerfile .",
+      "exit": 0,
+      "result": "sha256:32cb720bdca76bd52f999ed3727eba34310c31c2a690ceaa869f9b3ca66af883。镜像中 pip check 及 321 个运行文件摘要比对通过。"
+    },
+    {
+      "command": "docker run --network none python -Bu - 分别输入临时 failure.py 和 scheduler.py",
+      "exit": 0,
+      "result": "07:02 至 07:03，镜像中独立 Uvicorn + 临时目录。两插件旧成功未覆盖新失败，RSS 重试清错和非法操作保护。调度执行器 auto 与手动刷新交叉、清空后再调度和 8 个并发新增均通过。"
+    },
+    {
+      "command": "docker run --network none python -B -m pytest tests/test_daily_hotspots.py tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore tests/test_subscription_refresh.py tests/test_phase2_ecosystem_plugins.py",
+      "exit": 0,
+      "result": "最终 Linux 镜像断网，33 通过。"
+    },
+    {
+      "command": "make doctor, make context, make webdav",
+      "exit": 0,
+      "result": "环境检查、323 必需及 37 排除样例、隔离 rclone 与加密往返通过。"
+    },
+    {
+      "command": ".venv/bin/python -IB 临时 launch.py",
+      "exit": 0,
+      "result": "Chrome for Testing，quality.copy_workspace 和回环 Uvicorn。两页乱序返回、空超时提示和保留缓存、重试清错、停用不变、清空重载、显式恢复 7 预设和 RSS 搜索通过。"
+    },
+    {
+      "command": "docker run --network none python -Bu - 输入临时 persist.py",
+      "exit": 0,
+      "result": "07:06 独立进程，合成 RSS 连拉两次新增 1 再 0，离线简报、批量存知识后删除缓存。重启回读标题、内容、来源、零缓存计数、热点空列表，两次严格一致性通过。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新",
+    "G02": "PASS 在两插件实现按源合并、明确的过期响应计数与界面提示。未使用占位数据。",
+    "G03": "PASS 沿用单 Worker、插件存储及调度，兼容原 URL、预设 ID、批量默认值和缓存格式。",
+    "G04": "PASS 两个页面使用 discarded_feeds、discarded_sources。过期结果不计成功或失败。未知批量操作返回 400。",
+    "G05": "PASS Chrome 发起旧请求，第二次请求先完成，页面显示过期提示及唯一新条目。RSS 搜索回读、热点清空和恢复通过。",
+    "G06": "PASS 实际临时 JSON 保存和回读。刷新页面后 0 源，恢复预设后 7 源。删除 RSS 文章同步更新数量。",
+    "G07": "PASS 损坏或类型错误的列表拒绝覆盖。空超时计失败，旧成功被丢弃，新重试成功清错。",
+    "G08": "PASS 移除、重新添加同 ID 预设、改址、改名、并发删除缓存及新增订阅均有断言。",
+    "G09": "PASS 只用合成数据与回环接口。保留公共地址校验。未知异常仅显示类型，未公开生产内容。",
+    "G10": "PASS 请求标记和短锁覆盖单进程，HTTP 抓取在锁外。真实线程并发、同源调度与手动刷新交叉验证。独立 JSON 原子替换，无跨文件崩溃事务。",
+    "G11": "PASS 547 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 真实调度执行器、插件 SDK、HTTP、前端与文件存储。上游 RSS 为替身。",
+    "G13": "PASS 完整离线回归、Docker 上下文、隔离 WebDAV、加密恢复和迁移测试。",
+    "G14": "PASS 独立轮次检查读改写、调度、误删、界面提示及旧响应。修复故障注入发现的空异常误报并重新验证。",
+    "G15": "PASS F-115、F-132、用户手册、架构、SDK 契约和变更记录已同步。",
+    "G16": "PASS 完整门禁绑定任务与候选。最终隔离构建输入 406 文件 c3787bacbed08cb0338643bb016570e1101032a997661f5dc79ace0d4a974294。",
+    "G17": "PASS 仅本任务代码、测试及手册。起点 8646546 和镜像 t070-7c152e47 配套保留，未混入本机配置。",
+    "G18": "PASS 本次技术验证与用户签收、部署分列。现用环境回查见项目状态。"
+  }
+}

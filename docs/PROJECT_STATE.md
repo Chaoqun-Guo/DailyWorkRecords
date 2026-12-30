@@ -84,6 +84,6 @@
 |T-068|R-09|AUDIT|P1|真实第三方服务联动全面实测|公开源、专用目标及授权|逐项核对远端响应、本地回读、送达和未测边界|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_plugin_sdk_integration.py|T-068.json|首测两项失败，复核分见 T-069、T-070，缺专用目标|等待可用视觉密钥和专用目标，模型调用不重放|integration|
 |T-069|R-09|AUDIT|P1|F-112 用户确认未提供对应视觉 API 密钥，首测 404 根因未定|视觉接口协议、合成调用授权|仅一次识别合成校验词，失败明确提示，人工编辑可用|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|plugins/ocr-clipper/backend/entry.py|tests/test_new_plugins_suite.py|NONE|见 T-068，不得盲改地址或转发密钥|待提供匹配的服务配置和另行授权后再验，不重试|integration|
 |T-070|R-09|BUG|P2|F-132 预置 36氪 源多次返回 HTML，无法解析订阅，远端原因 UNKNOWN|可用公开订阅|可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/daily-hotspots/backend/entry.py|tests/test_daily_hotspots.py|T-070.json|上游内容和可用性可变化，自建源不自动改址|本项停止，等待新授权|release|
-|T-071|R-09|BUG|P1|审查 RSS 与今日热点刷新过程中旧结果覆盖新配置、已移除源恢复和缓存不一致|单进程调度与插件 API|并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|plugins/rss-digest/backend/entry.py|tests/test_subscription_refresh.py|NONE|外部源可用性不在本项|隔离复现并回归|release|
+|T-071|R-09|BUG|P1|审查 RSS 与今日热点刷新过程中旧结果覆盖新配置、已移除源恢复和缓存不一致|单进程调度与插件 API|并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/rss-digest/backend/entry.py|tests/test_subscription_refresh.py|T-071.json|外部源可用性不在本项|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
