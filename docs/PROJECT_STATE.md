@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 750f2ce，验收 3f26111，见 [T-071](evidence/T-071.json)。2026-12-30（北京时间）11:40:15 新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。原仓库与本机 main 快进至 3f26111，11:40:45 至 11:40:53 仅重建 backend 并配套切换直挂插件。容器 b51caa86fe2f，镜像 t071-c3787bac（32cb720bdca7）。回退保留 t070-7c152e47（2802554c2ba8）与 8646546 配套插件，需另行授权。未迁库或新建版本标签。
+本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 1fd5441，验收 c7e091f，见 [T-072](evidence/T-072.json)。2026-12-30（北京时间）17:02:07 新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。原仓库与本机 main 快进至 c7e091f，17:02:24 至 17:02:30 只重建 backend。容器 4a17f7037785，镜像 t072-3f0ca475（87048c60a048）。保留 [T-071](evidence/T-071.json) 镜像 t071-c3787bac（32cb720bdca7）和 17f225b，回退需另行授权。未迁库或新建版本标签。
 
-两轮核对 321 个运行文件、挂载、健康、鉴权、严格一致性、恢复门控、38 个插件、加密恢复点及 RSS 列表与缓存读取。今日热点 36氪 预设沿用 [T-070](evidence/T-070.json) 的有效地址，仍停用并保留历史错误，未主动抓取。乱序、故障、清空与重启仅在隔离副本验证。第二轮审计见 [T-065](evidence/T-065.json)，第三方实测边界见 [T-068](evidence/T-068.json)。
+两轮核对 322 个运行文件、挂载、健康、鉴权、严格一致性、恢复门控、38 个插件、加密恢复点和筛选脚本。Chrome 151 上线前后均使用本机临时会话只读核对任务的项目选项、清空和五视图条目 ID，上线后按项目链接直达通过。跨会话新增、删除和接口故障仅在隔离副本验证。已打开旧页面需刷新一次。第二轮审计见 [T-065](evidence/T-065.json)，第三方实测边界见 [T-068](evidence/T-068.json)。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -85,6 +85,6 @@
 |T-069|R-09|AUDIT|P1|F-112 用户确认未提供对应视觉 API 密钥，首测 404 根因未定|视觉接口协议、合成调用授权|仅一次识别合成校验词，失败明确提示，人工编辑可用|BLOCKED|NOT_REVIEWED|NOT_DEPLOYED|plugins/ocr-clipper/backend/entry.py|tests/test_new_plugins_suite.py|NONE|见 T-068，不得盲改地址或转发密钥|待提供匹配的服务配置和另行授权后再验，不重试|integration|
 |T-070|R-09|BUG|P2|F-132 预置 36氪 源多次返回 HTML，无法解析订阅，远端原因 UNKNOWN|可用公开订阅|可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/daily-hotspots/backend/entry.py|tests/test_daily_hotspots.py|T-070.json|上游内容和可用性可变化，自建源不自动改址|本项停止，等待新授权|release|
 |T-071|R-09|BUG|P1|审查 RSS 与今日热点刷新过程中旧结果覆盖新配置、已移除源恢复和缓存不一致|单进程调度与插件 API|并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/rss-digest/backend/entry.py|tests/test_subscription_refresh.py|T-071.json|外部源可用性不在本项|本项停止，等待新授权|release|
-|T-072|R-03|BUG|P1|任务管理项目过滤器无法过滤，排查其他页面同类问题|项目选项及分页查询|项目可选择，按项目限制结果，切换与清空生效，核对同类页面|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/tasks.js|tests/test_project_filters.py|T-072.json|项目列表读取失败需可恢复|本项停止，等待新授权|release|
+|T-072|R-03|BUG|P1|任务管理项目过滤器无法过滤，排查其他页面同类问题|项目选项及分页查询|项目可选择，按项目限制结果，切换与清空生效，核对同类页面|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/tasks.js|tests/test_project_filters.py|T-072.json|项目列表读取失败需可恢复|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
