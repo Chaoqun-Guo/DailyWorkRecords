@@ -44,7 +44,7 @@ export async function renderProblems(container, { param }) {
         <option value="medium">medium</option>
         <option value="low">low</option>
       </select>
-      <select id="prob-proj-filter" class="select select-sm task-filter-select" aria-label="按所属项目筛选">
+      <select data-project-filter id="prob-proj-filter" class="select select-sm task-filter-select" aria-label="按所属项目筛选">
         <option value="">全部项目</option>
         <option value="__none__">未关联项目</option>
         ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}

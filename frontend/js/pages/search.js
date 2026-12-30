@@ -52,7 +52,7 @@ export async function renderSearch(container, { query }) {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select id="sr-types" class="select" style="width:140px">${typeOptionsHtml}</select>
-        <select id="sr-proj" class="select" style="width:150px">${projOptionsHtml}</select>
+        <select data-project-filter id="sr-proj" class="select" style="width:150px">${projOptionsHtml}</select>
         <select id="sr-tag" class="select" style="width:150px">
           <option value="">全部标签</option>
           ${store.tags.map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("")}
@@ -80,7 +80,7 @@ export async function renderSearch(container, { query }) {
         <div class="rag-scope-bar">
           <label style="font-size:12px;color:var(--color-text-secondary)">检索范围:</label>
           <select id="rag-types" class="select select-sm" style="width:140px">${typeOptionsHtml}</select>
-          <select id="rag-proj" class="select select-sm" style="width:150px">${projOptionsHtml}</select>
+          <select data-project-filter id="rag-proj" class="select select-sm" style="width:150px">${projOptionsHtml}</select>
         </div>
         <div id="rag-messages" class="rag-messages"></div>
         <div class="rag-input-row">

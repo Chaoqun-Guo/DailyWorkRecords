@@ -123,7 +123,7 @@ export async function renderKnowledgeGraph(container, options = {}) {
             <option value="problem">问题追踪</option>
             <option value="project">项目</option>
           </select>
-          <select class="select graph-filter-select" data-g="project" aria-label="按项目筛选">
+          <select class="select graph-filter-select" data-project-filter data-g="project" aria-label="按项目筛选">
             <option value="">全部项目</option>
             ${projectOptions}
           </select>

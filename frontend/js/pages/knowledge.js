@@ -1,3 +1,4 @@
+import { syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { bindRelated } from "../components/related.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
@@ -403,7 +404,7 @@ export async function renderKnowledge(container, { param, query }) {
                   </select>`
                 : ""
             }
-            <select id="ka-filter-proj" class="select select-sm ka-filter-select" aria-label="按项目筛选">
+            <select data-project-filter id="ka-filter-proj" class="select select-sm ka-filter-select" aria-label="按项目筛选">
               <option value="">全部项目</option>
               ${store.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${filterProject === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
             </select>
@@ -447,6 +448,7 @@ export async function renderKnowledge(container, { param, query }) {
       const qEl = body.querySelector("#ka-filter-q");
       const readEl = body.querySelector("#ka-filter-read");
       const projEl = body.querySelector("#ka-filter-proj");
+      syncProjectOptions(projEl, store.projects, filterProject);
       const tagEl = body.querySelector("#ka-filter-tag");
       const sourceEl = body.querySelector("#ka-filter-source");
       const startEl = body.querySelector("#ka-filter-start");

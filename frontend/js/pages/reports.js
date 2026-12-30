@@ -6,6 +6,7 @@ import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
 import { mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
+import { syncProjectOptions } from "../project-filters.js";
 import { store } from "../state.js";
 import { copyToClipboard, currentWeekBounds, debounce, escapeHtml, renderSafeMarkdown, todayISO } from "../utils.js";
 import { openCreateShareModal } from "./share.js";
@@ -56,7 +57,7 @@ export async function renderReports(container, { param } = {}) {
         <option value="draft">draft</option>
         <option value="edited">edited</option>
       </select>
-      <select id="rep-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
+      <select data-project-filter id="rep-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
         <option value="">全部项目</option>
         ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
       </select>
@@ -85,6 +86,10 @@ export async function renderReports(container, { param } = {}) {
   `;
 
   function renderControls() {
+    const projectFilter = container.querySelector("#rep-proj-filter");
+    projectFilter.disabled = activeType !== "project";
+    syncProjectOptions(projectFilter, store.projects, projectFilter.disabled ? "" : filterProject);
+    projectFilter.title = projectFilter.disabled ? "切换到项目总结后可按项目筛选" : "";
     const ctrl = container.querySelector("#rep-controls");
     const today = todayISO();
     if (activeType === "daily") {
@@ -95,7 +100,7 @@ export async function renderReports(container, { param } = {}) {
     } else if (activeType === "monthly") {
       ctrl.innerHTML = `<label>月份:</label><input id="rc-month" type="month" class="input" style="width:160px" value="${today.slice(0, 7)}" />`;
     } else {
-      ctrl.innerHTML = `<label>项目:</label><select id="rc-proj" class="select" style="width:200px">${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select>`;
+      ctrl.innerHTML = `<label>项目:</label><select data-project-filter id="rc-proj" class="select" style="width:200px">${store.projects.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}</select>`;
     }
   }
 
@@ -150,7 +155,7 @@ export async function renderReports(container, { param } = {}) {
       sort: sortBy,
     });
     if (filterStatus) qs.set("status", filterStatus);
-    if (filterProject) qs.set("project_id", filterProject);
+    if (activeType === "project" && filterProject) qs.set("project_id", filterProject);
     if (filterQ.trim()) qs.set("q", filterQ.trim());
     if (filterStartDate) qs.set("start_date", filterStartDate);
     if (filterEndDate) qs.set("end_date", filterEndDate);

@@ -1,3 +1,4 @@
+import { syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { bindRelated } from "../components/related.js";
 import { confirmDialog, openModal } from "../components/modal.js";
@@ -18,7 +19,7 @@ const STATUS_LABELS = {
 export async function renderTasks(container, { param, query } = {}) {
   const view = query?.get("view");
   let currentView = ["today","overdue"].includes(view) ? view : "kanban"; // kanban | list | today | overdue | history
-  let filterProject = "";
+  let filterProject = query?.get("project_id") || "";
   let filterPriority = "";
   let filterStatus = "";
   let filterDueAfter = "";
@@ -59,7 +60,7 @@ export async function renderTasks(container, { param, query } = {}) {
         <option value="P2">P2</option>
         <option value="P3">P3</option>
       </select>
-      <select id="task-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
+      <select data-project-filter id="task-proj-filter" class="select select-sm task-filter-select" aria-label="按项目筛选">
         <option value="">全部项目</option>
         ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
       </select>
@@ -218,6 +219,7 @@ export async function renderTasks(container, { param, query } = {}) {
     });
   }
 
+  syncProjectOptions(container.querySelector("#task-proj-filter"), store.projects, filterProject);
   const statusFilterEl = container.querySelector("#task-status-filter");
   const countEl = container.querySelector("#task-filter-count");
   const resetBtnEl = container.querySelector("#task-filter-reset");
@@ -304,7 +306,7 @@ export async function renderTasks(container, { param, query } = {}) {
       }
 
       if (mySeq !== loadSeq || !body.isConnected) return;
-      if (currentView === "history" || currentView === "list") {
+      if (["kanban", "list", "history"].includes(currentView)) {
         const lastPage = Math.max(1, Math.ceil(total / pageSize));
         if (page > lastPage) {
           page = lastPage;

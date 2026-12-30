@@ -1,3 +1,4 @@
+import { syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
 import { openManualLinkPicker, renderOutgoingLinksHtml } from "../components/manual-link-modal.js";
@@ -164,7 +165,7 @@ export async function renderNotes(container, { param, query }) {
         </div>
         <div class="form-group">
           <label class="form-label">项目筛选</label>
-          <select id="nf-proj" class="select">
+          <select data-project-filter id="nf-proj" class="select">
             <option value="">全部项目</option>
             ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
           </select>
@@ -393,6 +394,7 @@ export async function renderNotes(container, { param, query }) {
       if (groupBarEl) {
         groupBarEl.classList.toggle("hidden", activeTab === "trash");
       }
+      container.querySelector("#nf-proj").disabled = activeTab === "trash";
       if (activeTab === "trash") {
         const res = await api.get(`/records/trash?page=${page}&page_size=${pageSize}`);
         items = res.items;
@@ -1137,7 +1139,8 @@ export async function renderNotes(container, { param, query }) {
     if (!select.value) select.value = "";
     return select.value;
   }
-  filterProject = initialFilter("#nf-proj", query?.get("project_id"));
+  filterProject = query?.get("project_id") || "";
+  syncProjectOptions(container.querySelector("#nf-proj"), store.projects, filterProject);
   filterTag = initialFilter("#nf-tag", query?.get("tag"));
   filterType = initialFilter("#nf-type", query?.get("type"));
   container.querySelector("#nf-proj").onchange = (e) => { filterProject = e.target.value; page = 1; loadList(); };

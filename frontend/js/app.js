@@ -1,3 +1,4 @@
+import { bindProjectFilters, withProjectFilters } from "./project-filters.js";
 import { api, getSyncOverview } from "./api.js";
 import { clearToken, isAuthenticated } from "./auth.js";
 import { closeCommandPalette, isCommandPaletteOpen, openCommandPalette } from "./components/command-palette.js";
@@ -25,13 +26,13 @@ registerRoute("login", renderLogin);
 registerRoute("share", renderShare);
 registerRoute("dashboard", renderDashboard);
 registerRoute("apps", renderApps);
-registerRoute("notes", renderNotes);
-registerRoute("tasks", renderTasks);
+registerRoute("notes", withProjectFilters(renderNotes));
+registerRoute("tasks", withProjectFilters(renderTasks));
 registerRoute("projects", renderProjects);
-registerRoute("problems", renderProblems);
-registerRoute("reports", renderReports);
-registerRoute("knowledge", renderKnowledge);
-registerRoute("search", renderSearch);
+registerRoute("problems", withProjectFilters(renderProblems));
+registerRoute("reports", withProjectFilters(renderReports));
+registerRoute("knowledge", withProjectFilters(renderKnowledge));
+registerRoute("search", withProjectFilters(renderSearch));
 registerRoute("settings", renderSettings);
 
 export function openQuickRecordModal(onCreated) {
@@ -375,6 +376,7 @@ function bindGlobalEvents() {
 
 async function boot() {
   bindGlobalEvents();
+  bindProjectFilters();
   window.addEventListener("hashchange", async () => {
     closeMobileSidebar();
     if (await navigate()) recordRecentPluginByRoute(parseHash().route);

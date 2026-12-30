@@ -131,7 +131,7 @@ record_relations 为历史兼容表，现行关系来自记录外键和 wikilink
 
 每次路由渲染有独立 DOM 子树。导航序号和当前哈希校验排除迟到的保存结果，只有成功到达的路由更新最近使用。路由切换先检查挂载中 Markdown 编辑器的修订号，等待串行保存队列。旧页面的网络请求可能继续执行，隔离渲染不撤销已提交的写请求。
 
-[app.js](../frontend/js/app.js) 注册核心页面，[router.js](../frontend/js/router.js) 将 Hash 分为 route、param 和 URLSearchParams。页面使用 state.js 的共享查询数据。插件加载器合并导航、挂件、实体动作与偏好。Service Worker 的资源缓存不能保证断网写入。登录跳转只负责导航，权限由服务端执行。
+[app.js](../frontend/js/app.js) 注册核心页面，[router.js](../frontend/js/router.js) 将 Hash 分为 route、param 和 URLSearchParams。页面使用 state.js 的共享查询数据。项目列表单独读取，以最后发出的请求为准。标签、任务与问题分别保留最近成功结果。[项目筛选](../frontend/js/project-filters.js)在进入相关页面时读取项目，回到窗口或聚焦筛选器时只更新选项，保留选中 ID。列表由各模块按 project_id 请求，分页由服务端过滤后计算。插件加载器合并导航、挂件、实体动作与偏好。Service Worker 的资源缓存不能保证断网写入。登录跳转只负责导航，权限由服务端执行。
 
 [api.js](../frontend/js/api.js) 在请求路径前添加 `/api/v1`，普通成功体含 code、message、data、request_id，调用者取得 data。分页含 items、total、page、page_size、total_pages。错误分支检查 HTTP 状态、业务码及 detail。下载、公开分享和 MCP 应分别核对各自协议。下表按 `backend/app/routers` 文件名列出职责，参数与返回以对应装饰器和 `backend/app/schemas` 为准。
 
