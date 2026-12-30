@@ -1,0 +1,92 @@
+{
+  "task": "T-072",
+  "requirement": "R-03",
+  "criterion": "项目可选择，按项目限制结果，切换与清空生效，核对同类页面",
+  "implementation": "frontend/js/pages/tasks.js",
+  "test": "tests/test_project_filters.py",
+  "run": {
+    "task": "T-072",
+    "time": "2026-12-30T16:53:40+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-072"
+    ],
+    "contract": "b0e2632354c7d573b53f8c1c183a95b99b49d7889b39130e157c1e76095c9838",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-072",
+    "fingerprint": "4bbd7efc28fcd3188e9be70d3a52b23c15689806cab4d42a9ba3ec8a367d5bd1",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "549 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "1fd5441272ea3a1f22865bdeba604beb121b2af6",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "2026-12-30 北京时间。项目列表按进入页面、窗口切回或控件聚焦刷新。已打开旧版的用户需重新加载一次。真实环境未新增、修改或删除业务内容。未覆盖第三方插件自建的数据源、异地灾备或线上写操作。",
+  "review": "原先四个共享查询共用 Promise.all，任一失败丢失整批结果，跨会话项目也不会更新。检查同类入口后统一独立刷新，保留筛选 ID 和特殊选项，避免误扩大查询范围。补齐看板翻页，报告非项目页和回收站禁用不适用项目筛选。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB 临时 launch.py，旧版 17f225b",
+      "exit": 1,
+      "result": "11:58 Chrome 151，第二会话经 API 创建项目后，打开的任务过滤器及重入页面均缺少该项目，带 project_id 打开也未选中。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_filters.py tests/test_tasks.py tests/test_frontend_smoke.py",
+      "exit": 0,
+      "result": "最终候选 13 通过，0 跳过。含 Node 项目独立加载、乱序、刷新和筛选保持，及任务接口多项目对照。"
+    },
+    {
+      "command": ".venv/bin/python -IB 临时 launch.py，quality.copy_workspace 本机回环演练",
+      "exit": 0,
+      "result": "16:54 Chrome 151，通过六页筛选、关系图谱请求、指定项目链接、空结果、清空、快速切换、分页、503、删除后范围、未关联选项。"
+    },
+    {
+      "command": "make doctor, make trace, make context, make webdav",
+      "exit": 0,
+      "result": "环境和追踪通过。324 个必需文件、37 个排除样例。临时 rclone 测试通过。"
+    },
+    {
+      "command": "docker build --pull=false -t dailyworkrecords-backend:t072-3f0ca475 -f backend/Dockerfile .",
+      "exit": 0,
+      "result": "sha256:87048c60a04898ec3f8952819b070a41216e8375c035cb39424bd2520f2b3b9d。322 个运行文件摘要一致，pip check 通过。"
+    },
+    {
+      "command": "docker run --network none python -B -m pytest tests/test_project_filters.py::test_all_task_views_respect_project tests/test_tasks.py tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "16:54 断网 Linux 11 通过。Node 断言由主机门禁执行。"
+    },
+    {
+      "command": ".venv/bin/python -IB 临时 launch.py，空工作台",
+      "exit": 0,
+      "result": "16:56 仅全部项目时，外部新增首个项目，指针进入后可选并筛出匹配卡片。改名后仍保留 ID 并按纯文本显示。回收站和项目总结标签切换验证通过。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 项目可选择，按项目限制结果，切换与清空生效，核对同类页面",
+    "G02": "PASS 从真实项目接口载入项目名与 ID，列表继续交给各模块的 API 按项目筛选。",
+    "G03": "PASS state.js 独立维护项目响应代次，app.js 只对六个核心路由复用 project-filters.js，未改数据模型和接口。",
+    "G04": "PASS 前端按 ID 传 project_id，与任务活动、今日、逾期和历史查询一致。报告仅项目总结接受项目条件。",
+    "G05": "PASS Chrome 切回窗口、再进页面、选择、清空、快速切换，51 张卡片分两页，切项目后回到第一页。",
+    "G06": "PASS 隔离 API 创建两项目和无项目任务并回读，跨页、空结果、历史均核对实际 ID。无新持久化格式。",
+    "G07": "PASS 注入项目 503 保留原选项并提示，重新聚焦后恢复。未载入 ID 保留范围。模拟任务查询失败不影响其他选项。",
+    "G08": "PASS 对照列表总数、卡片、分页、API 返回。无写入路径或索引改动。",
+    "G09": "PASS 使用 DOM Option 写入名称、保留原 ID，限定登录状态。故障、删除、跨窗口新增只用隔离数据。",
+    "G10": "PASS Node 模拟后发先至，旧项目响应无法覆盖后发结果。脱离 DOM 的页面不继续挂载。",
+    "G11": "PASS 549 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 隔离 Uvicorn + Chrome 真实读取 SQLite 和 Markdown。任务、记录、问题、知识、项目总结、全文搜索和图谱筛选。",
+    "G13": "PASS 完整离线回归、真实镜像 API、旧库迁移和恢复、隔离 WebDAV。",
+    "G14": "PASS 独立复核任务五视图、总数、切页、按项目深链、未关联选项、故障重试、报告与回收站不适用范围。无阻断项。",
+    "G15": "PASS 更新 F-27、用户手册、共享状态架构和变更记录。插件独立全文框未套用核心下拉逻辑。",
+    "G16": "PASS 完整回执含环境、契约和指纹。构建输入 408 文件 3f0ca475bf47701c97fc6b3fbd6bfa956d8b6a34db9bc768701ed6383b01fb53。",
+    "G17": "PASS 仅前端、定向测试和文档，保留 17f225b 和 t071-c3787bac 镜像。",
+    "G18": "PASS 隔离技术验收、用户签收和部署分别记录。现用无损回查见项目状态。"
+  }
+}
