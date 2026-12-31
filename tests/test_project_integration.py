@@ -407,3 +407,28 @@ def test_retro_outputs_follow_live_ownership(api, client):
     assert not api(url)["items"]
     api("projects/" + a, "DELETE")
     assert client.get("/api/v1/" + url).status_code == 404
+
+
+def test_breakdown(api, client):
+    pid = api("projects", "POST", name="WBS")["id"]
+    path = "projects/" + pid
+    a, b, c = [api("tasks", "POST", title=t, project_id=pid)["id"] for t in "ABC"]
+    old = api(path)["plan"]
+    plan = dict(start="2099-02-01", end="2099-02-03", predecessors={b: a}, parents={b: c},
+                durations={a: 2, b: 3, c: 4})
+    current = api(path, "PUT", expected_plan=old, plan=plan)["plan"]
+    schedule = api(path + "/progress")["schedule"]
+    assert schedule["critical"] == [a, b] and schedule["variance"] == 2
+    assert schedule["end"] == "2099-02-05" and schedule["tree"][-1]["depth"] == 1
+    for change in [dict(parents={a: b, b: a}), dict(parents={b:"missing"}),
+                   dict(durations={a:True}), dict(durations={c:0}), dict(durations={"away":1})]:
+        assert client.put("/api/v1/"+path, json=dict(expected_plan=current, plan={**plan, **change})).status_code == 422
+    assert api(path)["plan"] == current
+    assert client.put("/api/v1/"+path, json=dict(expected_plan=old, plan=plan)).status_code == 409
+    api(path, "PUT", plan=dict(predecessors={b:a}))
+    assert api(path)["plan"]["durations"] == plan["durations"]
+    api("tasks/"+a+"/status", "PATCH", status="done")
+    assert api(path+"/progress")["schedule"]["critical"] == [c]
+    api("tasks/"+a, "PUT", project_id=None)
+    data = api(path+"/progress")["schedule"]
+    assert data["incomplete"] == [b] and data["days"] is None and a not in str(data)

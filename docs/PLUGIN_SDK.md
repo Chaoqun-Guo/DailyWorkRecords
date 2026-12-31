@@ -307,3 +307,7 @@ GET /projects/{id}/progress 返回项目当前计划摘要、tasks、problems、
 PUT /projects/{id} 编辑主页时同时传 content 和上次回读的 expected_content。资料编辑对应 expected_name、expected_description、expected_plan。DELETE /projects/{id}/knowledge-links/{article_id}?expected_role=reference 只解除独立引用，owner 只解除主归属。旧客户端省略预期字段仍可调用，但没有相应冲突检测。遇 409 保留草稿并重新读取，禁止直接移除预期字段重试。工作记录创建和更新传入不存在的日历日期返回 422。
 
 GET /shares 的 suspended 表示目标暂不可用且链接尚未吊销或过期。此时 is_active 为 false。项目复盘深链的 project_id 失效时等待重选，不自动替换。
+
+### 项目工作分解与关键路径
+
+PUT /projects/{id} 修改 plan.parents（子任务 ID 到上级 ID）或 plan.durations（任务 ID 到整数自然日）须传上次读取的 expected_plan。旧客户端省略这两个字段保留原值，传空对象清空。冲突 409，越界、跨项目或成环 422。GET /projects/{id}/progress 的 schedule 返回 tree、critical、incomplete、days、start、end 和 variance。正偏差表示晚于目标。

@@ -88,5 +88,11 @@
 |T-072|R-03|BUG|P1|任务管理项目过滤器无法过滤，排查其他页面同类问题|项目选项及分页查询|项目可选择，按项目限制结果，切换与清空生效，核对同类页面|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/tasks.js|tests/test_project_filters.py|T-072.json|项目列表读取失败需可恢复|本项停止，等待新授权|release|
 |T-073|R-03|BUG|P1|按审计顺序整改跨项目误操作、选项过期和复盘漏计|项目上下文与关联完整性|切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/project-filters.js|tests/test_project_integration.py|T-073.json|历史跨项目关联只提示，未归属对象不触发确认|本项停止，等待新授权|release|
 |T-074|R-03|ENHANCEMENT|P1|增强项目依赖预警、记录进展、插件追踪和阶段报告，第三轮集成审计|项目计划与事件总线|预警和建议可解释，记录和插件可追溯，阶段报告与项目口径一致，隔离核验跨项目和异常|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-074.json|瞬时事件不替代历史|本项停止，等待新授权|release|
+|T-075|R-03|ENHANCEMENT|P1|项目工作分解与关键路径|项目计划和前置关系|可编辑层次与工期，识别环和阻塞，显示关键路径和预测|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|NONE|估算非承诺|按序实施和验证|release|
+|T-076|R-02|ENHANCEMENT|P1|工作记录关联推荐|当前项目有效条目|按内容推荐任务问题知识，手动采纳，回读链接|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/components/project-panel.js|tests/test_project_integration.py|NONE|相似度不代表正确性|按序实施和验证|release|
+|T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|PENDING|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|NONE|结果不明禁止重放|按序实施和验证|release|
+|T-078|R-03|ENHANCEMENT|P2|项目驾驶舱|项目进展和变化|可解释健康度、趋势和风险分布，能定位项目|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|NONE|历史窗口有限|按序实施和验证|release|
+|T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/reports.js|tests/test_project_integration.py|NONE|人工复核共享范围|按序实施和验证|release|
+|T-080|R-08|ENHANCEMENT|P2|全局数据治理预览|关联和完整性|检测孤立数据与异常关联，提供无写入处置预览|PENDING|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|NONE|预览不修改数据|按序实施和验证|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

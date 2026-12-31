@@ -233,6 +233,16 @@ class ProjectService:
                     if req.plan.predecessors != old_plan.predecessors:
                         tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page_size=-1)
                         check_dependencies(req.plan.predecessors, tasks)
+                    for field in ("parents", "durations"):
+                        if field not in req.plan.model_fields_set:
+                            setattr(req.plan, field, getattr(old_plan, field))
+                    if req.plan.parents != old_plan.parents or req.plan.durations != old_plan.durations:
+                        if not req.expected_plan:
+                            raise AppError("E-4007", "请先读取项目计划", 409)
+                        tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page_size=-1)
+                        check_dependencies(req.plan.parents, tasks, "上级任务")
+                        if req.plan.durations.keys() - {t["id"] for t in tasks}:
+                            raise AppError("E-3001", "估时任务必须来自本项目", 422)
                     meta["plan"] = req.plan.model_dump()
                 batch.entity(existing["file_path"], {**meta, **self._frontmatter(updated)}, new_body)
                 ProjectRepo.update(conn, project_id, updated)

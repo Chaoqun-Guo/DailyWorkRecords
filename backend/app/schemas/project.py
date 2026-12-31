@@ -14,7 +14,16 @@ class ProjectPlan(BaseModel):
     goal: str = Field(default="", max_length=2000)
     start: str = Field(default="", pattern=r"^(?:\d{4}-\d{2}-\d{2})?$")
     end: str = Field(default="", pattern=r"^(?:\d{4}-\d{2}-\d{2})?$")
+    parents: dict[str, str] = Field(default_factory=dict, max_length=5000, exclude_if=lambda v: not v)
+    durations: dict[str, int] = Field(default_factory=dict, max_length=5000, exclude_if=lambda v: not v)
     predecessors: dict[str, str] = Field(default_factory=dict, max_length=5000)
+
+    @field_validator("durations", mode="before")
+    @classmethod
+    def validate_days(cls, values):
+        if not isinstance(values, dict) or any(type(v) is not int or not 1 <= v <= 3650 for v in values.values()):
+            raise ValueError("预计工期应为 1 至 3650 个自然日")
+        return values
 
     @field_validator("start", "end")
     @classmethod

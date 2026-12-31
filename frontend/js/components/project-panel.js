@@ -192,6 +192,7 @@ function renderPlan(el, project, data, timeline, reload) {
     <section class="card" id="plan-ready"><h3>可推进 · ${ready.length}　等待前置 · ${waiting.size}</h3>
       <p>按优先级、截止日排序，仅供安排。今天及未来六天到期的任务会提示。</p>
       ${rows(ready, "暂无可推进任务，请核对阻塞或结项条件")}</section>
+    <section class="card" id="project-wbs"></section>
     <h3>前置任务</h3><p>仅作计划提醒，不自动修改任务状态。</p>
     ${tasks.length ? `<div class="grid-2">
       <label>任务<select class="select" id="plan-next">${options}</select></label>
@@ -219,6 +220,7 @@ function renderPlan(el, project, data, timeline, reload) {
     ${days.length ? '<label>月份（清空查看全部）<input type="month" class="input" id="plan-month"></label><div id="plan-dates"></div>' : "暂无已排期事项"}`;
   if (days.length) calendar(el, days, today);
   if (!tasks.length) return;
+  renderBreakdown(el.querySelector("#project-wbs"), project, data.schedule, byId, options, reload);
   const next = el.querySelector("#plan-next"), before = el.querySelector("#plan-before");
   next.onchange = () => {
     before.value = plan.predecessors[next.value] || "";
@@ -297,4 +299,55 @@ export async function renderProjectPanel(el, tab, project, tasks, records, timel
   } catch (error) {
     el.textContent = error.message || "读取项目数据失败，请重试";
   }
+}
+
+function renderBreakdown(box, project, schedule, tasks, options, reload) {
+  const { tree, start, end, variance, incomplete, days } = schedule;
+  const critical = new Set(schedule.critical), unknown = new Set(incomplete);
+  const plan = project.plan;
+  const names = id => link("tasks", id, tasks.get(id).title);
+  const lines = tree.map(item => {
+    const parent = item.parent ? " · 上级 " + names(item.parent) : "";
+    const mark = critical.has(item.id) ? " · 关键" : unknown.has(item.id) ? " · 待核对" : "";
+    return `<div style="margin-left:${Math.min(item.depth,10)*16}px">${item.depth ? "↳ " : ""}${names(item.id)}${parent}
+      · ${item.days ? item.days+" 天" : "未估时"}${mark}
+      <button class="btn btn-sm" data-estimate="${esc(item.id)}">调整</button></div>`;
+  });
+  const paths = schedule.critical.map(id => {
+    const prev = tasks.get(id).predecessor;
+    return (critical.has(prev) ? names(prev) + " → " : "") + names(id);
+  });
+  box.innerHTML = `<h3>工作分解与关键路径</h3>
+    <p>每个任务只估自身剩余自然日。上级表示分组，排期按前置关系计算，可并行。</p>
+    ${incomplete.length ? `<p>有 ${incomplete.length} 项缺少估时或依赖不可用，暂不预测。</p>` :
+      days ? `<strong>${esc(start)} 起 · 预计 ${days} 天 · ${esc(end || "日期超出范围")}</strong>
+        ${variance == null ? "" : variance === 0 ? "与目标日一致" : (variance > 0 ? "晚 " : "早 ")+Math.abs(variance)+" 天"}
+        <p>关键路径（含并列） · ${paths.join("　")}</p>` : "<p>暂无待排任务</p>"}
+    ${lines.join("") || "请先创建任务"}`;
+  for (const button of box.querySelectorAll("[data-estimate]")) button.onclick = () => {
+    const id = button.dataset.estimate;
+    const stale = Object.keys(plan.parents || {}).length !== tree.filter(r => r.parent).length ||
+      Object.keys(plan.durations || {}).length !== tree.filter(r => r.days).length;
+    form("调整工作分解 · " + tasks.get(id).title,
+      `<label>上级任务<select id="wbs-parent" class="select"><option value="">顶层</option>${options}</select></label>
+      <label>预计剩余自然日<input class="input" type="number" min="1" max="3650" id="wbs-days" placeholder="留空清除估时"></label>
+      ${stale ? '<label><input type="checkbox" id="wbs-clear"> 同时清除已移出或删除任务的层次与估时</label>' : ""}`,
+      async value => {
+        const parents = {}, durations = {};
+        for (const row of tree) {
+          if (row.parent) parents[row.id] = row.parent;
+          if (row.days) durations[row.id] = row.days;
+        }
+        if (stale && !document.querySelector("#wbs-clear").checked) throw new Error("请先确认清理失效项");
+        if (document.querySelector("#wbs-days").validity.badInput) throw new Error("请输入有效的自然日数");
+        const parent = value("wbs-parent"), estimate = value("wbs-days");
+        if (parent) parents[id] = parent; else delete parents[id];
+        if (estimate) durations[id] = Number(estimate); else delete durations[id];
+        await api.put("/projects/"+project.id, {expected_plan:plan, plan:{...plan, parents, durations}});
+      }, reload);
+    const select = document.querySelector("#wbs-parent");
+    select.value = plan.parents?.[id] || "";
+    for (const item of select.options) item.disabled = item.value === id;
+    document.querySelector("#wbs-days").value = plan.durations?.[id] || "";
+  };
 }

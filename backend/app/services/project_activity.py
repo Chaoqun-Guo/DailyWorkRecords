@@ -20,14 +20,14 @@ def changed(conn, kind, old, new):
                  ("project.activity:" + pid, json.dumps(items[:500]), new["updated_at"]))
 
 
-def check_dependencies(edges, tasks):
+def check_dependencies(edges, tasks, label="前置任务"):
     current = {t["id"] for t in tasks}
     visited = set()
     for key in edges:
         path = set()
         while key not in visited:
             if key not in current or key in path:
-                raise AppError("E-3001", "前置任务必须来自本项目且不能形成环", status_code=422)
+                raise AppError("E-3001", f"{label}必须来自本项目且不能形成环", status_code=422)
             path.add(key)
             if key not in edges:
                 break
@@ -148,7 +148,8 @@ def progress(conn, project, md, today, tasks, records, problems):
         return dict(id=item["id"], title=item["title"], status=item["status"],
                     changes=history[kind, item["id"]], records=links[kind, item["id"]])
 
-    return dict(as_of=today, plan=plan.model_dump(exclude={"predecessors"}), recent_records=recent, record_count=len(records),
+    return dict(as_of=today, plan=plan.model_dump(include={"goal", "start", "end"}),
+                schedule=schedule(plan, by_id, day), recent_records=recent, record_count=len(records),
                 milestones=[{key: m[key] for key in ("id", "title", "target_date")} for m in milestones],
                 alerts=alerts, ready=ready, waiting=waiting,
                 tasks=[dict(**entry("task", t), priority=t["priority"], due=t["due_date"],
@@ -158,3 +159,56 @@ def progress(conn, project, md, today, tasks, records, problems):
                 problems=[dict(**entry("problem", p), severity=p["severity"]) for p in problems],
                 milestones_done=sum(m["status"] == "completed" for m in milestones),
                 milestones_total=len(milestones))
+
+
+def schedule(plan, tasks, today):
+    """WBS is independent of precedence. Each active task carries only its own remaining effort."""
+    from collections import defaultdict, deque
+    from datetime import date, timedelta
+
+    children = defaultdict(list)
+    parents = {k: v for k, v in plan.parents.items() if k in tasks and v in tasks}
+    for key in sorted(tasks, key=lambda k: (tasks[k]["title"], k)):
+        children[parents.get(key)].append(key)
+    tree = []
+    queue = [(k, 0) for k in reversed(children[None])]
+    while queue:
+        key, depth = queue.pop()
+        tree.append(dict(id=key, depth=depth, parent=parents.get(key), days=plan.durations.get(key)))
+        queue.extend((k, depth + 1) for k in reversed(children[key]))
+    if len(tree) != len(tasks):
+        raise AppError("E-4007", "工作分解存在循环，请核对项目计划", 409)
+
+    active = {k for k, t in tasks.items() if t["status"] in ("todo", "doing")}
+    start = max(today, date.fromisoformat(plan.start)) if plan.start else today
+    successors = defaultdict(list)
+    roots = deque()
+    for key in sorted(active):
+        prev = plan.predecessors.get(key)
+        if prev in active:
+            successors[prev].append(key)
+        elif not prev or tasks.get(prev, {}).get("status") == "done":
+            roots.append(key)
+    finish = {}
+    while roots:
+        key = roots.popleft()
+        prev = plan.predecessors.get(key)
+        if key not in plan.durations:
+            continue
+        finish[key] = finish.get(prev, 0) + plan.durations[key]
+        roots.extend(successors[key])
+    incomplete = sorted(active - finish.keys())
+    span = max(finish.values(), default=0)
+    critical = set()
+    if not incomplete:
+        for key in finish:
+            if finish[key] == span:
+                while key in active and key not in critical:
+                    critical.add(key)
+                    key = plan.predecessors.get(key)
+    end = None
+    if not incomplete and span and span - 1 <= (date.max - start).days:
+        end = start + timedelta(days=span - 1)
+    return dict(tree=tree, start=str(start), incomplete=incomplete, critical=[k for k in finish if k in critical],
+                days=None if incomplete else span, end=str(end) if end else None,
+                variance=(end - date.fromisoformat(plan.end)).days if end and plan.end else None)

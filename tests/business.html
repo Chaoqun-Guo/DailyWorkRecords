@@ -565,6 +565,13 @@ try {
     check(main.textContent.includes("Verify reload"), "missing goal");
     check($("#project-gantt .gantt-span") && $("#plan-ready") && $("#progress-evidence"), "progress missing");
     check($("#plan-dates").textContent.includes("2025-06-01") && main.textContent.includes("任务已逾期"), "missing due date");
+    const estimate = $("#project-wbs [data-estimate]");
+    const estimateId = estimate.dataset.estimate;
+    estimate.click();
+    $("#wbs-days").value = "3";
+    await $("#project-submit").onclick();
+    await until(() => $("#project-wbs")?.textContent.includes("3 天"), "estimate reload");
+    check((await api.get("/projects/" + p.id)).plan.durations[estimateId] === 3, "estimate persisted");
     $("#plan-before").selectedIndex = 2;
     await $("#plan-save").onclick();
     await until(() => main.textContent.includes("等待 "), "missing dependency");
