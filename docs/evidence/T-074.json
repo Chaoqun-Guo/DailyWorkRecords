@@ -1,0 +1,124 @@
+{
+  "task": "T-074",
+  "requirement": "R-03",
+  "criterion": "预警和建议可解释，记录和插件可追溯，阶段报告与项目口径一致，隔离核验跨项目和异常",
+  "implementation": "backend/app/services/project_activity.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-074",
+    "time": "2026-12-31T22:58:56+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-074"
+    ],
+    "contract": "23a0829e7ec678242af19de5008680afccae6406c7af76edddf908eb5660a772",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-074",
+    "fingerprint": "0db28a4c7364aa9e0d1fe9e4b14024d670ae28f68786aef0aa7dcbc6955dc86f",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "554 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "5fc34711f8a6d5142e80fa8c4a9f7c860ebfed28",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md",
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "第三轮审计覆盖项目链路及隔离回归。离线排除的 11 项另跑于一次性容器，共用隔离回环，临时库和 rclone，未启动生产同步进程。模型协议为本地模拟。真实模型、第三方、异地灾备、生产写入、全部历史数据不在本次验收内。事件窗口全局 60 条，项目状态轨迹各 500 次。",
+  "review": "独立审查从生成报告和项目资源反查来源、失效依赖确认、当前归属、事件字段白名单、写锁与并发版本保护。保留历史里程碑、报告和跨项目关系。订阅失败隔离，局部联动不作为持久任务队列。 首轮通过后手册变化使旧指纹失效。重新运行时 553 项通过，知识版本预览偶发失败。原用例按位置选择文章、只查固定前缀，同页可能有问题衍生文章。改为第二页匹配创建 ID，精确校验原题和正文。最终副本 7b24886c5390fcf54243fcb79c17c7b00eeea729a9c633caf4472032db023c76 与构建副本 408 项对比，仅 tests/business.html 改动。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py tests/test_business_loops.py tests/test_reports.py tests/test_plugin_sdk_integration.py",
+      "exit": 0,
+      "result": "36 passed，含浏览器业务链。早期失败分别涉及里程碑同名误判、无标题记录难识别、失效前置标识残留。改用独立标题与 ID 联合断言、在页面按 ID 补已有摘要、过滤进展接口原始边。"
+    },
+    {
+      "command": "make trace",
+      "exit": 0,
+      "result": "9 个需求组、74 项任务"
+    },
+    {
+      "command": "make context",
+      "exit": 0,
+      "result": "324 required, 37 excluded"
+    },
+    {
+      "command": "make webdav",
+      "exit": 0,
+      "result": "本机回环预览、重复合并、锁竞争、冲突、加密传输、损坏拒绝、隔离恢复和 FTS"
+    },
+    {
+      "command": "docker build --pull=false -t dailyworkrecords-backend:t074-a0590171 -f backend/Dockerfile .",
+      "exit": 0,
+      "result": "白名单副本 a05901710d1a34e17a49ecfef46ef2e3f149c4f27b2739abbc7d9259b33c800e，sha256:e4312cdccd5e9384e2dee73e0cffae564469348edc7002d52cf3d71e2f7d9e11，322 个运行文件摘要一致"
+    },
+    {
+      "command": "python -m pip check",
+      "exit": 0,
+      "result": "Linux Python 3.11，依赖通过"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无网络、只读镜像、临时目录，25 passed"
+    },
+    {
+      "command": ".venv/bin/python -IB <临时隔离目录>/launch.py",
+      "exit": 0,
+      "result": "2026-12-31 22:49 北京时间，临时 Uvicorn、Chrome 151。两项目切换，触发记录流水线和复盘写入，注入失败订阅。来源、生成项、失败插件和成果仅本项目可见。不泄漏异常详情。匿名请求两个接口均拒绝。"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_system_e2e_live.py --dwr-live-config=/tmp/isolated.env --dwr-live-writes",
+      "exit": 1,
+      "result": "未设置模型时 9 通过，业务全流程和网页剪藏共 2 项要求在线，因未配置正常降级而断言失败，真模型未复测。"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_system_e2e_live.py --dwr-live-config=/tmp/isolated.env --dwr-live-writes",
+      "exit": 0,
+      "result": "新建隔离栈，接入本地模型 HTTP 替身，四次合成请求，11 passed。仅验证接口和下游流程，不代表真实模型或同步守护进程通过。"
+    },
+    {
+      "command": "python -Bu - < <临时目录>/restart.py",
+      "exit": 0,
+      "result": "Linux 候选镜像无网络无挂载，在临时目录重启 Uvicorn。进展、双关联、历史、报告正文、插件复盘成果一致，事件清空，重启前后严格检查 OK。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "新快照断言下连续三次通过"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-074",
+      "exit": 0,
+      "result": "554 passed, 0 skipped, system/e2e live NOT_RUN。11 项系统测试见独立记录。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 预警和建议可解释，记录和插件可追溯，阶段报告与项目口径一致，隔离核验跨项目和异常",
+    "G02": "PASS 实际查询、关联、跳转和报告保存回读均有断言",
+    "G03": "PASS 沿用项目计划、插件事件和报告版本，无新库表",
+    "G04": "PASS 进展及复盘成果接口与项目面板按主归属对照",
+    "G05": "PASS tests/business.html 从项目建双关联记录，重读进展并生成报告，核对资源",
+    "G06": "PASS 23 条记录全部列出，28 项来源，切换、迁移及加密恢复回读",
+    "G07": "PASS 前置失效、目标迁出、项目删除、订阅失败、跨项目和未登录验证",
+    "G08": "PASS 任务迁出隐藏前置标识，里程碑独立，复盘删除和改名重查",
+    "G09": "PASS 隔离合成数据，项目范围、无正文、故障脱敏与鉴权检查",
+    "G10": "PASS 锁范围核查，写锁下读取 SQLite 事务和 README，沿用原计划冲突检查与报告写入保护",
+    "G11": "PASS release 554 项通过，无跳过，排除项见边界",
+    "G12": "PASS 真实隔离 SQLite、Markdown、流水线、复盘、报告和浏览器联动",
+    "G13": "PASS 原项目、任务视图、插件、报告及备份回归",
+    "G14": "PASS 独立逆向审查后定向和整套复验，无遗留阻断项",
+    "G15": "PASS 需求、用户、架构、插件 SDK 和变更记录已按实际行为修订",
+    "G16": "PASS F-191、实现提交、环境、回执与候选镜像可追溯",
+    "G17": "PASS 仅 16 个已核文件，父提交 d1747b4 保留，未含配置和业务数据",
+    "G18": "PASS 本记录为候选验收，生产另记状态，用户未评审"
+  },
+  "documentationBase": "d1747b4c7dad1aed36d01cae0d4ba2524d54e4e2"
+}
