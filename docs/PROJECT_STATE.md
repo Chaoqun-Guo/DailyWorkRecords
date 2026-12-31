@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版。最新验收 2dafe8a，见 [T-075](evidence/T-075.json)。2027-01-01T05:57:36+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 a108ebd7e69a，镜像 dailyworkrecords-backend:t075-bca81ec3（57b00fe6a6ab）。回退保留 d8e4102 配套插件与 dailyworkrecords-backend:t074-a0590171，回退需另行授权。未迁库或创建标签。
+本机运行 v2.3.0 后续开发版。最新验收 f87f08a，见 [T-076](evidence/T-076.json)。2027-01-01T06:00:36+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 a2cbf8e95e81，镜像 dailyworkrecords-backend:t076-d39215da（cf9b68c6b447）。回退保留 2d98bf3 配套插件与 dailyworkrecords-backend:t075-bca81ec3，回退需另行授权。未迁库或创建标签。
 
-已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。工作分解与任务集合一致，无估时不预测。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
+已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。核对既有记录推荐查询及任务树，仅查看候选，未执行采纳。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -89,7 +89,7 @@
 |T-073|R-03|BUG|P1|按审计顺序整改跨项目误操作、选项过期和复盘漏计|项目上下文与关联完整性|切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/project-filters.js|tests/test_project_integration.py|T-073.json|历史跨项目关联只提示，未归属对象不触发确认|本项停止，等待新授权|release|
 |T-074|R-03|ENHANCEMENT|P1|增强项目依赖预警、记录进展、插件追踪和阶段报告，第三轮集成审计|项目计划与事件总线|预警和建议可解释，记录和插件可追溯，阶段报告与项目口径一致，隔离核验跨项目和异常|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-074.json|瞬时事件不替代历史|本项停止，等待新授权|release|
 |T-075|R-03|ENHANCEMENT|P1|项目工作分解与关键路径|项目计划和前置关系|可编辑层次与工期，识别环和阻塞，显示关键路径和预测|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-075.json|估算非承诺|本项停止，等待新授权|release|
-|T-076|R-02|ENHANCEMENT|P1|工作记录关联推荐|当前项目有效条目|按内容推荐任务问题知识，手动采纳，回读链接|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_matches.py|tests/test_project_integration.py|T-076.json|相似度不代表正确性|本项停止，等待新授权|release|
+|T-076|R-02|ENHANCEMENT|P1|工作记录关联推荐|当前项目有效条目|按内容推荐任务问题知识，手动采纳，回读链接|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_matches.py|tests/test_project_integration.py|T-076.json|相似度不代表正确性|本项停止，等待新授权|release|
 |T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|PENDING|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|NONE|结果不明禁止重放|按序实施和验证|release|
 |T-078|R-03|ENHANCEMENT|P2|项目驾驶舱|项目进展和变化|可解释健康度、趋势和风险分布，能定位项目|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|NONE|历史窗口有限|按序实施和验证|release|
 |T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/reports.js|tests/test_project_integration.py|NONE|人工复核共享范围|按序实施和验证|release|
