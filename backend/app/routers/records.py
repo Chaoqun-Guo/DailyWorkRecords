@@ -13,12 +13,14 @@ from app.plugins.sdk import emit_app_event
 from app.schemas.common import ok_response, paginated_data
 from app.schemas.knowledge import ManualLinkCreate
 from app.schemas.record import (
+    SuggestedLink,
     RecordBatchRequest,
     RecordClassifyRequest,
     RecordConvertRequest,
     RecordCreate,
     RecordUpdate,
 )
+from app.services import record_matches
 from app.services.record_service import RecordService
 
 router = APIRouter(prefix="/api/v1/records", tags=["Records"], dependencies=[Depends(require_auth)])
@@ -218,3 +220,15 @@ def rollback_record_version(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     return ok_response(_svc(request, db).rollback_version(record_id, version_number))
+
+
+@router.get("/{record_id}/suggestions")
+def suggest_links(record_id: str, request: Request, db: Database = Depends(get_db)):
+    return ok_response(record_matches.suggestions(_svc(request, db), record_id))
+
+
+@router.post("/{record_id}/suggestions")
+def adopt_link(record_id: str, body: SuggestedLink, request: Request, db: Database = Depends(get_db)):
+    updated = record_matches.adopt(_svc(request, db), record_id, body)
+    entity_events.record_updated(request, updated)
+    return ok_response(updated)

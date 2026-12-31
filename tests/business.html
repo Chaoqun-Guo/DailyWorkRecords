@@ -169,6 +169,14 @@ try {
   check($("#nf-proj").value === project_id && $('[data-rec-id="' + a.id + '"]') &&
         !$('[data-rec-id="' + b.id + '"]'), "filtered records");
   check($("#note-quick-proj").value === project_id, "quick record scope");
+  step = "suggestions";
+  const matchTask = await api.post("/tasks",{title:"MatchProbe", project_id});
+  const matchRec = await api.post("/records",{content:"MatchProbe", project_id});
+  await refreshLookups();
+  await renderNotes(main, {param:matchRec.id, query:new URLSearchParams()});
+  await $("#det-suggest").onclick();
+  await $('[data-adopt="task"]').onclick();
+  check($("#det-task").value === matchTask.id && (await api.get("/records/"+matchRec.id)).task_id === matchTask.id, "match readback");
   step = "records";
   await renderNotes(main, {param:a.id, query:new URLSearchParams()});
   const input = $("#det-editor-mount textarea");

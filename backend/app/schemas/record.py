@@ -70,3 +70,10 @@ class RecordBatchRequest(BaseModel):
     ids: list[str] = Field(..., min_length=1)
     action: Literal["assign_project", "add_tags", "organize", "delete", "restore"]
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class SuggestedLink(BaseModel):
+    kind: Literal["knowledge", "task", "problem"]
+    id: str
+    revision: str
+    title: str

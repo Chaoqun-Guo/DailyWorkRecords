@@ -432,3 +432,33 @@ def test_breakdown(api, client):
     api("tasks/"+a, "PUT", project_id=None)
     data = api(path+"/progress")["schedule"]
     assert data["incomplete"] == [b] and data["days"] is None and a not in str(data)
+
+
+def test_record_matches(api, client):
+    a, b = [api("projects","POST", name=n)["id"] for n in ("Here","Away")]
+    def item(path, project):
+        return api(path, "POST", title="校准 Orbit", project_id=project,
+                   **({"content":"Private"} if path.startswith("knowledge") else {}))["id"]
+    for path in ("tasks","problems","knowledge/articles"):
+        item(path,b)
+    keys = {kind:item(path,a) for kind,path in (("knowledge","knowledge/articles"),("task","tasks"),("problem","problems"))}
+    rid = api("records","POST",project_id=a,content="Orbit 校准设备")["id"]
+    url = "records/"+rid
+    path = url+"/suggestions"
+    original = api(path)
+    assert {i["kind"]:i["id"] for i in original["items"]} == keys and "Private" not in str(original)
+    for kind, key in keys.items():
+        current = api(path)
+        body = dict(kind=kind,id=key,title="校准 Orbit",revision=current["revision"])
+        api(path,"POST",**body)
+        assert client.post("/api/v1/"+path,json=body).status_code == 409
+    result = api(url)
+    assert result["task_id"] == keys["task"] and result["problem_id"] == keys["problem"]
+    assert result["outgoing_links"][0]["target_id"] == keys["knowledge"]
+    assert api(path)["items"] == []
+    second = api("records","POST",project_id=a,content="Orbit")["id"]
+    path = "records/"+second+"/suggestions"
+    stale = api(path)
+    api("tasks/"+keys["task"],"PUT",project_id=b,confirm_cross_project=True)
+    assert client.post("/api/v1/"+path,json=dict(kind="task",id=keys["task"],title="校准 Orbit",revision=stale["revision"])).status_code == 409
+    assert not api("records/"+second)["task_id"]

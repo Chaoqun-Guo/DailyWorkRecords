@@ -311,3 +311,7 @@ GET /shares 的 suspended 表示目标暂不可用且链接尚未吊销或过期
 ### 项目工作分解与关键路径
 
 PUT /projects/{id} 修改 plan.parents（子任务 ID 到上级 ID）或 plan.durations（任务 ID 到整数自然日）须传上次读取的 expected_plan。旧客户端省略这两个字段保留原值，传空对象清空。冲突 409，越界、跨项目或成环 422。GET /projects/{id}/progress 的 schedule 返回 tree、critical、incomplete、days、start、end 和 variance。正偏差表示晚于目标。
+
+### 工作记录关联推荐
+
+GET /records/{id}/suggestions 返回 revision 和 items。POST 同路径提交 kind、id、title、revision，返回更新后的记录。目标或记录变化、重复采纳、正文代码块未闭合导致双链无法解析时拒绝写入并返回 409。
