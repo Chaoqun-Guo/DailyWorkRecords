@@ -1,4 +1,4 @@
-import { syncProjectOptions } from "../project-filters.js";
+import { defaultProject, syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { bindRelated } from "../components/related.js";
 import { confirmDialog, openModal } from "../components/modal.js";
@@ -118,7 +118,7 @@ export async function renderTasks(container, { param, query } = {}) {
         <div class="grid-2">
           <div class="form-group">
             <label class="form-label">所属项目</label>
-            <select id="tm-proj" class="select">
+            <select data-project-filter id="tm-proj" class="select">
               <option value="">无</option>
               ${store.projects.map((p) => `<option value="${p.id}" ${existing?.project_id === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
             </select>
@@ -147,6 +147,7 @@ export async function renderTasks(container, { param, query } = {}) {
         <button class="btn btn-primary" id="tm-save">保存</button>
       `,
       onMount: (box, close) => {
+        if (!existing) defaultProject(box.querySelector("#tm-proj"), filterProject);
         if (existing) {
           const project = box.querySelector("#tm-proj");
           if (existing.project_id && !project.value) {

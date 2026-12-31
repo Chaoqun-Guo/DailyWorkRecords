@@ -208,18 +208,7 @@ def _fetch_project_bundle(ctx: PluginContext, project_id: str) -> dict[str, Any]
             ).fetchall()
         ]
 
-        knowledge = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT id, type, title, reading_status, source_url, created_at, updated_at
-                FROM knowledge_articles
-                WHERE project_id = ? AND is_deleted = 0
-                ORDER BY updated_at DESC
-                """,
-                (project_id,),
-            ).fetchall()
-        ]
+    knowledge = ctx.project_knowledge(project_id)
 
     try:
         max_sec_items = max(0, int(0 if ctx.config.get("max_items_per_section", 0) in (None, "") else ctx.config.get("max_items_per_section", 0)))
@@ -539,7 +528,6 @@ def register(ctx: PluginContext) -> None:
                     (SELECT COUNT(*) FROM records r WHERE r.project_id = p.id AND r.is_deleted = 0) AS records_count,
                     (SELECT COUNT(*) FROM problems pb WHERE pb.project_id = p.id AND pb.is_deleted = 0) AS problems_count,
                     (SELECT COUNT(*) FROM problems pb WHERE pb.project_id = p.id AND pb.is_deleted = 0 AND pb.status = 'resolved') AS problems_resolved_count,
-                    (SELECT COUNT(*) FROM knowledge_articles k WHERE k.project_id = p.id AND k.is_deleted = 0) AS knowledge_count,
                     (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id) AS milestones_count,
                     (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id AND m.status = 'completed') AS milestones_completed_count
                 FROM projects p
@@ -548,9 +536,11 @@ def register(ctx: PluginContext) -> None:
                 """
             ).fetchall()
 
+        counts = ctx.project_knowledge()
         items = []
         for row in rows:
             d = dict(row)
+            d["knowledge_count"] = counts.get(d["id"], 0)
             d["counts"] = {
                 "tasks": d["tasks_count"],
                 "tasks_done": d["tasks_done_count"],

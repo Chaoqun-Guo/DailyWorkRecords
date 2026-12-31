@@ -22,6 +22,7 @@ class _RecordDate(BaseModel):
 
 
 class RecordCreate(_RecordDate):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     title: str = ""
     content: str = ""
     type: RecordType = "note"
@@ -36,6 +37,7 @@ class RecordCreate(_RecordDate):
 
 
 class RecordUpdate(_RecordDate):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     title: str | None = None
     content: str | None = None
     type: RecordType | None = None
@@ -54,6 +56,7 @@ class RecordConvertRequest(BaseModel, extra="forbid", str_strip_whitespace=True)
 
 
 class RecordClassifyRequest(BaseModel):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     title: str | None = None
     type: RecordType = "note"
     project_id: str | None = None
@@ -63,6 +66,7 @@ class RecordClassifyRequest(BaseModel):
 
 
 class RecordBatchRequest(BaseModel):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     ids: list[str] = Field(..., min_length=1)
     action: Literal["assign_project", "add_tags", "organize", "delete", "restore"]
     payload: dict[str, Any] = Field(default_factory=dict)

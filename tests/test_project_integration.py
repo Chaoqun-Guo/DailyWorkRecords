@@ -255,3 +255,66 @@ def test_project_report_delayed_commit(api, client, monkeypatch):
     api("trash/project/" + p["id"] + "/restore", "POST")
     assert api("system/integrity-check?strict=true")["is_consistent"]
     assert api("reports?project_id=" + p["id"])["total"] == 0
+
+
+def test_cross_project_consent_and_history(api, client):
+    a, b = [api("projects", "POST", name=n)["id"] for n in ("One", "Two")]
+    t = api("tasks", "POST", title="Task", project_id=a)["id"]
+    p = api("problems", "POST", title="Problem", project_id=a)["id"]
+    payload = dict(title="record", content="test", project_id=b, task_id=t, problem_id=p)
+
+    def conflict(path, method="POST", **kw):
+        response = client.request(method, "/api/v1/" + path, json=kw)
+        assert response.status_code == 409 and response.json()["code"] == "E-CROSS-PROJECT"
+
+    conflict("records", **payload)
+    assert client.post("/api/v1/records", json={**payload, "confirm_cross_project": "true"}).status_code == 422
+    assert api("records")["total"] == 0
+    r = api("records", "POST", **payload, confirm_cross_project=True)["id"]
+    check = api("system/integrity-check?strict=true")
+    assert check["is_consistent"]
+    assert {(row["record_id"], row["target_id"]) for row in check["cross_project_links"]} == {(r, t), (r, p)}
+    path = "records/" + r
+    assert api(path, "PUT", content="edit")["task_id"] == t
+    api(path, "PUT", project_id=a)
+    conflict(path, "PUT", project_id=b)
+    for url in ("tasks/" + t, "problems/" + p):
+        conflict(url, "PUT", project_id=b)
+        assert api(url)["project_id"] == a
+        api(url, "PUT", project_id=b, confirm_cross_project=True)
+        api(url, "PUT", project_id=a)
+    first = api("records", "POST", title="other", project_id=a)["id"]
+    change = dict(action="assign_project", ids=[first, r], payload={"project_id": b})
+    conflict("records/batch", **change)
+    assert api("records/" + first)["project_id"] == a
+    assert api(path)["project_id"] == a
+    api("records/batch", "POST", **change, confirm_cross_project=True)
+    assert api(path)["project_id"] == b
+    assert client.put("/api/v1/" + path, json={"task_id": "gone", "confirm_cross_project": True}).status_code == 422
+    assert api("system/integrity-check?strict=true")["is_consistent"]
+
+
+def test_retro_membership(api, client):
+    from app.exceptions import AppError
+    from app.plugins.sdk import PluginContext
+    from pathlib import Path
+
+    for permission in ("knowledge:read", "projects:read"):
+        ctx = PluginContext("mock", Path("plugins/mock"), {"permissions": [permission]}, client.app.state.plugin_manager)
+        with pytest.raises(AppError):
+            ctx.project_knowledge()
+    a, b = [api("projects", "POST", name=n)["id"] for n in ("Owner", "Ref")]
+    key = api("knowledge/articles", "POST", title="RefMarker", content="sample", project_id=a)["id"]
+    endpoint = f"projects/{b}/knowledge-links"
+    base = "plugins/project-retro-aggregator/"
+    for _ in range(2):
+        api(endpoint, "POST", article_id=key)
+    def counts():
+        return {row["id"]: row["counts"]["knowledge"] for row in api(base + "projects")["items"]}
+    assert counts() == {a: 1, b: 1}
+    assert [i["id"] for i in api(base + "preview/" + b)["knowledge"]] == [key]
+    assert "RefMarker" in api(base + "generate", "POST", project_id=b, use_ai=False)["markdown"]
+    api(endpoint + "/" + key + "?expected_role=reference", "DELETE")
+    assert counts() == {a: 1, b: 0}
+    assert not api(base + "preview/" + b)["knowledge"]
+    assert api("knowledge/articles/" + key)["project_id"] == a

@@ -30,7 +30,7 @@ from app.schemas.record import (
     RecordUpdate,
 )
 from app.schemas.task import TaskCreate
-from app.services.file_batch import mutation, validate_links
+from app.services.file_batch import check_project_links, mutation, validate_links
 from app.services.inbox_links import conversion_detail
 from app.services.knowledge_service import KnowledgeService
 from app.services.problem_service import ProblemService
@@ -188,6 +188,7 @@ class RecordService:
         attachments = self._attachment_ids(req.attachments, req.content)
         batch.entity(file_path, self._build_frontmatter(row, tags, attachments), req.content)
         validate_links(conn, row)
+        check_project_links(conn, row, None, req.confirm_cross_project)
         RecordRepo.insert(conn, row)
         synced_tags = TagRepo.sync_record_tags(conn, rec_id, tags, ts)
         AttachmentRepo.bind_to_record(conn, attachments, rec_id)
@@ -305,6 +306,7 @@ class RecordService:
                 ts,
             )
         validate_links(conn, updated_row, existing)
+        check_project_links(conn, updated_row, existing, req.confirm_cross_project)
         RecordRepo.update(conn, record_id, updated_row)
         synced_tags = TagRepo.sync_record_tags(conn, record_id, new_tags, ts)
         for removed in set(old_att_ids) - set(new_atts):
@@ -531,7 +533,7 @@ class RecordService:
                 elif req.action == "restore":
                     trash.stage_restore(batch, conn, "record", rid)
                 else:
-                    update = RecordUpdate()
+                    update = RecordUpdate(confirm_cross_project=req.confirm_cross_project)
                     if req.action in ("assign_project", "organize"):
                         update.project_id = project
                     if req.action == "organize":

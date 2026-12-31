@@ -969,6 +969,35 @@ class PluginContext:
         self._require_any_perm({"scheduler:register"}, "scheduler:register")
         self._manager.register_scheduled_job(self.plugin_id, max(30, int(interval_seconds)), fn, name=name)
 
+    def project_knowledge(self, project_id: str | None = None):
+        """Active knowledge by ownership or explicit reference, without raw link access."""
+        from app.repositories.knowledge_repo import project_scope
+
+        self._require_any_perm({"projects:read", "projects:write"}, "projects")
+        self._require_any_perm({"knowledge:read", "knowledge:write"}, "knowledge")
+        with self._raw_db.read_conn() as conn:
+            if project_id is not None:
+                rows = conn.execute(
+                    f"""SELECT id, type, title, reading_status, source_url, created_at, updated_at
+                        FROM knowledge_articles k WHERE k.is_deleted=0 AND {project_scope("k")}
+                        AND EXISTS (SELECT 1 FROM projects WHERE id=? AND is_deleted=0)
+                        ORDER BY updated_at DESC, id""",
+                    (project_id, project_id, project_id),
+                )
+                return [dict(row) for row in rows]
+            rows = conn.execute("""
+                WITH membership(pid, aid) AS (
+                    SELECT project_id, id FROM knowledge_articles WHERE project_id IS NOT NULL
+                    UNION
+                    SELECT source_id, target_id FROM wikilinks
+                    WHERE source_type='project' AND target_type='knowledge'
+                )
+                SELECT pid, COUNT(*) FROM membership
+                JOIN projects p ON p.id=pid AND p.is_deleted=0
+                JOIN knowledge_articles k ON k.id=aid AND k.is_deleted=0 GROUP BY pid
+            """)
+            return {row[0]: row[1] for row in rows}
+
     def commit_retrospective(self, request, entry):
         """Commit one scoped entity and its bounded, plugin-private receipt together."""
         from app.schemas.knowledge import KnowledgeCreate

@@ -58,6 +58,10 @@ sequenceDiagram
 
 [RecordService](../backend/app/services/record_service.py) 生成 UUID，将业务日期与创建时间分开。显式 status 优先，否则按 source 或 type 判断收件箱。标题、归属、时间等元数据与正文一同序列化，正文中的标签、附件引用和双链参与索引。更新时同时核对路径迁移、版本与旧引用释放。
 
+项目筛选值与详情选择分开管理。变更项目时先检查未保存编辑，再清空旧选择，详情请求须核对当前选择或挂载节点。插件路由带项目 ID 时由宿主先验证。复盘使用 PluginContext.project_knowledge，详情走知识项目查询条件，计数按项目与知识 ID 的并集去重，不开放整张 wikilinks 表。
+
+按 D16，FileBatch 写事务在目标存在性校验后检查记录与任务、问题的项目差异，也反查被移项实体的活动工作记录。冲突返回 409，未确认批次整体撤销。确认仅作为本次请求参数，不写入文件头或数据库。严格检查的 cross_project_links 列出有效跨项目关系，无法据此区分历史数据和已确认操作，不计为断链。无库表迁移。
+
 收件箱转化由 RecordService.convert_inbox 在维护门控和同步锁内执行。单个 FileBatch 与 SQLite 写事务检查 inbox 状态、文件 ID、转化标记和归档路径，复用目标服务 stage_create 写实体和索引，移动原记录并更新同一行。原正文与附件绑定保持不变。失败沿用撤销日志。目标的 source_record_id 和原记录的 conversion（type、id）在各自 Markdown 文件头持久化，编辑时保留。来源关系独立于可改派的 task_id、problem_id 和正文双链，不写旧 record_relations 表，无需迁库。详情通过 inbox_links 按 ID 核对非删除行，不可用时保留历史标记。不得手改或丢弃这两个字段，旧版写回目标可能丢失来源。
 
 项目、任务、问题和知识写入、里程碑文本、报告及历史版本沿用文件撤销日志。新关联在 SQLite 写事务内校验，保留未变的历史关联。回收站恢复记录、问题和知识时重算正文双链。任务不属于 wikilinks 表支持的来源类型。知识标题或正文改变会把旧值存到 versions 下，由 record_versions 按 knowledge 关联。

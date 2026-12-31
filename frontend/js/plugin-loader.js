@@ -3,7 +3,7 @@ import { confirmDialog, openModal } from "./components/modal.js";
 import { renderPagination } from "./components/pagination.js";
 import { showToast } from "./components/toast.js";
 import { parseHash, registerRoute, unregisterRoute } from "./router.js";
-import { refreshLookups, store } from "./state.js";
+import { refreshLookups, refreshProjects, store } from "./state.js";
 import { escapeHtml, formatTimeShort, renderSafeMarkdown } from "./utils.js";
 
 const DEFAULT_CATEGORIES = [
@@ -733,7 +733,20 @@ function createPluginUiContext(plugin) {
         categoryIcon: plugin.category_icon || "🧩",
       });
       // The router owns a fresh subtree for every page, including plugin routes.
-      registerRoute(route, (page, params) => opts.render(page, params));
+      registerRoute(route, async (page, params) => {
+        const project = params.query?.get("project_id");
+        // Retro validates against its own live list and provides an explicit reselection UI.
+        if (project && pid !== "project-retro-aggregator") {
+          try {
+            await refreshProjects();
+            if (!store.projects.some(p => p.id === project)) throw new Error();
+          } catch {
+            page.textContent = "无法确认来源项目，请刷新重试或返回项目管理重新选择。";
+            return;
+          }
+        }
+        if (page.isConnected) return opts.render(page, params);
+      });
       if (pluginsBootstrapped) {
         renderSidebarPlugins();
       }

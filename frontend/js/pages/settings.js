@@ -1792,6 +1792,10 @@ export async function renderSettings(container, { query } = {}) {
           <p>磁盘缺失文件：${res.missing_files_in_disk.length}</p>
           <p>未建索引文件：${res.unindexed_files_in_disk.length}</p>
           <p>断链关联：${res.broken_relations.length}</p>
+          <details><summary>跨项目关联（仅提示，含已确认）：${res.cross_project_links?.length || 0}</summary>
+            ${(res.cross_project_links || []).map(link =>
+              `<a href="#/notes/${encodeURIComponent(link.record_id)}">记录 ${escapeHtml(link.record_id)}</a> → ${link.kind === "task" ? "任务" : "问题"} ${escapeHtml(link.target_id)}<br>`).join("")}
+          </details>
           <p>Frontmatter 损坏：${res.corrupted_frontmatter.length}</p>
         `,
       });

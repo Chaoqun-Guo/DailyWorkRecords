@@ -4,7 +4,7 @@
 <script src="/vendor/dompurify.min.js"></script>
 <script type="module">
 import { authMediaUrl, renderSafeMarkdown } from "/js/utils.js";
-import { refreshLookups } from "/js/state.js";
+import { refreshLookups, store } from "/js/state.js";
 import { renderApps } from "/js/pages/apps.js";
 import { openCreateShareModal, renderShare } from "/js/pages/share.js";
 import { api } from "/js/api.js";
@@ -168,6 +168,7 @@ try {
   await renderNotes(main, {query:new URLSearchParams({project_id})});
   check($("#nf-proj").value === project_id && $('[data-rec-id="' + a.id + '"]') &&
         !$('[data-rec-id="' + b.id + '"]'), "filtered records");
+  check($("#note-quick-proj").value === project_id, "quick record scope");
   step = "records";
   await renderNotes(main, {param:a.id, query:new URLSearchParams()});
   const input = $("#det-editor-mount textarea");
@@ -195,6 +196,9 @@ try {
   const bound = await api.get("/records/" + b.id);
   check(bound.content.includes("Unsaved draft") && bound.attachments.length === 1 &&
         draft.isConnected && draft.value.includes("note.txt"), "draft or attachment lost");
+  $("#nf-proj").value = project_id;
+  await $("#nf-proj").onchange({target: $("#nf-proj")});
+  check(!$("#det-del"), "stale record still actionable");
   step = "problems";
   await renderProblems(main, {param:problem.id});
   $("#pd-sol").value = "Unique solution";
@@ -214,6 +218,17 @@ try {
     await $("#pd-related button").onclick();
     check($("#pd-related").textContent.includes("正文引用本条"), "incoming");
   }
+  step = "project scope";
+  check($("#pd-record-project").value === project_id, "problem picker scope");
+  const pf = $("#prob-proj-filter");
+  $("#pd-cause").value = "unsaved";
+  pf.value = "__none__";
+  pf.dispatchEvent(new Event("change"));
+  check(pf.value === "" && $("#pd-cause").value === "unsaved", "lost unsaved problem");
+  $("#pd-cause").value = "";
+  pf.value = "__none__";
+  pf.dispatchEvent(new Event("change"));
+  check(!$("#pd-save") && !$("#pd-del"), "stale problem still actionable");
   step = "knowledge";
   for (let i = 0; i < 22; i++)
     await api.post("/knowledge/articles", {type:"article", title:"Article " + i, content:"Text " + i, project_id});
@@ -288,6 +303,9 @@ try {
   check(main.textContent.includes("LoopTask"), "report integration");
   await $("#rd-sources button").onclick();
   check($("#rd-sources").textContent.includes("LoopTask"), "generated task provenance");
+  $("#rep-proj-filter").value = project_id;
+  await $("#rep-proj-filter").onchange();
+  check(!$("#rd-delete"), "stale report still actionable");
   step = "scoped record search";
   {
     const keyword = "TagSweep";
@@ -295,6 +313,13 @@ try {
       project_id, title:keyword + n, content:keyword, tags:["before"]
     });
     const outside = await api.post("/records", {source:"inbox",content:keyword});
+    await renderProblems(main, {param:problem.id});
+    $("#pd-record-search").value = keyword;
+    await $("#pd-record-search").oninput();
+    check($("#pd-link-rec").options.length === 21, "picker first page");
+    $("#pd-record-pages #pg-next").click();
+    await until(() => $("#pd-link-rec").options.length === 2, "picker last page");
+    check($("#pd-link-rec").options[1].value !== outside.id, "outside record included");
     await renderSearch(main, {query:new URLSearchParams({q:keyword,project_id,types:"record"})});
     const checkboxes = () => [...main.querySelectorAll("[data-sr-record]")];
     check(checkboxes().length === 20 && $("#pg-next"), "search first page");
@@ -562,10 +587,15 @@ try {
     for (const [route, selector] of [["focus-timer","#ft-project-select"],["doc-importer","#di-imp-proj"],
         ["meeting-extractor","#mae-project"],["git-activity-sync","#gas-draft-proj"],["issue-tracker-sync","#its-project"]]) {
       step = "project handoff " + route;
+      store.projects = store.projects.filter(item => item.id !== p.id);
       location.hash = tools.find(hash => hash.startsWith("#/" + route + "?"));
       await navigate();
       await until(() => $(selector)?.value === p.id, "project handoff " + route);
     }
+    step = "invalid project handoff";
+    location.hash = "#/doc-importer?project_id=gone";
+    await navigate();
+    check(!$("#di-imp-proj") && main.textContent.includes("无法确认来源项目"), "unsafe import target");
     location.hash = "#/project-retro-aggregator?project_id=gone";
     await navigate();
     check(!$("#pra-project-select").value && $("#pra-save-btn").disabled, "missing project silently replaced");

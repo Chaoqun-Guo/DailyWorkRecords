@@ -18,6 +18,7 @@ class ProblemCreate(BaseModel):
 
 
 class ProblemUpdate(BaseModel):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     title: str | None = Field(default=None, min_length=1)
     phenomenon: str | None = None
     root_cause: str | None = None

@@ -18,6 +18,11 @@ export function syncProjectOptions(select, projects, value = select.value) {
   if (select.value !== value) select.value = value;
 }
 
+export function defaultProject(select, scope) {
+  const id = scope && scope !== "__none__" ? scope : "";
+  syncProjectOptions(select, store.projects, id);
+}
+
 async function reload() {
   try {
     await refreshProjects();

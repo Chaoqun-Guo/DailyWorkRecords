@@ -1,3 +1,4 @@
+import { defaultProject } from "../project-filters.js";
 import { api } from "../api.js";
 import { bindRelated } from "../components/related.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
@@ -13,6 +14,7 @@ const STATUS_ICON = { open: "🔴", investigating: "🟡", resolved: "🟢" };
 
 export async function renderProblems(container, { param }) {
   let selectedId = param || "";
+  let canLeave = () => true;
   let filterStatus = "";
   let filterSeverity = "";
   let filterProject = "";
@@ -93,7 +95,7 @@ export async function renderProblems(container, { param }) {
           </div>
           <div class="form-group">
             <label class="form-label">所属项目</label>
-            <select id="pm-proj" class="select">
+            <select data-project-filter id="pm-proj" class="select">
               <option value="">无</option>
               ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
             </select>
@@ -106,6 +108,7 @@ export async function renderProblems(container, { param }) {
       `,
       footerHtml: `<button class="btn btn-primary" id="pm-save">保存</button>`,
       onMount: (box, close) => {
+        defaultProject(box.querySelector("#pm-proj"), filterProject);
         box.querySelector("#pm-save").onclick = async () => {
           const title = box.querySelector("#pm-title").value.trim();
           if (!title) return showToast("请填写问题标题", "warning");
@@ -117,10 +120,10 @@ export async function renderProblems(container, { param }) {
           });
           close();
           await refreshLookups();
-          selectedId = created.id;
+          selectedId = !filterProject || filterProject === (created.project_id || "__none__") ? created.id : "";
           showToast("问题已记录", "success");
           await loadList();
-          await loadDetail(created.id);
+          if (selectedId) await loadDetail(created.id);
         };
       },
     });
@@ -178,10 +181,7 @@ export async function renderProblems(container, { param }) {
 
   async function loadDetail(id) {
     const detail = container.querySelector("#prob-detail-panel");
-    const [p, recChoices] = await Promise.all([
-      api.get(`/problems/${id}`),
-      api.get("/records?page_size=50"),
-    ]);
+    const p = await api.get(`/problems/${id}`);
 
     if (!detail.isConnected || selectedId !== id) return;
     detail.innerHTML = `
@@ -216,12 +216,12 @@ export async function renderProblems(container, { param }) {
       <div style="padding-top:10px;border-top:1px solid var(--color-border)">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
           <strong style="font-size:12px">关联工作记录 (${p.related_records?.length || 0})</strong>
-          <select id="pd-link-rec" class="select" style="width:220px">
-            <option value="">选择已有记录关联到此问题…</option>
-            ${recChoices.items.map((r) => `<option value="${r.id}">${escapeHtml(r.title || r.excerpt || r.record_date)}</option>`).join("")}
-          </select>
-          <button class="btn btn-sm" id="pd-link-btn">关联</button>
+          <select data-project-filter id="pd-record-project" class="select" aria-label="可关联记录的项目"><option value="">全部项目</option></select>
+          <input id="pd-record-search" class="input" type="search" placeholder="搜索工作记录" aria-label="搜索工作记录">
+          <select id="pd-link-rec" class="select" aria-label="选择工作记录"></select>
+          <button class="btn btn-sm" id="pd-link-btn" disabled>关联</button>
         </div>
+        <div id="pd-record-pages"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${(p.related_records || []).map((r) => `<a href="#/notes/${r.id}" class="tag-pill" style="color:var(--color-primary)">${escapeHtml(r.title || r.record_date)}</a>`).join("")}
         </div>
@@ -246,6 +246,17 @@ export async function renderProblems(container, { param }) {
     mountEntityActions(detail.querySelector("#pd-plugin-actions"), "problem", p);
 
     bindRelated(detail.querySelector("#pd-related"), "problem", id);
+    canLeave = () => {
+      if (!detail.querySelector("#pd-save")) return true;
+      const fields = {title:"title", phenom:"phenomenon", cause:"root_cause", sol:"solution"};
+      if (detail.querySelector("#pd-save").disabled || Object.entries(fields).some(
+        ([key, field]) => detail.querySelector("#pd-" + key).value !== (p[field] || "")
+      )) {
+        showToast("请先保存当前问题，再切换项目", "warning");
+        return false;
+      }
+      return true;
+    };
     function derive(article) {
       const fields = ["pd-phenom", "pd-cause", "pd-sol"].map(key => detail.querySelector("#" + key).value);
       if (detail.querySelector("#pd-save").disabled || detail.querySelector("#pd-title").value.trim() !== p.title ||
@@ -405,12 +416,52 @@ export async function renderProblems(container, { param }) {
       }
     };
 
-    detail.querySelector("#pd-link-btn").onclick = async () => {
-      const rid = detail.querySelector("#pd-link-rec").value;
-      if (!rid) return;
-      await api.put(`/records/${rid}`, { problem_id: id });
-      showToast("记录已关联到当前问题", "success");
-      loadDetail(id);
+    const scope = detail.querySelector("#pd-record-project");
+    const search = detail.querySelector("#pd-record-search");
+    const choices = detail.querySelector("#pd-link-rec");
+    const pages = detail.querySelector("#pd-record-pages");
+    const link = detail.querySelector("#pd-link-btn");
+    defaultProject(scope, p.project_id);
+    let generation = 0;
+    async function lookup(page = 1) {
+      const ticket = ++generation;
+      const qs = new URLSearchParams({page, page_size: 20, q: search.value.trim()});
+      if (scope.value) qs.set("project_id", scope.value);
+      choices.replaceChildren(new Option("读取中…", ""));
+      pages.replaceChildren();
+      link.disabled = true;
+      try {
+        const result = await api.get("/records?" + qs);
+        if (ticket !== generation || !choices.isConnected) return;
+        choices.replaceChildren(new Option(result.total ? "选择工作记录" : "暂无匹配记录", ""));
+        for (const r of result.items) {
+          const label = [r.project_name || "未关联项目", r.record_date, r.title || r.excerpt].join(" · ");
+          choices.add(new Option(label, r.id));
+        }
+        renderPagination(pages, { page, pageSize: 20, total: result.total, onPageChange: lookup });
+      } catch (err) {
+        if (ticket !== generation || !choices.isConnected) return;
+        choices.replaceChildren(new Option("加载失败，更改条件重试", ""));
+        showToast(err.message, "error");
+      }
+    }
+    scope.onchange = () => lookup();
+    search.oninput = () => lookup();
+    choices.onchange = () => { link.disabled = !choices.value; };
+    lookup();
+    link.onclick = async () => {
+      const rid = choices.value;
+      if (!rid || !canLeave()) return;
+      link.disabled = true;
+      try {
+        await api.put(`/records/${rid}`, { problem_id: id });
+        showToast("记录已关联到当前问题", "success");
+        if (link.isConnected && canLeave()) await loadDetail(id);
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        link.disabled = !choices.value;
+      }
     };
 
     detail.querySelector("#pd-del").onclick = async () => {
@@ -469,7 +520,19 @@ export async function renderProblems(container, { param }) {
     filterSeverity = e.target.value;
     applyProblemFilterChange();
   };
+  function clearSelection() {
+    if (!canLeave()) {
+      projEl.value = filterProject;
+      return false;
+    }
+    selectedId = "";
+    canLeave = () => true;
+    container.querySelector("#prob-detail-panel").innerHTML = emptyState("🎯", "选择当前项目的问题");
+    container.querySelector("#prob-list-panel").replaceChildren();
+    return true;
+  }
   projEl.onchange = (e) => {
+    if (!clearSelection()) return;
     filterProject = e.target.value;
     applyProblemFilterChange();
   };
@@ -486,6 +549,7 @@ export async function renderProblems(container, { param }) {
     applyProblemFilterChange();
   };
   container.querySelector("#prob-filter-reset").onclick = () => {
+    if (!clearSelection()) return;
     filterStatus = "";
     filterSeverity = "";
     filterProject = "";

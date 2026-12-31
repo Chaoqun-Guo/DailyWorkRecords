@@ -4,7 +4,7 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { mountMarkdownEditor } from "../markdown-editor.js";
+import { leaveProject, mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { syncProjectOptions } from "../project-filters.js";
 import { store } from "../state.js";
@@ -14,6 +14,7 @@ import { openCreateShareModal } from "./share.js";
 export async function renderReports(container, { param } = {}) {
   let activeType = "daily"; // daily | weekly | monthly | project
   let currentReport = null;
+  let selection = 0;
   let editMode = false;
   let editorInstance = null;
   let filterStatus = "";
@@ -105,6 +106,7 @@ export async function renderReports(container, { param } = {}) {
   }
 
   async function generateReport(forceNew = false, overrides = null) {
+    const request = ++selection;
     try {
       let rep;
       if (activeType === "daily") {
@@ -123,6 +125,7 @@ export async function renderReports(container, { param } = {}) {
         rep = await api.post(`/reports/project/${pid}/generate?force_new_version=${forceNew}`);
       }
 
+      if (request !== selection) return;
       if (rep.confirm_required) {
         const ok = await confirmDialog({
           title: "保留人工修改确认",
@@ -134,11 +137,16 @@ export async function renderReports(container, { param } = {}) {
         return;
       }
 
+      if (activeType === "project" && filterProject && rep.project_id !== filterProject) {
+        showToast("报告已生成，请切换历史项目筛选查看", "success");
+        await loadList();
+        return;
+      }
       currentReport = rep;
       editMode = false;
       showToast("报告生成成功", "success");
       await loadList();
-      renderDetail(rep);
+      if (request === selection) renderDetail(rep);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -185,7 +193,9 @@ export async function renderReports(container, { param } = {}) {
       .join("");
     panel.querySelectorAll("[data-rep-id]").forEach((el) => {
       el.onclick = async () => {
+        const request = ++selection;
         const rep = await api.get(`/reports/${el.dataset.repId}`);
+        if (request !== selection || !container.isConnected) return;
         currentReport = rep;
         editMode = false;
         loadList();
@@ -310,7 +320,7 @@ export async function renderReports(container, { param } = {}) {
               if (!saveBtn.isConnected) return;
               close();
               if (!container.isConnected) return;
-              if (!currentReport || currentReport.id === targetRep.id) {
+              if (currentReport?.id === targetRep.id) {
                 currentReport = updated;
                 editMode = false;
                 await loadList();
@@ -473,8 +483,19 @@ export async function renderReports(container, { param } = {}) {
     filterStatus = e.target.value;
     applyReportFilterChange();
   };
-  rProjEl.onchange = (e) => {
-    filterProject = e.target.value;
+  async function clearSelection() {
+    if (!await leaveProject(container, rProjEl, filterProject)) return false;
+    selection++;
+    currentReport = editorInstance = null;
+    editMode = false;
+    container.querySelector("#rep-detail-panel").innerHTML = emptyState("📊", "选择当前项目的报告");
+    container.querySelector("#rep-list-panel").replaceChildren();
+    return true;
+  }
+  rProjEl.onchange = async () => {
+    const next = rProjEl.value;
+    if (!await clearSelection()) return;
+    filterProject = rProjEl.value = next;
     applyReportFilterChange();
   };
   rStartEl.onchange = (e) => {
@@ -489,7 +510,8 @@ export async function renderReports(container, { param } = {}) {
     sortBy = e.target.value;
     applyReportFilterChange();
   };
-  container.querySelector("#rep-filter-reset").onclick = () => {
+  container.querySelector("#rep-filter-reset").onclick = async () => {
+    if (!await clearSelection()) return;
     filterStatus = "";
     filterProject = "";
     filterQ = "";
@@ -507,7 +529,8 @@ export async function renderReports(container, { param } = {}) {
 
   container.querySelector("#rep-gen-btn").onclick = () => generateReport(false);
   container.querySelectorAll("[data-rtype]").forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
+      if (!await clearSelection()) return;
       activeType = btn.dataset.rtype;
       currentReport = null;
       page = 1;

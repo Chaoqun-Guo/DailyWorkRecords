@@ -132,6 +132,15 @@ class IntegrityService:
         att_indexed_paths: set[str] = set()
 
         with self.db.read_conn() as conn:
+            # Historical and explicitly confirmed links are advisory, not corruption.
+            cross_project_links = []
+            for kind, table in (("task", "tasks"), ("problem", "problems")):
+                rows = conn.execute(
+                    f"SELECT r.id, t.id FROM records r JOIN {table} t ON t.id=r.{kind}_id "
+                    "WHERE r.is_deleted=0 AND t.is_deleted=0 AND r.project_id<>'' "
+                    "AND t.project_id<>'' AND r.project_id<>t.project_id"
+                )
+                cross_project_links.extend({"record_id": r[0], "kind": kind, "target_id": r[1]} for r in rows)
             ic_rows = [row[0] for row in conn.execute("PRAGMA integrity_check").fetchall()]
             sqlite_integrity = "ok" if ic_rows == ["ok"] else "; ".join(str(x) for x in ic_rows)
 
@@ -370,6 +379,7 @@ class IntegrityService:
             error_categories.append("manifest_mismatch")
 
         return {
+            "cross_project_links": cross_project_links,
             "is_consistent": len(error_categories) == 0,
             "error_categories": error_categories,
             "sqlite_integrity": sqlite_integrity,

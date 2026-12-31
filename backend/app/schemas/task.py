@@ -28,6 +28,7 @@ class TaskCreate(_TaskDeadline):
 
 
 class TaskUpdate(_TaskDeadline):
+    confirm_cross_project: bool = Field(default=False, strict=True)
     title: str | None = Field(default=None, min_length=1)
     description: str | None = None
     content: str | None = None

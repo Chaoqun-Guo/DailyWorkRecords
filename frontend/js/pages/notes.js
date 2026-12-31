@@ -1,4 +1,4 @@
-import { syncProjectOptions } from "../project-filters.js";
+import { defaultProject, syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
 import { openManualLinkPicker, renderOutgoingLinksHtml } from "../components/manual-link-modal.js";
@@ -6,7 +6,7 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { mountMarkdownEditor, pendingMarkdownEditors } from "../markdown-editor.js";
+import { leaveProject, mountMarkdownEditor, pendingMarkdownEditors } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
 import { authMediaUrl, entityHref, escapeHtml, isSpeechSupported, startVoiceDictation, todayISO } from "../utils.js";
@@ -130,17 +130,15 @@ export async function renderNotes(container, { param, query }) {
       <textarea id="note-quick-body" class="textarea" rows="3" placeholder="快速记录工作进展、代码片段、想法… 支持 #标签 和 [[双向链接]]"></textarea>
       <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap;justify-content:space-between">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <select id="note-quick-proj" class="select" style="width:145px">
+          <select data-project-filter id="note-quick-proj" class="select" style="width:145px">
             <option value="">关联项目</option>
             ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
           </select>
           <select id="note-quick-task" class="select" style="width:145px">
             <option value="">关联任务</option>
-            ${store.tasks.map((t) => `<option value="${t.id}">${escapeHtml(t.title)}</option>`).join("")}
           </select>
           <select id="note-quick-prob" class="select" style="width:145px">
             <option value="">关联问题</option>
-            ${store.problems.map((pr) => `<option value="${pr.id}">${escapeHtml(pr.title)}</option>`).join("")}
           </select>
           <select id="note-quick-type" class="select" style="width:115px">
             <option value="note">笔记 note</option>
@@ -366,7 +364,7 @@ export async function renderNotes(container, { param, query }) {
       if (titleField.value.trim() === title && bodyField.value === content && tagField.value === tagInput) {
         titleField.value = bodyField.value = tagField.value = "";
       }
-      selectedId = created.id;
+      selectedId = !filterProject || filterProject === created.project_id ? created.id : "";
       await refreshLookups();
       showToast(isInbox ? "已捕获到 Inbox" : "记录已保存", "success");
       page = 1;
@@ -735,7 +733,7 @@ export async function renderNotes(container, { param, query }) {
             ${Object.entries({ note:"笔记", log:"日志", snippet:"片段", meeting:"会议", idea:"想法" })
               .map(([val, label]) => `<option value="${val}" ${rec.type === val ? "selected" : ""}>${label}</option>`).join("")}
           </select>
-          <select id="det-proj" class="select" style="width:140px">
+          <select data-project-filter id="det-proj" class="select" style="width:140px">
             <option value="">无关联项目</option>
             ${store.projects
               .map(
@@ -746,21 +744,9 @@ export async function renderNotes(container, { param, query }) {
           </select>
           <select id="det-task" class="select" style="width:140px">
             <option value="">无关联任务</option>
-            ${store.tasks
-              .map(
-                (t) =>
-                  `<option value="${t.id}" ${rec.task_id === t.id ? "selected" : ""}>${escapeHtml(t.title)}</option>`
-              )
-              .join("")}
           </select>
           <select id="det-prob" class="select" style="width:140px">
             <option value="">无关联问题</option>
-            ${store.problems
-              .map(
-                (pr) =>
-                  `<option value="${pr.id}" ${rec.problem_id === pr.id ? "selected" : ""}>${escapeHtml(pr.title)}</option>`
-              )
-              .join("")}
           </select>
           <input id="det-date" type="date" class="input" style="width:145px" value="${escapeHtml(rec.record_date)}" />
           <input id="det-tags" class="input" style="flex:1;min-width:120px" value="${escapeHtml((rec.tags || []).join(", "))}" placeholder="标签，逗号分隔" />
@@ -808,6 +794,7 @@ export async function renderNotes(container, { param, query }) {
         const input = detail.querySelector(selector);
         if (value && !input.value) input.add(new Option(`当前关联 · ${value}`, value, true, true));
       }
+      groupLinks(detail, "#det");
       const saveAll = async (newContent) => {
         const tags = detail.querySelector("#det-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
         rec = await api.put(`/records/${id}`, {
@@ -1139,11 +1126,58 @@ export async function renderNotes(container, { param, query }) {
     if (!select.value) select.value = "";
     return select.value;
   }
+  // Keep saved references selectable even when another project is active.
+  function groupLinks(root, prefix) {
+    const project = root.querySelector(prefix + "-proj");
+    function update() {
+      const names = new Map(store.projects.map(p => [p.id, p.name]));
+      for (const [suffix, items] of [["task", store.tasks], ["prob", store.problems]]) {
+        const select = root.querySelector(prefix + "-" + suffix);
+        const current = select.value;
+        const label = select.selectedOptions[0]?.text;
+        const groups = ["本项目", "未归属", "其他项目"].map(text => {
+          const group = document.createElement("optgroup");
+          group.label = text;
+          return group;
+        });
+        for (const item of items) {
+          const id = item.project_id;
+          const group = !id ? 1 : id === project.value ? 0 : 2;
+          const title = group === 2 ? (names.get(id) || "其他项目") + " · " + item.title : item.title;
+          groups[group].append(new Option(title, item.id));
+        }
+        select.replaceChildren(select.options[0], ...groups.filter(g => g.childElementCount));
+        if (current && !items.some(i => i.id === current)) select.add(new Option(label || current, current));
+        select.value = current;
+      }
+    }
+    project.addEventListener("change", update);
+    update();
+    return update;
+  }
+  const quickProject = container.querySelector("#note-quick-proj");
   filterProject = query?.get("project_id") || "";
+  defaultProject(quickProject, filterProject);
+  const updateQuickLinks = groupLinks(container, "#note-quick");
   syncProjectOptions(container.querySelector("#nf-proj"), store.projects, filterProject);
   filterTag = initialFilter("#nf-tag", query?.get("tag"));
   filterType = initialFilter("#nf-type", query?.get("type"));
-  container.querySelector("#nf-proj").onchange = (e) => { filterProject = e.target.value; page = 1; loadList(); };
+  container.querySelector("#nf-proj").onchange = async ({ target }) => {
+    const next = target.value;
+    if (!await leaveProject(container, target, filterProject)) return;
+    const drafted = ["title", "body", "tags", "task", "prob"].some(
+      field => container.querySelector("#note-quick-" + field).value
+    );
+    if (!drafted) defaultProject(quickProject, next);
+    else if (quickProject.value !== next) showToast("快速记录草稿保留原项目，请在保存前核对", "warning");
+    updateQuickLinks();
+    target.value = filterProject = next;
+    selectedId = "";
+    container.querySelector("#notes-detail-panel").innerHTML = emptyState("📝", "选择当前项目的记录查看详情");
+    container.querySelector("#notes-list-panel").replaceChildren();
+    page = 1;
+    loadList();
+  };
   container.querySelector("#nf-tag").onchange = (e) => { filterTag = e.target.value; page = 1; loadList(); };
   container.querySelector("#nf-type").onchange = (e) => { filterType = e.target.value; page = 1; loadList(); };
   container.querySelector("#notes-group-mode").onchange = (e) => {

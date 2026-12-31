@@ -50,6 +50,39 @@ def validate_links(conn, row, previous=None):
             raise AppError("E-3001", f"关联目标不存在或已删除 ({field})", status_code=422)
 
 
+def check_project_links(conn, row, previous, confirmed, *, target=None):
+    """Only new conflicts need consent. Check both directions inside the writer."""
+    project = row.get("project_id")
+    if not project or confirmed:
+        return
+    previous = previous or {}
+    moved = project != previous.get("project_id")
+    if target:
+        if not moved:
+            return
+        column = {"task": "task_id", "problem": "problem_id"}[target]
+        conflict = conn.execute(
+            f"SELECT 1 FROM records WHERE {column}=? AND is_deleted=0 "
+            "AND project_id IS NOT NULL AND project_id<>'' AND project_id<>? LIMIT 1",
+            (row["id"], project),
+        ).fetchone()
+    else:
+        conflict = False
+        for field, table in (("task_id", "tasks"), ("problem_id", "problems")):
+            ref = row.get(field)
+            if not ref or (not moved and ref == previous.get(field)):
+                continue
+            conflict = conn.execute(
+                f"SELECT 1 FROM {table} WHERE id=? AND is_deleted=0 "
+                "AND project_id IS NOT NULL AND project_id<>'' AND project_id<>?",
+                (ref, project),
+            ).fetchone()
+            if conflict:
+                break
+    if conflict:
+        raise AppError("E-CROSS-PROJECT", "本次操作会产生跨项目关联。记录与任务或问题将分别计入各自项目。", 409)
+
+
 class FileBatch:
     def __init__(self, db, settings):
         self.db = db

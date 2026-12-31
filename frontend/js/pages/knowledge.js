@@ -1,4 +1,4 @@
-import { syncProjectOptions } from "../project-filters.js";
+import { defaultProject, syncProjectOptions } from "../project-filters.js";
 import { api } from "../api.js";
 import { bindRelated } from "../components/related.js";
 import { renderKnowledgeGraph } from "../components/graph-view.js";
@@ -7,7 +7,7 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { mountMarkdownEditor } from "../markdown-editor.js";
+import { leaveProject, mountMarkdownEditor } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups, store } from "../state.js";
 import { entityHref, escapeHtml, formatTimeShort, sourceRecordLink } from "../utils.js";
@@ -91,7 +91,7 @@ export async function renderKnowledge(container, { param, query }) {
         </div>
         <div class="form-group">
           <label class="form-label">关联项目</label>
-          <select id="km-proj" class="select">
+          <select data-project-filter id="km-proj" class="select">
             <option value="">无</option>
             ${store.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}
           </select>
@@ -107,6 +107,7 @@ export async function renderKnowledge(container, { param, query }) {
       `,
       footerHtml: `<button class="btn btn-primary" id="km-save">创建</button>`,
       onMount: (box, close) => {
+        defaultProject(box.querySelector("#km-proj"), filterProject);
         box.querySelector("#km-save").onclick = async () => {
           const title = box.querySelector("#km-title").value.trim();
           if (!title) return showToast("请填写标题", "warning");
@@ -550,12 +551,14 @@ export async function renderKnowledge(container, { param, query }) {
             openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
           };
         });
-        if (selectedArticleId && (selectedArticleId === param || res.items.some((x) => x.id === selectedArticleId))) {
+        if (selectedArticleId && ((!filterProject && selectedArticleId === param) || res.items.some((x) => x.id === selectedArticleId))) {
           await openArticleDetail(selectedArticleId, resultsHost.querySelector("#ka-detail"));
         }
       }
 
-      function resetAllFilters() {
+      async function resetAllFilters() {
+        if (!await leaveProject(container, projEl, filterProject)) return;
+        selectedArticleId = "";
         filterReading = "";
         filterProject = "";
         filterTag = "";
@@ -598,8 +601,11 @@ export async function renderKnowledge(container, { param, query }) {
         page = 1;
         loadArticlesList();
       });
-      projEl?.addEventListener("change", () => {
-        filterProject = projEl.value;
+      projEl?.addEventListener("change", async () => {
+        const next = projEl.value;
+        if (!await leaveProject(container, projEl, filterProject)) return;
+        selectedArticleId = "";
+        projEl.value = filterProject = next;
         page = 1;
         loadArticlesList();
       });

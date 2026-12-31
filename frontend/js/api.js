@@ -40,6 +40,12 @@ async function request(method, path, body = null, opts = {}) {
   if (!resp.ok || (data.code !== undefined && data.code !== 0)) {
     const fields = resp.status === 422 && Array.isArray(data.fields) ? data.fields.join("、") : "";
     const message = data.message || `请求失败 (${resp.status})`;
+    if (resp.status === 409 && data.code === "E-CROSS-PROJECT" && body && !body.confirm_cross_project) {
+      if (window.confirm(message + " 确认本次操作涉及的跨项目关联？")) {
+        return request(method, path, { ...body, confirm_cross_project: true }, opts);
+      }
+      throw new Error("已取消跨项目关联，本次修改未保存");
+    }
     const err = new Error(fields ? `${message}（${fields}）` : message);
     err.code = data.code;
     err.detail = data.detail;

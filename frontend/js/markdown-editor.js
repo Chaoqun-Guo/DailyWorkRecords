@@ -12,6 +12,21 @@ export function pendingMarkdownEditors(root) {
     .map(node => navigationGuards.get(node)).filter(guard => guard?.dirty());
 }
 
+// Keep the old scope visible until every pending write has succeeded.
+export async function leaveProject(root, select, previous) {
+  const pending = pendingMarkdownEditors(root);
+  if (!pending.length) return true;
+  select.value = previous;
+  if (root.inert) return false;
+  root.inert = true;
+  try {
+    for (const guard of pending) if (!await guard.flush()) return false;
+    return root.isConnected;
+  } finally {
+    root.inert = false;
+  }
+}
+
 const ENTITY_TYPE_LABELS = {
   knowledge: "知识",
   record: "记录",

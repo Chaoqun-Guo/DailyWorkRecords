@@ -179,6 +179,7 @@ def receive(ctx, topic, payload):
 |ctx.llm.chat、ctx.llm.assist|需 llm:invoke。只发送必要上下文，响应按不可信内容处理|
 |ctx.http.get、ctx.http.post、ctx.notify.send|外联用 network:outbound。通知另需 notifications:send。流式访问使用 ctx.http.client(timeout=...)，默认不跟随跳转，不继承代理环境。每次实际请求拒绝非公网解析及嵌入身份的 URL。检查地址、限时、响应大小和重试幂等|
 |ctx.tags、ctx.db|标签可见性由知识、记录或标签域授权。合并仅限 knowledge:write 或 tags:write。读代理按实体表限制访问，项目和双链分别声明 projects:read、wikilinks:read。多实体共用的 record_versions 不对数据库代理开放。直接事务要求 db:write。db:read 和 db:write 也不能访问配置、令牌、分享及其他未列入白名单的表。没有行级隔离，业务写入优先走服务|
+|ctx.project_knowledge(pid) / ctx.project_knowledge()|同时需要 projects 与 knowledge 的读权限（对应写权限也可）。传入项目 ID 返回属主与引用去重后的活动文档摘要，不含正文。省略参数返回项目 ID 到篇数的映射，缺项为 0。无原始双链表权限。|
 |ctx.register_scheduler(300, tick, name="汇总")|需 scheduler:register。无参同步函数，最短 30 秒，同一插件只保留最后一项，最近 50 条日志在内存。手动运行也要防重复|
 |ctx.subscribe_event("record.created", handler)、ctx.emit_event(topic, payload)|handler 接收 topic 和 payload。支持星号订阅，同步派发，最多三层递归，停用跳过，最近 60 条事件。按来源与实体 ID 去重，不能依赖事件持久重放|
 
@@ -286,6 +287,10 @@ make frontend
 ## 项目联动与提交事件
 
 在路由 render(container, { query }) 中用 query.get("project_id") 读取项目建议值。只从有效项目中预选，用户确认操作后再写入。切换项目要废弃旧请求、禁用未就绪的保存操作。插件清单请求串行刷新，失败保留原入口。单个模块加载失败会提示，其他模块继续注册。退出清空注册并作废进行中的刷新。
+
+带 project_id 的插件路由会先刷新项目选项并核对来源，失效或读取失败时停止挂载。项目全景复盘使用自己的实时列表，项目失效时禁用保存并允许重新选择。插件从 query.get("project_id") 读取来源，避免用第一个项目替代。已有进行中的计时保持原归属。
+
+记录创建、更新、收件箱整理、批量整理、任务与问题更新如返回 HTTP 409 且 code 为 E-CROSS-PROJECT，必须先告知用户分项目统计的后果并征得确认，再以同一请求体附加顶层布尔字段 `confirm_cross_project: true` 重试。SDK 例如 `RecordUpdate(task_id=task_id, confirm_cross_project=True)`。此字段仅作用于本次请求。后台自动化遇到冲突应停下提示，不能默认确认。其他 409 仍按各自契约处理。
 
 通过 ctx.records、ctx.knowledge、ctx.tasks、ctx.problems 的直接创建或更新方法写入后，SDK 自动发出单数域名的 created、updated 事件。任务首次切到 done 使用 task.completed，问题切到 resolved 使用 problem.resolved。不要手动重复发送。写入异常不发，事件回调内的服务写入、自动化规则和工作流流水线不自动再广播。事件属当前进程的尽力通知，不能作为持久化队列。流水线新条目承接有效来源 project_id。
 
