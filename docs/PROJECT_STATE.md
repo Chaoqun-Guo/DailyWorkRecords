@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 1fd5441，验收 c7e091f，见 [T-072](evidence/T-072.json)。2026-12-30（北京时间）17:02:07 新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。原仓库与本机 main 快进至 c7e091f，17:02:24 至 17:02:30 只重建 backend。容器 4a17f7037785，镜像 t072-3f0ca475（87048c60a048）。保留 [T-071](evidence/T-071.json) 镜像 t071-c3787bac（32cb720bdca7）和 17f225b，回退需另行授权。未迁库或新建版本标签。
+本机运行 v2.3.0 后续开发版，版本字段仍为 2.3.0。应用 62faca6，验收 e6c2626，见 [T-073](evidence/T-073.json)。2026-12-31（北京时间）17:50:32 新建加密恢复点，验证密文摘要、清单及 SQLite v1，保留旧包。远端和本机 main 已快进，17:51:06 至 17:51:07 停止、切换直挂插件并拉起 backend。17:51:22 回查健康。容器 ec7bf3d778ab，镜像 dailyworkrecords-backend:t073-e294b758（8c59fa8db1c9）。回退保留 [T-072](evidence/T-072.json) 镜像 t072-3f0ca475（87048c60a048）及 4d06416 配套插件，需另行授权。未迁库、未发布新版本标签。
 
-两轮核对 322 个运行文件、挂载、健康、鉴权、严格一致性、恢复门控、38 个插件、加密恢复点和筛选脚本。Chrome 151 上线前后均使用本机临时会话只读核对任务的项目选项、清空和五视图条目 ID，上线后按项目链接直达通过。跨会话新增、删除和接口故障仅在隔离副本验证。已打开旧页面需刷新一次。第二轮审计见 [T-065](evidence/T-065.json)，第三方实测边界见 [T-068](evidence/T-068.json)。
+上线后核对 322 个运行文件、挂载、鉴权、严格一致性、恢复门控、38 个插件和加密恢复点。项目抽查覆盖里程碑状态、依赖、记录关联、检索和图谱、时间线、报告来源和复盘清单。Chrome 151 只读对照五种任务视图与 API 条目 ID、新建预选、问题记录选择器及切换后旧操作失效。确认、取消和批量回滚使用隔离合成数据。已打开的旧页面需刷新一次。第二轮审计见 [T-065](evidence/T-065.json)，第三方实测边界见 [T-068](evidence/T-068.json)。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -86,6 +86,6 @@
 |T-070|R-09|BUG|P2|F-132 预置 36氪 源多次返回 HTML，无法解析订阅，远端原因 UNKNOWN|可用公开订阅|可读源能入库，非订阅响应有明确提示且不影响其他源及旧缓存|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/daily-hotspots/backend/entry.py|tests/test_daily_hotspots.py|T-070.json|上游内容和可用性可变化，自建源不自动改址|本项停止，等待新授权|release|
 |T-071|R-09|BUG|P1|审查 RSS 与今日热点刷新过程中旧结果覆盖新配置、已移除源恢复和缓存不一致|单进程调度与插件 API|并发编辑不丢失，旧响应不混入，清空源后仅显式恢复，缓存计数随删除更新|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/rss-digest/backend/entry.py|tests/test_subscription_refresh.py|T-071.json|外部源可用性不在本项|本项停止，等待新授权|release|
 |T-072|R-03|BUG|P1|任务管理项目过滤器无法过滤，排查其他页面同类问题|项目选项及分页查询|项目可选择，按项目限制结果，切换与清空生效，核对同类页面|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/pages/tasks.js|tests/test_project_filters.py|T-072.json|项目列表读取失败需可恢复|本项停止，等待新授权|release|
-|T-073|R-03|BUG|P1|按审计顺序整改跨项目误操作、选项过期和复盘漏计|项目上下文与关联完整性|切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/project-filters.js|tests/test_project_integration.py|T-073.json|不自动改历史归属|本项停止，等待新授权|release|
+|T-073|R-03|BUG|P1|按审计顺序整改跨项目误操作、选项过期和复盘漏计|项目上下文与关联完整性|切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/project-filters.js|tests/test_project_integration.py|T-073.json|历史跨项目关联只提示，未归属对象不触发确认|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
