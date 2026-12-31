@@ -10,6 +10,7 @@ from app.config import Settings
 from app.database import Database
 from app.exceptions import AppError
 from app.services.file_batch import mutation
+from app.services.project_activity import project_snapshot
 from app.repositories.markdown_repo import MarkdownRepo
 from app.repositories.problem_repo import ProblemRepo
 from app.repositories.project_repo import ProjectRepo
@@ -152,9 +153,40 @@ def render_project_report(
         f"## 项目概览\n\n- 项目名称：{project['name']}\n- 当前状态：{project['status']}\n- 总体描述：{project.get('description', '')}\n\n"
         f"## 已完成任务（{len(done)}）\n\n" + ("\n".join(f"- {t['title']}" for t in done) or "- 暂无") + "\n\n"
         f"## 待办与进行中任务（{len(open_t)}）\n\n" + ("\n".join(f"- [{t['priority']}] {t['title']}" for t in open_t) or "- 暂无") + "\n\n"
-        f"## 关键工作记录（{len(records)}）\n\n" + ("\n".join(f"- [{r['record_date']}] {r.get('title') or r['id'][:8]}" for r in records[:20]) or "- 暂无") + "\n\n"
+        f"## 关键工作记录（{len(records)}）\n\n" + ("\n".join(f"- [{r['record_date']}] {r.get('title') or r['id'][:8]}" for r in records) or "- 暂无") + "\n\n"
         f"## 关联问题（{len(problems)}）\n\n" + ("\n".join(f"- [{p['status']}] {p['title']}" for p in problems) or "- 暂无")
     )
+
+
+def render_progress(summary):
+    """No model calls, write-backs, plugin logs or off-project content."""
+    tasks = {item["id"]: item for item in summary["tasks"]}
+    lines = ["", "", "## 阶段进展", "",
+             f"- 截至 {summary['as_of']}，近 7 个自然日新增或补记到该时段的记录 {summary['recent_records']} 条",
+             f"- 已完成里程碑 {summary['milestones_done']}/{summary['milestones_total']}，等待前置任务 {len(summary['waiting'])} 项"]
+    if summary["plan"]["goal"]:
+        lines.append("- 目标：" + " ".join(summary["plan"]["goal"].splitlines()))
+    for label, items in (("任务", summary["tasks"]), ("问题", summary["problems"])):
+        for item in items:
+            if item["status"] == "cancelled" or not (item["records"] or item["changes"]):
+                continue
+            text = f"- {label}「{item['title']}」· {item['status']} · {len(item['records'])} 条记录"
+            if item["records"]:
+                last = item["records"][0]
+                text += f" · 最近 {last['date']} {last['title'] or last['id'][:8]}"
+            if item["changes"]:
+                change = item["changes"][0]
+                text += f" · {change['timestamp'][:10]} {change['before']} → {change['after']}"
+            lines.append(text)
+    lines.extend(["", "## 风险与阻塞", ""])
+    lines.extend([f"- {a['reason']} · {a['title']}" for a in summary["alerts"]] or ["- 未发现当前规则覆盖的风险"])
+    lines.extend(["", "## 下一阶段建议", ""])
+    for key in summary["ready"]:
+        t = tasks[key]
+        lines.append(f"- [{t['priority']}] {t['title']} · {t['due'] or '未排期'}")
+    if not summary["ready"]:
+        lines.append("- 先核对阻塞与未解决问题" if summary["alerts"] else "- 暂无可推进任务，核对结项条件")
+    return "\n".join(lines)
 
 
 class ReportService:
@@ -448,21 +480,18 @@ class ReportService:
         )
 
     def generate_project_report(self, project_id: str, force_new_version: bool = False) -> dict[str, Any]:
-        with self.db.read_conn() as conn:
-            proj = ProjectRepo.get_by_id(conn, project_id)
-            if not proj:
-                raise AppError("E-2001", "项目不存在", status_code=404)
+        today = today_str(self.settings.tz)
+        with self.db.write_lock, self.db.read_conn() as conn:
+            conn.execute("BEGIN")
+            proj, records, tasks, problems, summary = project_snapshot(conn, project_id, self.md, today)
             file_path = f"projects/{proj['slug']}/summaries/latest-summary.md"
             existing = ReportRepo.get_by_path(conn, file_path)
-            records, _ = RecordRepo.list_records(conn, project_id=project_id, page=1, page_size=-1)
-            tasks, _ = TaskRepo.list_tasks(conn, project_id=project_id, page=1, page_size=-1)
-            problems, _ = ProblemRepo.list_problems(conn, project_id=project_id, page=1, page_size=-1)
 
-        content = render_project_report(proj, records, tasks, problems)
+        content = render_project_report(proj, records, tasks, problems) + render_progress(summary)
         return self._save_report(
             existing=existing,
             report_type="project",
-            report_date=today_str(self.settings.tz),
+            report_date=today,
             file_path=file_path,
             content=content,
             status="draft",

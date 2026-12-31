@@ -556,6 +556,7 @@ try {
     $('[data-phtab="plan"]').click();
     await until(() => $("#plan-before"), "missing plan");
     check(main.textContent.includes("Verify reload"), "missing goal");
+    check($("#project-gantt .gantt-span") && $("#plan-ready") && $("#progress-evidence"), "progress missing");
     check($("#plan-dates").textContent.includes("2025-06-01") && main.textContent.includes("任务已逾期"), "missing due date");
     $("#plan-before").selectedIndex = 2;
     await $("#plan-save").onclick();
@@ -574,14 +575,27 @@ try {
     check($("#proj-sum-history"), "review to summary");
     $('[data-phtab="records"]').click();
     $("#project-record").click();
+    await until(() => $("#record-task") && $("#record-problem"), "record choices");
+    $("#record-task").value = dated.id;
+    $("#record-problem").selectedIndex = 1;
+    const selectedProblem = $("#record-problem").value;
     $("#record-day").value = "2025-06-01";
     $("#record-body").value = "PortfolioProbe";
     await $("#project-submit").onclick();
     await until(() => $("#ph-tab-body")?.textContent.includes("PortfolioProbe"), "record missing");
     const log = (await api.get("/projects/" + p.id + "/records")).items[0];
+    check(selectedProblem && log.task_id === dated.id && log.problem_id === selectedProblem, "record relations");
+    await $('[data-phtab="plan"]').onclick();
+    await until(() => $("#progress-evidence")?.textContent.includes("PortfolioProbe"), "missing evidence");
+    check($("#progress-evidence").querySelectorAll('a[href="#/notes/' + log.id + '"]').length === 2, "dual evidence");
+    await $('[data-phtab="summary"]').onclick();
+    await $("#gen-proj-sum").onclick();
+    check($("#proj-sum-out a") && $("#proj-sum-out").textContent.includes("下一阶段建议"), "stage summary");
     check(log.record_date === "2025-06-01" && log.project_id === p.id && log.status === "active", "project record");
     $('[data-phtab="resources"]').click();
     await until(() => $('#ph-tab-body a[href*="project-retro-aggregator"]'), "missing tools");
+    await until(() => $("#project-events")?.textContent.includes("PortfolioProbe"), "project events");
+    await until(() => $("#project-outputs")?.textContent.includes("复盘成果"), "project outputs");
     const retro = $('#ph-tab-body a[href*="project-retro-aggregator"]').hash;
     const tools = [...document.querySelectorAll("#ph-tab-body a[href*='?project_id=']")].map(a => a.hash);
     for (const [route, selector] of [["focus-timer","#ft-project-select"],["doc-importer","#di-imp-proj"],

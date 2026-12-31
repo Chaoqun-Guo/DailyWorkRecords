@@ -1182,6 +1182,7 @@ class PluginManager:
                 {
                     "topic": clean_topic,
                     "source": source,
+                    "_scope": ((payload or {}).get("project_id"), (payload or {}).get("id")),
                     "payload_keys": sorted(list((payload or {}).keys())),
                     "subscriber_count": len(outcomes),
                     "outcomes": outcomes,
@@ -1194,7 +1195,37 @@ class PluginManager:
         return outcomes
 
     def list_recent_events(self, limit: int = 40) -> list[dict[str, Any]]:
-        return self._event_logs[: max(1, min(100, int(limit)))]
+        return [{k: v for k, v in event.items() if k != "_scope"}
+                for event in self._event_logs[: max(1, min(100, int(limit)))]]
+
+    def project_events(self, project_id, members):
+        """Only expose validated active entity pointers. Subscriber data stays private."""
+        def ref(kind, key):
+            if isinstance(kind, str) and isinstance(key, str) and key in members.get(kind, {}):
+                return {"kind": kind, "id": key, "title": members[kind][key]}
+            return None
+
+        result = []
+        for event in self._event_logs[:60]:
+            pid, key = event.get("_scope", (None, None))
+            kind, _, action = event["topic"].partition(".")
+            if pid != project_id or action not in {"created", "updated", "resolved", "completed"}:
+                continue
+            origin = ref(kind, key)
+            if not origin:
+                continue
+            targets, failed = [], []
+            for out in event["outcomes"]:
+                if not out["ok"]:
+                    failed.append(out["plugin_id"])
+                elif out["plugin_id"] == "workflow-pipelines" and isinstance(out.get("result"), dict):
+                    for job in out["result"].get("executions", []):
+                        target = ref(job.get("created_entity_type"), job.get("created_entity_id"))
+                        if target:
+                            targets.append(target)
+            result.append(dict(origin=origin, source=event["source"], topic=event["topic"],
+                               time=event["emitted_at"], targets=targets, failed=failed))
+        return result
 
     def _enabled_key(self, plugin_id: str) -> str:
         return f"plugin:{plugin_id}:enabled"

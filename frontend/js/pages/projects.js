@@ -347,7 +347,14 @@ export async function renderProjects(container, { param }) {
                 )
                 .join("")
             : "<p>该项目暂无关联记录</p>");
-          tabBody.querySelector("#project-record").onclick = () => newProjectRecord(proj, reload);
+          tabBody.querySelector("#project-record").onclick = async function () {
+            this.disabled = true;
+            try {
+              const data = await api.get(`/projects/${pid}/progress`);
+              if (this.isConnected) newProjectRecord(proj, reload, data.tasks, data.problems);
+            } catch (err) { showToast(err.message, "error"); }
+            finally { this.disabled = false; }
+          };
           tabBody.querySelectorAll("[data-ms-mark]").forEach((btn) => {
             btn.onclick = () =>
               markSourceAsMilestone(btn.dataset.msMark, btn.dataset.msId, btn.dataset.msTitle || "");
@@ -818,16 +825,21 @@ export async function renderProjects(container, { param }) {
             }
           }
           readSummaries();
-          tabBody.querySelector("#gen-proj-sum").onclick = async () => {
-            const path = `/reports/project/${pid}/generate`;
-            let rep = await api.post(path);
-            if (rep.confirm_required) {
-              if (!await confirmDialog({ title: "保留人工修改确认", message: rep.message, confirmText: "生成新版本" })) return;
-              rep = await api.post(path + "?force_new_version=true");
-            }
-            if (!history.isConnected) return;
-            tabBody.querySelector("#proj-sum-out").innerHTML = `<pre style="white-space:pre-wrap;background:var(--color-bg-secondary);padding:12px;border-radius:8px">${escapeHtml(rep.content)}</pre>`;
-            showToast("项目总结已生成并保存到 reports", "success");
+          tabBody.querySelector("#gen-proj-sum").onclick = async function () {
+            if (this.disabled) return;
+            this.disabled = true;
+            try {
+              const path = `/reports/project/${pid}/generate`;
+              let rep = await api.post(path);
+              if (rep.confirm_required) {
+                if (!await confirmDialog({ title: "保留人工修改确认", message: rep.message, confirmText: "生成新版本" })) return;
+                rep = await api.post(path + "?force_new_version=true");
+              }
+              if (!history.isConnected) return;
+              tabBody.querySelector("#proj-sum-out").innerHTML = `<a href="#/reports/${encodeURIComponent(rep.id)}">查看报告、来源与版本</a><pre style="white-space:pre-wrap;background:var(--color-bg-secondary);padding:12px;border-radius:8px">${escapeHtml(rep.content)}</pre>`;
+              showToast("项目总结已生成并保存到 reports", "success");
+            } catch (err) { showToast(err.message || "阶段总结生成失败", "error"); }
+            finally { this.disabled = false; }
           };
           tabBody.querySelector("#new-manual-sum").onclick = () => {
             openModal({

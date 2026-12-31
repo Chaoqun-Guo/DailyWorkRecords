@@ -19,6 +19,8 @@ from app.schemas.project import (
     ProjectUpdate,
 )
 from app.services.project_service import ProjectService
+from app.services.project_activity import project_snapshot
+from app.utils.time_utils import today_str
 from app.services.record_service import RecordService
 from app.services.task_service import TaskService
 
@@ -97,6 +99,23 @@ def get_project_tasks(
         project_id=project_id, page=page, page_size=page_size
     )
     return ok_response(paginated_data(items, total, page, page_size))
+
+
+@router.get("/{project_id}/progress")
+def get_project_progress(project_id: str, request: Request, db: Database = Depends(get_db)):
+    service = _svc(request, db)
+    with db.write_lock, db.read_conn() as conn:
+        conn.execute("BEGIN")
+        _, records, tasks, problems, summary = project_snapshot(
+            conn, project_id, service.md, today_str(service.settings.tz)
+        )
+        members = {kind: {row["id"]: row["title"] for row in rows}
+                   for kind, rows in (("record", records), ("task", tasks), ("problem", problems))}
+        members["knowledge"] = dict(conn.execute(
+            "SELECT id, title FROM knowledge_articles WHERE project_id=? AND is_deleted=0", (project_id,)
+        ))
+        summary["events"] = request.app.state.plugin_manager.project_events(project_id, members)
+    return ok_response(summary)
 
 
 @router.get("/{project_id}/timeline")

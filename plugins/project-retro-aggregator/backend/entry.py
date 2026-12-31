@@ -663,6 +663,32 @@ def register(ctx: PluginContext) -> None:
                 ctx.logger.warning("Retrospective saved, event dispatch unavailable")
         return {"code": 0, "message": "复盘白皮书已保存", "data": entry}
 
+    @router.get("/projects/{project_id}/outputs")
+    @serialized
+    def project_outputs(project_id: str) -> dict[str, Any]:
+        """Read only, even when history contains removed or reassigned entities."""
+        history = [r for r in _load_retros(ctx) if r.get("project_id") == project_id]
+        live = {}
+        with ctx.db.read_conn() as conn:
+            if not conn.execute("SELECT 1 FROM projects WHERE id=? AND is_deleted=0", (project_id,)).fetchone():
+                raise AppError("E-2001", "项目不存在或已删除", status_code=404)
+            for target, table in (("knowledge", "knowledge_articles"), ("record", "records")):
+                ids = [r["entity_id"] for r in history if r.get("target") == target and isinstance(r.get("entity_id"), str)]
+                for start in range(0, len(ids), 300):
+                    batch = ids[start:start + 300]
+                    marks = ",".join("?" for _ in batch)
+                    rows = conn.execute(
+                        f"SELECT id, title FROM {table} WHERE project_id=? AND is_deleted=0 AND id IN ({marks})",
+                        (project_id, *batch),
+                    )
+                    live.update({(target, row[0]): row[1] for row in rows})
+        items = []
+        for r in history:
+            target, key = r.get("target"), r.get("entity_id")
+            if isinstance(target, str) and isinstance(key, str) and (target, key) in live:
+                items.append(dict(kind=target, id=key, title=live[target, key], time=r.get("created_at") or ""))
+        return {"code": 0, "message": "ok", "data": {"items": items, "total": len(items)}}
+
     @router.get("/history")
     @serialized
     def list_retro_history(q: str = "") -> dict[str, Any]:

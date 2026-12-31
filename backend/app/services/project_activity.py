@@ -33,3 +33,128 @@ def check_dependencies(edges, tasks):
                 break
             key = edges[key]
         visited.update(path)
+
+
+def project_snapshot(conn, project_id, md, today):
+    """Call inside one read transaction; keep owner-only evidence separate from shared knowledge."""
+    from app.repositories.project_repo import ProjectRepo
+    from app.repositories.record_repo import RecordRepo
+    from app.repositories.task_repo import TaskRepo
+    from app.repositories.problem_repo import ProblemRepo
+
+    project = ProjectRepo.get_by_id(conn, project_id)
+    if not project:
+        raise AppError("E-2001", "项目不存在", 404)
+    scope = dict(project_id=project_id, page=1, page_size=-1)
+    records, _ = RecordRepo.list_records(conn, **scope)
+    tasks, _ = TaskRepo.list_tasks(conn, **scope)
+    problems, _ = ProblemRepo.list_problems(conn, **scope)
+    summary = progress(conn, project, md, today, tasks, records, problems)
+    return project, records, tasks, problems, summary
+
+
+def progress(conn, project, md, today, tasks, records, problems):
+    """Summarize a single project's live rows. Do not follow links into other projects."""
+    from collections import defaultdict
+    from datetime import date
+    from app.repositories.project_repo import ProjectRepo
+    from app.schemas.project import ProjectPlan
+
+    meta, _ = md.read_entity(project["file_path"])
+    if meta.get("id") != project["id"]:
+        raise AppError("E-4007", "项目文件与项目不一致，请核对原件", 409)
+    try:
+        plan = ProjectPlan.model_validate(meta.get("plan", {}))
+    except ValueError as exc:
+        raise AppError("E-4007", "项目计划格式异常，请核对原件", 409) from exc
+    milestones = ProjectRepo.list_milestones(conn, project["id"], with_tasks=True)
+    by_id = {t["id"]: t for t in tasks}
+    issues = {p["id"]: p for p in problems}
+    links = defaultdict(list)
+    recent = 0
+    day = date.fromisoformat(today)
+
+    def age(value):
+        try:
+            return (day - date.fromisoformat(value)).days
+        except (ValueError, TypeError):
+            return None
+
+    for r in sorted(records, key=lambda x: (x["record_date"], x["created_at"], x["id"]), reverse=True):
+        days = age(r["record_date"])
+        if days is not None and 0 <= days < 7:
+            recent += 1
+        for kind, scope in (("task", by_id), ("problem", issues)):
+            key = r.get(kind + "_id")
+            if key in scope:
+                links[kind, key].append({"id": r["id"], "title": r["title"], "date": r["record_date"]})
+
+    alerts, ready, waiting = [], [], []
+    dependents = defaultdict(list)
+
+    def alert(reason, kind, item, label=None):
+        alerts.append(dict(reason=reason, kind=kind, id=item["id"], title=label or item["title"]))
+
+    if plan.end and plan.end < today and project["status"] in ("active", "paused"):
+        alert("项目已过目标日期", "project", project, project["name"])
+    active = [t for t in tasks if t["status"] in ("todo", "doing")]
+    active.sort(key=lambda t: (t["priority"], t["due_date"] or "9999-12-31", t["id"]))
+    for t in active:
+        due = t["due_date"]
+        delta = age(due)
+        if delta is not None:
+            if delta > 0:
+                alert("任务已逾期", "task", t)
+            elif delta >= -6:
+                alert("今天到期" if not delta else "未来六天到期", "task", t)
+            if plan.end and due > plan.end:
+                alert("超过项目目标日", "task", t)
+        elif due:
+            alert("截止日期无效", "task", t)
+        prev = plan.predecessors.get(t["id"])
+        parent = by_id.get(prev)
+        if prev and (not parent or parent["status"] != "done"):
+            waiting.append(t["id"])
+            reason = "等待 " + parent["title"] if parent else "等待 已失效的前置任务"
+            if parent:
+                dependents[prev].append(t["id"])
+                if parent["status"] == "cancelled":
+                    reason = "前置任务已取消，请检查依赖"
+                elif due and parent["due_date"] and due < parent["due_date"]:
+                    alert("截止日早于前置任务", "task", t)
+            alert(reason, "task", t)
+        else:
+            ready.append(t["id"])
+    for m in milestones:
+        if m["status"] == "missed" or (m["status"] == "pending" and m["target_date"] and m["target_date"] < today):
+            alert("里程碑延期", "milestone", m)
+        if m["source_type"] == "task":
+            state = m.get("task_status")
+            if state in (None, "cancelled"):
+                alert("里程碑来源任务已失效或取消", "milestone", m)
+            elif (state == "done") != (m["status"] == "completed"):
+                alert("里程碑与任务状态待核对", "milestone", m)
+    for p in problems:
+        if p["status"] != "resolved":
+            alert("未解决问题", "problem", p)
+
+    history = defaultdict(list)
+    for change in transitions(conn, project["id"]):
+        history[change["kind"], change["id"]].append(
+            {key: change[key] for key in ("before", "after", "timestamp")}
+        )
+
+    def entry(kind, item):
+        return dict(id=item["id"], title=item["title"], status=item["status"],
+                    changes=history[kind, item["id"]], records=links[kind, item["id"]])
+
+    return dict(as_of=today, plan=plan.model_dump(exclude={"predecessors"}), recent_records=recent, record_count=len(records),
+                milestones=[{key: m[key] for key in ("id", "title", "target_date")} for m in milestones],
+                alerts=alerts, ready=ready, waiting=waiting,
+                tasks=[dict(**entry("task", t), priority=t["priority"], due=t["due_date"],
+                            created=t["created_at"][:10], blocks=dependents[t["id"]],
+                            predecessor=plan.predecessors.get(t["id"]) if plan.predecessors.get(t["id"]) in by_id else None)
+                       for t in tasks],
+                problems=[dict(**entry("problem", p), severity=p["severity"]) for p in problems],
+                milestones_done=sum(m["status"] == "completed" for m in milestones),
+                milestones_total=len(milestones))

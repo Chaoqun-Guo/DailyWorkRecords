@@ -318,3 +318,92 @@ def test_retro_membership(api, client):
     assert counts() == {a: 1, b: 0}
     assert not api(base + "preview/" + b)["knowledge"]
     assert api("knowledge/articles/" + key)["project_id"] == a
+
+
+def test_progress_and_stage_report(api, client):
+    from datetime import date, timedelta
+
+    pid, other = [api("projects", "POST", name=n)["id"] for n in ("Progress", "Outside")]
+    path = "projects/" + pid
+    today = date.fromisoformat(api(path)["today"])
+    def day(n):
+        return (today + timedelta(days=n)).isoformat()
+    def task(title, days):
+        return api("tasks", "POST", title=title, due_date=day(days), project_id=pid)["id"]
+
+    root = task("Measure", 6)
+    child = task("Calibrate", 3)
+    late = task("Urgent", -1)
+    api(path, "PUT", plan=dict(goal="Deliver", end=day(4), predecessors={child: root}))
+    api(path + "/milestones", "POST", source_type="task", source_id=root, title="Checkpoint", target_date=day(-1))
+    issue = api("problems", "POST", project_id=pid, title="Drift")["id"]
+    api("records", "POST", project_id=pid, task_id=root, problem_id=issue, record_date=day(-6), title="Start")
+    api("records", "POST", project_id=pid, task_id=root, record_date=day(-7), title="Earlier")
+    api("records", "POST", project_id=other, task_id=root, title="OffProject", confirm_cross_project=True)
+    for n in range(21):
+        api("records", "POST", project_id=pid, record_date=day(-8), title="Journal-" + str(n))
+    api("problems/" + issue, "PUT", status="investigating", root_cause="NotInReport")
+    data = api(path + "/progress")
+    assert data["problems"][0]["changes"][0]["after"] == "investigating"
+    assert data["recent_records"] == 1 and data["record_count"] == 23
+    assert data["ready"] == [late, root] and data["waiting"] == [child]
+    assert {a["reason"] for a in data["alerts"]} >= {
+        "任务已逾期", "未来六天到期", "里程碑延期", "超过项目目标日", "截止日早于前置任务", "未解决问题"}
+    origin = next(t for t in data["tasks"] if t["id"] == root)
+    assert origin["blocks"] == [child] and [r["title"] for r in origin["records"]] == ["Start", "Earlier"]
+    assert "OffProject" not in str(data)
+    report = api(f"reports/project/{pid}/generate", "POST")
+    body = report["content"]
+    assert "open → investigating" in body and "NotInReport" not in body
+    assert "OffProject" not in body and all(a["reason"] in body for a in data["alerts"])
+    assert all(s in body for s in ["Deliver", "Journal-20", "Journal-0", "Earlier", "Start", "Drift"])
+    assert body.count("Journal-") == 21 and "Calibrate" not in body.split("## 下一阶段建议")[-1]
+    assert api("reports/" + report["id"])["content"] == body
+    assert api("reports/" + report["id"] + "/sources")["total"] == 28
+    api(f"tasks/{root}/status", "PATCH", status="done")
+    assert child in api(path + "/progress")["ready"]
+    api(f"tasks/{root}/status", "PATCH", status="todo")
+    api("tasks/" + root, "PUT", project_id=other, confirm_cross_project=True)
+    moved = api(path + "/progress")
+    assert "Measure" not in str(moved) and child in moved["waiting"]
+    assert root not in str(moved) and "Checkpoint" in str(moved)
+    assert any("失效" in a["reason"] for a in moved["alerts"])
+    api(path, "DELETE")
+    assert client.get("/api/v1/" + path + "/progress").status_code == 404
+
+
+def test_project_event_scope_and_pipeline(api, client):
+    pid, other = [api("projects", "POST", name=n)["id"] for n in ("Scope", "Away")]
+    api("plugins/workflow-pipelines/pipelines", "POST", name="Flow", trigger_topic="record.created",
+        keyword_filter="EventProbe", action_type="create_task", enabled=True)
+    rec = api("records", "POST", project_id=pid, title="EventProbe", content="SecretBody")
+    events = lambda: api(f"projects/{pid}/progress")["events"]
+    row, = events()
+    assert row["origin"]["id"] == rec["id"] and "SecretBody" not in str(row)
+    target, = row["targets"]
+    assert api("tasks/" + target["id"])["project_id"] == pid
+    assert "_scope" not in client.app.state.plugin_manager.list_recent_events()[0]
+    assert api(f"projects/{other}/progress")["events"] == []
+    api("tasks/" + target["id"], "PUT", project_id=other)
+    assert not events()[0]["targets"]
+    api("records/" + rec["id"], "DELETE")
+    assert events() == []
+
+
+def test_retro_outputs_follow_live_ownership(api, client):
+    a, b = [api("projects", "POST", name=n)["id"] for n in ("Here", "There")]
+    base = "plugins/project-retro-aggregator/"
+    url = base + "projects/" + a + "/outputs"
+    for target in ("record", "knowledge"):
+        api(base + "save", "POST", project_id=a, target=target, title="Retro", content="Private")
+    result = api(url)
+    assert result["total"] == 2 and "Private" not in str(result)
+    ids = {item["kind"]: item["id"] for item in result["items"]}
+    api("records/" + ids["record"], "PUT", project_id=b)
+    api("knowledge/articles/" + ids["knowledge"], "PUT", title="Revised")
+    assert [x["title"] for x in api(url)["items"]] == ["Revised"]
+    assert api(base + "projects/" + b + "/outputs")["total"] == 0
+    api("knowledge/articles/" + ids["knowledge"], "DELETE")
+    assert not api(url)["items"]
+    api("projects/" + a, "DELETE")
+    assert client.get("/api/v1/" + url).status_code == 404
