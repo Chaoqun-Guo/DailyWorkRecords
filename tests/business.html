@@ -230,15 +230,22 @@ try {
   pf.dispatchEvent(new Event("change"));
   check(!$("#pd-save") && !$("#pd-del"), "stale problem still actionable");
   step = "knowledge";
-  for (let i = 0; i < 22; i++)
-    await api.post("/knowledge/articles", {type:"article", title:"Article " + i, content:"Text " + i, project_id});
-  const tail = (await api.get("/knowledge/articles?type=article&page_size=20&page=2")).items[0];
+  // A problem-derived article can share the same timestamp and land on page two.
+  const samples = new Map();
+  for (let i = 0; i < 22; i++) {
+    const article = {type:"article", title:"Article " + i, content:"Text " + i, project_id};
+    const created = await api.post("/knowledge/articles", article);
+    samples.set(created.id, article);
+  }
+  const tail = (await api.get("/knowledge/articles?type=article&page_size=20&page=2")).items.find(a => samples.has(a.id));
+  check(tail, "missing off-page test article");
+  const originalArticle = samples.get(tail.id);
   await renderKnowledge(main, {param:tail.id, query:new URLSearchParams()});
   await until(() => $("#ka-ed-mount textarea"), "off-page article");
   check($("#ka-ed-mount textarea").value.trim() === (await api.get("/knowledge/articles/" + tail.id)).content.trim(), "article body");
   await api.put("/knowledge/articles/" + tail.id, {content:"Version two"});
   $("#ka-versions").click();
-  await until(() => $("#modal-root pre")?.textContent.includes("Text "), "version preview");
+  await until(() => $("#modal-root pre")?.textContent.trim() === originalArticle.title + "\n\n" + originalArticle.content, "version preview");
   $("#modal-close-x").click();
   $('[data-ktab="resolved"]').click();
   await until(() => main.innerText.includes("Unique solution"), "resolved view");
