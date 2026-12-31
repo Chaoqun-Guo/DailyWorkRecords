@@ -1,0 +1,94 @@
+{
+  "task": "T-073",
+  "requirement": "R-03",
+  "criterion": "切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用",
+  "implementation": "frontend/js/project-filters.js",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-073",
+    "time": "2026-12-31T12:55:52+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-073"
+    ],
+    "contract": "f28ecdde62f60e8590f010bb360fea589d3fe2deb13420fed0c8a106ae03dea3",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-073",
+    "fingerprint": "540c8acac5793342102850b3567699310955ec0532f0940c7f79d1949828ceee",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "551 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "62faca6cc73831c8fa9cb545c8cde5c3b730071c",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md",
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/DECISIONS.md"
+  ],
+  "boundary": "2026-12-31。11 个现用系统或外部端到端用例未运行，未对真实数据执行写入测试。离线复盘未调用外部模型。未归属不触发双项目冲突。无架构迁移。",
+  "review": "审计复现的 A01 至 A06 经隔离验证。复盘使用已有权限，保留失效时的独立重选逻辑。严格检查不推断已有跨项目关系的历史确认情况。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py tests/test_project_filters.py tests/test_frontend_smoke.py tests/test_plugin_sdk_integration.py tests/test_business_loops.py",
+      "exit": 1,
+      "result": "首次扩展到业务浏览器时 36 通过、1 失败。宿主拦截了复盘失效链接的重选页面。"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py tests/test_project_filters.py tests/test_frontend_smoke.py tests/test_plugin_sdk_integration.py tests/test_business_loops.py",
+      "exit": 0,
+      "result": "恢复插件专有重选检查并增加其他入口缺失、缓存过期断言，37 通过，无跳过。"
+    },
+    {
+      "command": "make doctor / make trace / make context / make webdav",
+      "exit": 0,
+      "result": "依赖与追踪、324 项输入和 37 项排除、断网 WebDAV 合并、加密往返及并发锁均通过。"
+    },
+    {
+      "command": "docker build --network=none --pull=false -f backend/Dockerfile .",
+      "exit": 1,
+      "result": "额外断网尝试未命中 curl 依赖缓存，无法从软件源安装。"
+    },
+    {
+      "command": "docker build --pull=false -t dailyworkrecords-backend:t073-e294b758 -f backend/Dockerfile .",
+      "exit": 0,
+      "result": "复用现有依赖层，sha256:8c59fa8db1c99f3ef779946db701bedc23ed8b5cde45855a662b8a9e41defe76。"
+    },
+    {
+      "command": "docker run --network none 运行文件校验、pip check、python -B -m pytest tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "Linux 只读镜像，322 个文件一致，依赖兼容，22 项通过。"
+    },
+    {
+      "command": ".venv/bin/python -IB 临时 launch.py（两套 Chrome 151 脚本）",
+      "exit": 0,
+      "result": "17:48 与 17:49，隔离 Uvicorn、真实 SQLite 与合成项目。六插件均选中新项目，四个详情清空，任务按项目可见，51 条异项目记录未遮挡旧记录，搜索翻页与确认、取消均核对回读。"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 切换隔离详情、关联可核验、插件和新建继承项目、记录可分页检索、复盘含引用",
+    "G02": "PASS 新建回读项目和实际任务 ID，关联回查记录、复盘核对条目和正文。",
+    "G03": "PASS 沿用文件撤销日志、编辑器保护和受权限约束的插件上下文。",
+    "G04": "PASS 前端识别 E-CROSS-PROJECT，确认后按同一请求携带严格布尔值。取消未写入。",
+    "G05": "PASS 浏览器从筛选到详情、任务创建、问题分页关联和项目工具均走真实本机隔离 API。",
+    "G06": "PASS 确认后读取关联及原项目，取消与冲突不落库。恢复演练使用临时密钥。",
+    "G07": "PASS 无效项目停止挂载或明确重选，未保存草稿阻止切换，拒绝字符串确认及无效目标。",
+    "G08": "PASS 已有跨项目关系仅提示，批次失败核验首条也未改。复盘与知识列表引用去重，解除不改原归属。",
+    "G09": "PASS SDK 同时核对知识与项目权限，负例均拒绝。构建使用隔离副本，无真实数据。",
+    "G10": "PASS 写事务内复核双向关系。报告与关联查询按代次丢弃旧响应，过期组件检查挂载状态。",
+    "G11": "PASS 551 passed, 0 skipped, system/e2e live NOT_RUN",
+    "G12": "PASS 六项插件入口、复盘生成、收件箱和 Markdown 编辑保存联动，另验断网镜像。",
+    "G13": "PASS 完整离线、迁移和备份恢复、合成 WebDAV 通过，保留旧断言。",
+    "G14": "PASS 独立检查请求、反向移项、批次撤销、缓存过期与失效链接。修复复盘入口回归后无阻断项。",
+    "G15": "PASS F-190、D16、用户手册、架构和 SDK 同步更新。",
+    "G16": "PASS 绑定回执与隔离副本摘要 e294b75809d2f0788e5909e096052afd6eaf068757b06021dbd07396c4ebcc55，定向和完整验证无源码漂移。",
+    "G17": "PASS 实现提交和基线 4d06416 可追溯，保留 t072-3f0ca475 镜像和配套插件。",
+    "G18": "PASS 仅技术验收。本机交付另记，未授权版本标签或真实同步操作。"
+  }
+}
