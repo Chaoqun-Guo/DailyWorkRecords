@@ -1,0 +1,104 @@
+{
+  "task": "T-085",
+  "requirement": "R-03",
+  "criterion": "比较近两周工作量与变化，标明统计范围并核对去重",
+  "implementation": "backend/app/services/project_activity.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-085",
+    "time": "2027-01-01T09:56:13+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-081",
+      "T-082",
+      "T-083",
+      "T-084",
+      "T-085",
+      "T-086"
+    ],
+    "contract": "a1dd01cf9ed3baf8fc3c0a8b373ca599d451d22c421c37808ec1c1ada5154c55",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-081 --task T-082 --task T-083 --task T-084 --task T-085 --task T-086",
+    "fingerprint": "ed9d4a05ea540ecb0231e8c558f45da551402a5c9c9c60348278533a9024bef9",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "566 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "da10e94b1a329df90726260c54ee72bbb1457565",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "review": "按日期和当前归属复盘，区分当前完成数与历史重开次数，不推定工时。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-081 --task T-082 --task T-083 --task T-084 --task T-085 --task T-086",
+      "exit": 0,
+      "result": "566 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_baseline_drift tests/test_project_integration.py::test_schedule_scenario tests/test_project_integration.py::test_project_link_explorer tests/test_project_integration.py::test_pipeline_ledger tests/test_project_integration.py::test_project_workload tests/test_project_integration.py::test_repair_review tests/test_project_integration.py::test_governance_preview tests/test_business_loops.py::test_business_browser tests/test_project_integration.py::test_progress_and_stage_report tests/test_project_integration.py::test_breakdown tests/test_project_integration.py::test_planning_external_edit",
+      "exit": 0,
+      "result": "11 passed 含 test_project_workload 和隔离 Chrome"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "构建范围、合并冲突、重复及加密往返验真通过"
+    },
+    {
+      "command": "docker build --pull=false -t dailyworkrecords-backend:t081-f06b9be4 -f backend/Dockerfile .",
+      "exit": 0,
+      "result": "隔离白名单副本 sha256:863c2e383978637d75ab619886cf9c0f9849970f99bf5ec38338f8091591ba1e"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "Linux Python 3.11、324 文件摘要、依赖通过，37 passed"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_system_e2e_live.py --dwr-live-config=/tmp/isolated.env --dwr-live-writes",
+      "exit": 0,
+      "result": "无外网一次性后端与 rclone，模型为本地 HTTP 替身，11 passed"
+    },
+    {
+      "command": "python -Bu - < journey.py",
+      "exit": 0,
+      "result": "隔离候选两项目串联，5 到 7 天、三组关联、事件、两周统计、计划修复和报告。进程重启前后均通过。临时辅助脚本，核心用例见 test_project_workload"
+    },
+    {
+      "command": "python -Bu - < race.py",
+      "exit": 0,
+      "result": "禁网临时镜像，101 项并发两次应用分别返回 409 和 200，旧客户端修改保留估时，重启回读与严格检查通过。"
+    }
+  ],
+  "boundary": "六项同版本联合回归。排除的 11 项系统测试在隔离双容器单跑，不含真实外部服务、异地存储或现用业务写入。部署见项目状态。",
+  "gates": {
+    "G01": "PASS 比较近两周工作量与变化，标明统计范围并核对去重",
+    "G02": "PASS 14 天边界及双重关联单计、重开与移项验证，浏览器展开趋势数据。",
+    "G03": "PASS 沿用项目元数据、文件事务和插件订阅接口，无迁库",
+    "G04": "PASS 核对前端交互、接口请求响应和失败提示",
+    "G05": "PASS 14 天边界及双重关联单计、重开与移项验证，浏览器展开趋势数据。",
+    "G06": "PASS 镜像串联与重启复读，含系统备份与隔离恢复测试",
+    "G07": "PASS 定向验证异常与过期边界，完整回归通过",
+    "G08": "PASS 实体标识、归属和读回检查，严格一致性验证",
+    "G09": "PASS 认证路由、转义、合成数据隔离与敏感项复核",
+    "G10": "PASS 同事务读取当前状态和历史，事件按保留窗口计算。",
+    "G11": "PASS 566 passed, 0 skipped, system/e2e live NOT_RUN。单列系统测试见 checks",
+    "G12": "PASS 候选容器与浏览器分别验证",
+    "G13": "PASS 同版本完整回归，无源码漂移",
+    "G14": "PASS 按日期和当前归属复盘，区分当前完成数与历史重开次数，不推定工时。",
+    "G15": "PASS 文档联动及 trace 通过，核对实际入口、权限和限制",
+    "G16": "PASS 绑定提交、环境、指纹和任务回执",
+    "G17": "PASS 仅提交审查范围，回退基准 b9d7d5c",
+    "G18": "PASS 技术验收仅限候选，运行状态与用户签收单列"
+  }
+}
