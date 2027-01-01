@@ -1,0 +1,83 @@
+{
+  "task": "T-078",
+  "requirement": "R-03",
+  "criterion": "可解释健康度、趋势和风险分布，能定位项目",
+  "implementation": "frontend/js/components/project-list.js",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-078",
+    "time": "2027-01-01T05:56:52+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-078"
+    ],
+    "contract": "e7d7a98e5302a588da5bd9374b57519d28dd6a8b590fa82eadcff918ed8e09e8",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-078",
+    "fingerprint": "99948d6836a5b477303835d988182d2fb3cc7b5253bccf395891edbf8a1e52c1",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "558 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "594d2dcb773e21c6aa1355847d6648eff87511c0",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "未执行 11 项实机 system/e2e，未使用真实服务、异地存储或生产写入。部署只读检查另见项目状态。",
+  "review": "核对归属改变、状态窗口、聚合与筛选交互。无阻断项。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-078",
+      "exit": 0,
+      "result": "558 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "隔离构建范围与本机回环、冲突保护、加密传输及恢复验真通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t078-ddc36aa4 .",
+      "exit": 0,
+      "result": "白名单隔离副本 sha256:1a0b49bf2304e81480703d4de981754384ba42647fc1d350a077c5273ce7a1dc"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无外网无挂载 Linux Python 3.11，matched 323，29 passed, 1 warning in 31.30s"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_dashboard_scope tests/test_project_integration.py::test_project_follow_up tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "3 passed，完成重开、迁出过滤与驾驶舱筛选下钻通过"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 可解释健康度、趋势和风险分布，能定位项目",
+    "G02": "PASS 按有效归属统计两周任务变化，健康度按逾期优先分组，不改状态。",
+    "G03": "PASS 沿用既有服务、插件接口和单进程边界",
+    "G04": "PASS 核对页面字段、路由、数据类型与错误反馈",
+    "G05": "PASS 3 passed，完成重开、迁出过滤与驾驶舱筛选下钻通过",
+    "G06": "PASS 隔离验证读回，镜像测试含备份和恢复",
+    "G07": "PASS 定向覆盖边界和失败处理",
+    "G08": "PASS 检查实体标识、引用和删除可见性，未改变库结构",
+    "G09": "PASS 回环合成数据，认证路由，差异敏感项核查",
+    "G10": "PASS 独立检查读写竞争及失效状态，沿用互斥与事务",
+    "G11": "PASS 完整门禁实际执行，零跳过",
+    "G12": "PASS 隔离浏览器及镜像集成验证",
+    "G13": "PASS 原有回归通过且源码无漂移",
+    "G14": "PASS 核对归属改变、状态窗口、聚合与筛选交互。无阻断项。",
+    "G15": "PASS 已修订需求、架构和手册，trace 核查",
+    "G16": "PASS 当前提交与运行回执绑定",
+    "G17": "PASS 核对差异、排除私有数据，仅提交本任务范围",
+    "G18": "PASS 候选验收，用户与部署状态分别登记"
+  }
+}
