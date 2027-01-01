@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
-from app.exceptions import AppError
+from app.exceptions import AppError, SyncBusy
 from app.plugins.sdk import PluginContext
 from app.schemas.common import ok_response
 from app.schemas.knowledge import KnowledgeCreate
@@ -122,6 +123,153 @@ def _save_pipelines(ctx: PluginContext, items: list[dict[str, Any]]) -> None:
     atomic_write_text(_pipelines_path(ctx), json.dumps(items, ensure_ascii=False, indent=2))
 
 
+def _history(ctx):
+    path = ctx.data_dir / "executions.json"
+    if not path.exists():
+        return []
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
+        raise AppError("E-5003", "流水线历史异常，已暂停执行", 503)
+    return rows
+
+
+def _save_runs(ctx, rows):
+    limit = min(200, max(10, int(ctx.config.get("max_executions_history", 50))))
+    atomic_write_text(ctx.data_dir / "executions.json", json.dumps(rows[:limit], ensure_ascii=False))
+
+
+def _source_id(payload):
+    try:
+        return str(uuid.UUID(str(payload.get("id"))))
+    except ValueError:
+        return None
+
+
+def _signature(pipe, title, body, project):
+    fields = [pipe[k] for k in ("id", "name", "trigger_topic", "keyword_filter", "action_type", "action_config")]
+    return hashlib.sha256(json.dumps([fields, title, body.strip(), project], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _dispatch(ctx, pipe, topic, title, body, payload):
+    cfg = pipe.get("action_config") or {}
+    prefix = str(cfg.get("title_prefix") or "")
+    atype = pipe.get("action_type")
+    created_type = ""
+    created_id = ""
+
+    if atype == "create_task":
+        t = ctx.tasks.create_task(
+            TaskCreate(
+                project_id=payload.get("project_id") or None,
+                title=f"{prefix}{title}"[:180],
+                description=f"由流水线「{pipe['name']}」响应事件 `{topic}` 自动创建。\n\n{body[:500]}",
+                priority=str(cfg.get("priority") or "P2"),  # type: ignore[arg-type]
+            )
+        )
+        created_type = "task"
+        created_id = t["id"]
+    elif atype == "create_record":
+        r = ctx.records.create_record(
+            RecordCreate(
+                project_id=payload.get("project_id") or None,
+                type=str(cfg.get("type") or "log"),  # type: ignore[arg-type]
+                title=f"{prefix}{title}"[:180],
+                content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",
+                tags=["自动化流水线"],
+                status="active",
+                source="manual",
+            )
+        )
+        created_type = "record"
+        created_id = r["id"]
+    elif atype == "create_knowledge":
+        k = ctx.knowledge.create_article(
+            KnowledgeCreate(
+                project_id=payload.get("project_id") or None,
+                type=str(cfg.get("type") or "memory"),  # type: ignore[arg-type]
+                title=f"{prefix}{title}"[:180],
+                content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",
+                tags=["流水线沉淀"],
+            )
+        )
+        created_type = "knowledge"
+        created_id = k["id"]
+    elif atype == "send_notification":
+        delivery = ctx.notify.send(
+            title=f"{prefix}{title}"[:120],
+            content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body[:800]}",
+            event_type=f"pipeline:{topic}",
+        )
+        created_type = "notification"
+        created_id = ""
+
+        if not delivery.get("sent_count") or delivery.get("failed_count"):
+            raise AppError("E-5003", "未确认所有通知送达", 503)
+    else:
+        raise AppError("E-5003", "不支持的流水线动作", 503)
+    return created_type, created_id
+
+
+def _run(ctx, pipe, topic, title, body, payload, previous=None):
+    runs = _history(ctx)
+    row = dict(id=str(uuid.uuid4()), pipeline_id=pipe["id"], action=pipe["action_type"],
+               topic=topic if topic in get_args(TopicLiteral) else "other", source_id=_source_id(payload),
+               time=now_iso(ctx.settings.tz), state="unknown",
+               signature=_signature(pipe, title, body, payload.get("project_id")))
+    if previous:
+        prior = next((item for item in runs if item["id"] == previous and item["state"] == "retryable"), None)
+        if not prior:
+            raise AppError("E-4007", "已处理或记录失效", 409)
+        prior["state"] = "retried"
+        row["retry_of"] = previous
+    runs.insert(0, row)
+    # Persist a non-replayable reservation before any side effect, including a retry.
+    _save_runs(ctx, runs)
+    try:
+        kind, key = _dispatch(ctx, pipe, topic, title, body, payload)
+    except SyncBusy:
+        if row["source_id"] and payload.get("content") and topic in {"record.created", "record.updated", "task.created",
+                                        "task.completed", "knowledge.created"} and row["action"] != "send_notification":
+            row["state"] = "retryable"
+        else:
+            row["state"] = "blocked"
+        _save_runs(ctx, runs)
+        raise
+    except Exception:
+        row["state"] = "unconfirmed"
+        _save_runs(ctx, runs)
+        raise
+    row.update(state="success", target_type=kind, target_id=key)
+    _save_runs(ctx, runs)
+    pipe["run_count"] = int(pipe.get("run_count") or 0) + 1
+    pipe["last_run_at"] = row["time"]
+    return dict(pipeline_id=pipe["id"], pipeline_name=pipe["name"], action_type=pipe["action_type"],
+                created_entity_type=kind, created_entity_id=key, execution_id=row["id"])
+
+
+def _retry(ctx, key):
+    with _LOCK:
+        row = next((item for item in _history(ctx) if item["id"] == key), None)
+        if not row or row["state"] != "retryable":
+            raise AppError("E-4007", "仅允许重试未开始写入的锁冲突", 409)
+        items = _load_pipelines(ctx)
+        pipe = next((p for p in items if p["id"] == row["pipeline_id"] and p["enabled"]), None)
+        if not pipe or pipe["action_type"] == "send_notification":
+            raise AppError("E-4007", "原规则已停用或不可用", 409)
+        kind = row["topic"].split(".")[0]
+        read = {"record": ctx.records.get_record, "task": ctx.tasks.get_task, "knowledge": ctx.knowledge.get_article}[kind]
+        source = read(row["source_id"])
+        title = (source.get("title") or row["topic"]).strip()
+        body = (source.get("description" if kind == "task" else "content") or "").strip()
+        if not body or _signature(pipe, title, body, source.get("project_id")) != row["signature"]:
+            raise AppError("E-4007", "来源或规则已变化，无法安全重试", 409)
+        if row["topic"] == "task.completed" and source.get("status") != "done":
+            raise AppError("E-4007", "任务已重开", 409)
+        result = _run(ctx, pipe, row["topic"], title, body, source, key)
+        _save_pipelines(ctx, items)
+        return result
+
+
 def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title") or payload.get("name") or topic).strip()
     body = str(payload.get("content") or payload.get("summary") or json.dumps(payload, ensure_ascii=False)).strip()
@@ -142,70 +290,8 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
             if kw and kw not in haystack:
                 continue
 
-            cfg = pipe.get("action_config") or {}
-            prefix = str(cfg.get("title_prefix") or "")
-            atype = pipe.get("action_type")
-            created_type = ""
-            created_id = ""
-
-            if atype == "create_task":
-                t = ctx.tasks.create_task(
-                    TaskCreate(
-                        project_id=payload.get("project_id") or None,
-                        title=f"{prefix}{title}"[:180],
-                        description=f"由流水线「{pipe['name']}」响应事件 `{topic}` 自动创建。\n\n{body[:500]}",
-                        priority=str(cfg.get("priority") or "P2"),  # type: ignore[arg-type]
-                    )
-                )
-                created_type = "task"
-                created_id = t["id"]
-            elif atype == "create_record":
-                r = ctx.records.create_record(
-                    RecordCreate(
-                        project_id=payload.get("project_id") or None,
-                        type=str(cfg.get("type") or "log"),  # type: ignore[arg-type]
-                        title=f"{prefix}{title}"[:180],
-                        content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",
-                        tags=["自动化流水线"],
-                        status="active",
-                        source="manual",
-                    )
-                )
-                created_type = "record"
-                created_id = r["id"]
-            elif atype == "create_knowledge":
-                k = ctx.knowledge.create_article(
-                    KnowledgeCreate(
-                        project_id=payload.get("project_id") or None,
-                        type=str(cfg.get("type") or "memory"),  # type: ignore[arg-type]
-                        title=f"{prefix}{title}"[:180],
-                        content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body}",
-                        tags=["流水线沉淀"],
-                    )
-                )
-                created_type = "knowledge"
-                created_id = k["id"]
-            elif atype == "send_notification":
-                ctx.notify.send(
-                    title=f"{prefix}{title}"[:120],
-                    content=f"触发流水线：{pipe['name']} (`{topic}`)\n\n{body[:800]}",
-                    event_type=f"pipeline:{topic}",
-                )
-                created_type = "notification"
-                created_id = ""
-
-            pipe["run_count"] = int(pipe.get("run_count") or 0) + 1
-            pipe["last_run_at"] = ts
+            executions.append(_run(ctx, pipe, topic, title, body, payload))
             changed = True
-            executions.append(
-                {
-                    "pipeline_id": pipe["id"],
-                    "pipeline_name": pipe["name"],
-                    "action_type": atype,
-                    "created_entity_type": created_type,
-                    "created_entity_id": created_id,
-                }
-            )
         if changed:
             _save_pipelines(ctx, items)
 
@@ -381,6 +467,16 @@ def register(ctx: PluginContext) -> None:
             # A prior action can already have committed. Never replay this broadcast.
             raise AppError("E-5003", "流水线未完整执行，部分动作可能已生效，请先检查事件和目标数据", status_code=503)
         return ok_response(own["result"])
+
+    @router.get("/executions")
+    def executions():
+        with _LOCK:
+            return ok_response({"items": [{k: v for k, v in row.items() if k != "signature"}
+                                          for row in _history(ctx)]})
+
+    @router.post("/executions/{key}/retry")
+    def retry(key: str):
+        return ok_response(_retry(ctx, key))
 
     @router.get("/events")
     def list_events():

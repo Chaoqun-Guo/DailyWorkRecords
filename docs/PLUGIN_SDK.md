@@ -315,3 +315,7 @@ PUT /projects/{id} 修改 plan.parents（子任务 ID 到上级 ID）或 plan.du
 ### 工作记录关联推荐
 
 GET /records/{id}/suggestions 返回 revision 和 items。POST 同路径提交 kind、id、title、revision，返回更新后的记录。目标或记录变化、重复采纳、正文代码块未闭合导致双链无法解析时拒绝写入并返回 409。
+
+### 流水线执行历史与失败重试
+
+GET /plugins/workflow-pipelines/executions 返回持久历史。插件数据 executions.json 按 max_executions_history 保留最近 10 至 200 条（默认 50），无事件正文。POST /plugins/workflow-pipelines/executions/{id}/retry 仅对可重建的记录、任务、知识事件执行一项非通知动作。不重发事件。旧项、重复或变化返回 409，来源已删除可返回 404。初始化运行数据清理历史，定义保留沿用原策略。

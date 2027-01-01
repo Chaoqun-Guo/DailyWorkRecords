@@ -542,6 +542,10 @@ try {
       check(plugins.getRegisteredRoutes().length === ids.length, "lost working routes");
     } finally { api.get = original; }
     await Promise.all([plugins.loadActivePlugins(), plugins.loadActivePlugins()]);
+    step = "pipeline history";
+    location.hash = "#/workflow-pipelines";
+    await navigate();
+    await until(() => $("#wp-history")?.textContent.includes("暂无执行历史"), "history panel");
     step = "project plans";
     const p = await api.post("/projects",{name:"BrowserFlow",template:"research"});
     const dated = (await api.get("/projects/" + p.id + "/tasks")).items[0];

@@ -24,7 +24,7 @@ import httpx
 
 from app.config import Settings
 from app.database import Database
-from app.exceptions import AppError
+from app.exceptions import AppError, SyncBusy
 from app.repositories.sync_repo import SyncRepo
 from app.services.backup_service import BackupService
 from app.utils.file_utils import atomic_move, atomic_write_bytes, atomic_write_text, safe_join
@@ -118,7 +118,7 @@ class SyncService:
         lock_file = self._lock_path()
         meta_file = Path(f"{lock_file}.meta")
         if not _IN_PROC_SYNC_LOCK.acquire(blocking=False):
-            raise AppError(
+            raise SyncBusy(
                 "E-4007",
                 "同步锁已被占用，当前存在并发同步或合并任务正在运行",
                 status_code=409,
@@ -131,7 +131,7 @@ class SyncService:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 locked = True
             except BlockingIOError as exc:
-                raise AppError(
+                raise SyncBusy(
                     "E-4007",
                     "跨进程同步锁已被占用，已有同步任务正在运行",
                     status_code=409,

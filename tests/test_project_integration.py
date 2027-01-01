@@ -462,3 +462,30 @@ def test_record_matches(api, client):
     api("tasks/"+keys["task"],"PUT",project_id=b,confirm_cross_project=True)
     assert client.post("/api/v1/"+path,json=dict(kind="task",id=keys["task"],title="校准 Orbit",revision=stale["revision"])).status_code == 409
     assert not api("records/"+second)["task_id"]
+
+
+def test_pipeline_ledger(api, client):
+    from app.services.sync_service import _IN_PROC_SYNC_LOCK
+    base = "plugins/workflow-pipelines/"
+    pipe = api(base+"pipelines", "POST", name="Only", trigger_topic="record.created",
+               keyword_filter="RetryCase", action_type="create_task", enabled=True)
+    def history():
+        return api(base+"executions")["items"]
+    def fail():
+        with _IN_PROC_SYNC_LOCK:
+            client.app.state.plugin_manager.emit_event("record.created", rec)
+        row = history()[0]
+        assert row["state"] == "retryable" and "Private" not in str(history())
+        return "/api/v1/"+base+"executions/"+row["id"]+"/retry"
+    rec = api("records", "POST", title="Origin", content="Private")
+    rec = api("records/"+rec["id"], "PUT", title="RetryCase")
+    path = fail()
+    assert client.post(path).status_code == 200
+    assert client.post(path).status_code == 409
+    first, second = history()[:2]
+    assert first["retry_of"] == second["id"] and second["state"] == "retried"
+    assert api("tasks/"+first["target_id"])["title"] == "RetryCase"
+    path = fail()
+    api(base+"pipelines/"+pipe["id"], "PATCH", name="Changed")
+    assert client.post(path).status_code == 409
+    assert api("tasks?q=RetryCase")["total"] == 1

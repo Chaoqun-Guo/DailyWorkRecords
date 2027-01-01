@@ -356,7 +356,10 @@ export function register(uiCtx) {
             <input id="wp-trig-title" class="input" placeholder="测试事件标题…" value="测试事件联动触发" />
             <button type="button" class="btn btn-primary btn-sm" id="wp-trig-btn">▶ 广播事件</button>
           </div>
-          <div id="wp-events-list"></div>
+          <h3>执行历史</h3>
+          <p>仅在写入前发生锁冲突且来源和规则仍匹配时，可单独重试。结果未确认时先检查目标，勿重复广播。</p>
+          <div id="wp-history"></div>
+          <h3>进程内事件</h3><div id="wp-events-list"></div>
         </div>
       </div>
     `;
@@ -564,8 +567,39 @@ export function register(uiCtx) {
         : `<div class="wp-empty-box">暂无事件总线记录，广播会执行实际动作</div>`;
     }
 
+    async function history(seq) {
+      const panel = container.querySelector("#wp-history");
+      const labels = {unknown:"中断或结果不明", unconfirmed:"执行未确认", success:"成功", blocked:"不可重放",
+                      retryable:"写入前锁冲突", retried:"已转入重试"};
+      function ref(kind,id) {
+        const route = {knowledge:"knowledge",record:"notes",problem:"problems",task:"tasks"}[kind];
+        return route && id ? `<a href="#/${route}/${encodeURIComponent(id)}">${esc(id.slice(0,8))}</a>` : "—";
+      }
+      try {
+        const {items} = await uiCtx.api.get("executions");
+        if (seq !== loadSeq) return;
+        panel.innerHTML = items.map(row => `<div class="wp-card">
+          <strong>${esc(labels[row.state] || "待核查")}</strong> · ${esc(fmtTime(row.time))} · #${esc(row.id.slice(0,8))}
+          ${row.retry_of ? "重试自 #"+esc(row.retry_of.slice(0,8)) : ""}
+          <div>规则 ${esc(row.pipeline_id)} · ${esc(row.topic)} ${ref(row.topic.split(".")[0], row.source_id)}
+           → ${esc(row.action)} ${ref(row.target_type,row.target_id)}</div>
+          ${row.state === "retryable" ? `<button class="btn btn-sm" data-wp-retry="${esc(row.id)}">重试此动作</button>` : ""}
+          </div>`).join("") || "暂无执行历史";
+        for (const btn of panel.querySelectorAll("[data-wp-retry]")) btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            if (!await uiCtx.confirmDialog({title:"重试此动作",message:"将重新核对来源和规则，并实际创建目标。继续？",confirmText:"重试"})) return;
+            await uiCtx.api.post("executions/"+encodeURIComponent(btn.dataset.wpRetry)+"/retry", {});
+            uiCtx.showToast("重试成功", "success");
+          } catch (err) { uiCtx.showToast(err.message || "请核对执行历史", "error"); }
+          finally { btn.disabled = false; await loadData(); }
+        };
+      } catch { if (seq === loadSeq) panel.textContent = "执行历史读取失败，请刷新核查"; }
+    }
+
     async function loadData() {
       const seq = ++loadSeq;
+      history(seq);
       const params = new URLSearchParams();
       if (filterQ) params.set("q", filterQ);
       if (filterStatus) params.set("enabled", filterStatus);
@@ -722,6 +756,7 @@ export function register(uiCtx) {
         await uiCtx.refreshLookups?.();
       } catch (err) {
         uiCtx.showToast(err.message || "广播事件失败", "error");
+        await loadData();
       } finally {
         button.disabled = false;
       }

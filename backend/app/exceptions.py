@@ -29,6 +29,10 @@ class AppError(Exception):
         self.detail = detail
 
 
+class SyncBusy(AppError):
+    """The synchronization mutex refused entry before the mutation began."""
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register unified exception handlers on FastAPI app."""
 
