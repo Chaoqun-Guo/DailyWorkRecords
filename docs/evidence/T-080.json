@@ -1,0 +1,93 @@
+{
+  "task": "T-080",
+  "requirement": "R-08",
+  "criterion": "检测孤立数据与异常关联，提供无写入处置预览",
+  "implementation": "backend/app/services/integrity_service.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-080",
+    "time": "2027-01-01T09:15:36+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-080"
+    ],
+    "contract": "6d37455eba397a9b0c7cf2a91981f00f920c2e1d071e598db8f6b150d229a07e",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-080",
+    "fingerprint": "88f0761ff1f995a0d18dff62dabc06819f5014cb4e22afdb748537b11cda65e2",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "560 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "043ed8d0219f266e294004f6fe2d204380906dc4",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "离线套件排除的 11 项 system/e2e 已单独在无外网一次性双容器栈运行，模型使用本地 HTTP 替身。未使用真实外部服务、异地存储或生产业务写入。部署只读检查另见项目状态。",
+  "review": "复核认证、只读调用链、转义、文件原件和引用未改变。提示与严格异常分开。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-080",
+      "exit": 0,
+      "result": "560 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "隔离构建范围与本机回环、冲突保护、加密传输及恢复验真通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t080-9e1ab5c6 .",
+      "exit": 0,
+      "result": "白名单隔离副本 sha256:856f3e43bd9c8f744bb606038391d1477fe2a406d289a603a024af2b413107fa"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无外网无挂载 Linux Python 3.11，matched 324，31 passed, 1 warning in 31.28s"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_governance_preview tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "2 passed，注入孤立文件、失效目标、迁出里程碑，重复运行对照文件内容与关系；浏览器只读入口验证"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_system_e2e_live.py --dwr-live-config=/tmp/isolated.env --dwr-live-writes",
+      "exit": 0,
+      "result": "临时后端和 rclone 回环，11 passed，模型协议替身，未测真实模型"
+    },
+    {
+      "command": "python -Bu - < <临时目录>/journey.py",
+      "exit": 0,
+      "result": "无外网无挂载的最终镜像，合成两项目工作分解、关联、流水线、驾驶舱、报告和治理预览，Uvicorn 重启前后两次核对通过"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 检测孤立数据与异常关联，提供无写入处置预览",
+    "G02": "PASS 严格结果和独立关联提示分类显示，提供样例和处理建议。",
+    "G03": "PASS 沿用既有服务、插件接口和单进程边界",
+    "G04": "PASS 核对页面字段、路由、数据类型与错误反馈",
+    "G05": "PASS 2 passed，注入孤立文件、失效目标、迁出里程碑，重复运行对照文件内容与关系；浏览器只读入口验证",
+    "G06": "PASS 隔离验证读回，镜像测试含备份和恢复",
+    "G07": "PASS 定向覆盖边界和失败处理",
+    "G08": "PASS 检查实体标识、引用和删除可见性，未改变库结构",
+    "G09": "PASS 回环合成数据，认证路由，差异敏感项核查",
+    "G10": "PASS 独立检查读写竞争及失效状态，沿用互斥与事务",
+    "G11": "PASS 完整门禁实际执行，零跳过",
+    "G12": "PASS 隔离浏览器及镜像集成验证",
+    "G13": "PASS 原有回归通过且源码无漂移",
+    "G14": "PASS 复核认证、只读调用链、转义、文件原件和引用未改变。提示与严格异常分开。",
+    "G15": "PASS 已修订需求、架构和手册，trace 核查",
+    "G16": "PASS 当前提交与运行回执绑定",
+    "G17": "PASS 核对差异、排除私有数据，仅提交本任务范围",
+    "G18": "PASS 候选验收，用户与部署状态分别登记"
+  }
+}
