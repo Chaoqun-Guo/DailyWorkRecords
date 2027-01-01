@@ -225,17 +225,11 @@ def schedule(plan, tasks, today):
 
 def revision_of(value):
     import hashlib
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
 def plan_review(plan, baseline, tasks, timing, day, pid):
     from datetime import date
-    if baseline is not None:
-        try:
-            from app.schemas.project import ProjectBaseline
-            baseline = ProjectBaseline.model_validate(baseline).model_dump()
-        except ValueError as exc:
-            raise AppError("E-4007", "项目基线格式异常，请核对原件", 409) from exc
     revision = revision_of([pid, str(day), plan.model_dump(), baseline, {
         k: [t["title"], t["status"], t["due_date"]] for k, t in tasks.items()
     }])
@@ -251,6 +245,8 @@ def plan_review(plan, baseline, tasks, timing, day, pid):
     if baseline is None:
         return result
     try:
+        from app.schemas.project import ProjectBaseline
+        baseline = ProjectBaseline.model_validate(baseline).model_dump()
         original = baseline["tasks"]
         common = original.keys() & tasks.keys()
         due = {k for k in common if original[k] and date.fromisoformat(original[k]) < day}
@@ -263,15 +259,20 @@ def plan_review(plan, baseline, tasks, timing, day, pid):
                       expected=len(due), on_scope_done=len(due & complete),
                       late=sorted(due - complete), added=len(tasks)-len(common),
                       removed=len(original)-len(common))
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise AppError("E-4007", "项目基线异常，请核对原件", 409) from exc
+    except ValueError:
+        result["baseline_error"] = "历史基线格式或日期异常，已暂停偏差比较。请核对原件和备份后再重设基线。"
     return result
 
 
 def capture_baseline(plan, tasks, timing, timestamp):
     deadlines = {k: t["due_date"] or timing["deadlines"].get(k) for k, t in tasks.items()}
-    return dict(saved=timestamp, tasks=deadlines, done=sum(t["status"] == "done" for t in tasks.values()),
-                target=plan.end or timing["end"], forecast=timing["end"])
+    from app.schemas.project import ProjectBaseline
+    try:
+        return ProjectBaseline(saved=timestamp, tasks=deadlines,
+                               done=sum(t["status"] == "done" for t in tasks.values()),
+                               target=plan.end or timing["end"], forecast=timing["end"]).model_dump()
+    except ValueError as exc:
+        raise AppError("E-3001", "请先修正无效的任务截止日期或计划日期，再保存基线", 422) from exc
 
 
 def project_links(conn, project_id, records, members):

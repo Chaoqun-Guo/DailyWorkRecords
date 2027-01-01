@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8">
+<main id="main-content"></main><div id="modal-root"></div><div id="toast-container"></div>
+<script src="/vendor/markdown-it.min.js"></script>
+<script src="/vendor/dompurify.min.js"></script>
+<script type="module">
+import {api} from '/js/api.js';
+import {renderReports} from '/js/pages/reports.js';
+const $=s=>document.querySelector(s);
+const assert=(cond,msg)=>{if(!cond)throw Error(msg)};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let step="setup";
+try {
+  const flow="TEST_FLOW";
+  localStorage.setItem("worklog_access_token","fixture");
+  const a=await api.post("/reports/daily/generate",{date:"2026-10-01"});
+  const b=await api.post("/reports/daily/generate",{date:"2026-10-02"});
+  await renderReports($("main"),{param:a.id});
+  step="open";
+  $("#rd-toggle-edit").click();
+  const ta=$("#rd-content-area textarea.md-textarea");
+  assert(ta,"missing textarea");
+  ta.value="local draft "+flow;
+  ta.dispatchEvent(new Event("input",{bubbles:true}));
+  const old=api.put;
+  let attempts=0;
+  if(!["repeat","identity"].includes(flow))api.put=async()=>{attempts++;throw Error("offline")};
+  step="leave";
+  if(flow==="generate") $("#rep-gen-btn").click();
+  if(flow==="versions") $("#rd-versions").click();
+  if(flow==="repeat"){
+    await sleep(2500);
+    assert($("#rd-revision").textContent.includes("v2"),"missing saved version");
+    ta.value="second draft";
+    ta.dispatchEvent(new Event("input",{bubbles:true}));
+    await $('[data-rep-id="'+b.id+'"]').onclick();
+  }
+  if(flow==="switch") await $('[data-rep-id="'+b.id+'"]').onclick();
+  if(flow==="tab") await $('[data-rtype="weekly"]').onclick();
+  if(flow==="regen" || flow==="identity") $("#rd-regen").click();
+  await sleep(2700);
+  api.put=old;
+  const now=await api.get("/reports/"+a.id);
+  if(!["repeat","identity"].includes(flow)){
+    assert(attempts>0,"save not attempted");
+    assert(ta.isConnected && ta.value==="local draft "+flow,"draft detached on failure, stored="+(now.content===ta.value)+", attempts="+attempts);
+  } else if(flow==="repeat"){
+    assert(now.content===ta.value && now.version===3 && !ta.isConnected,"second save before switch");
+  } else {
+    assert(now.content===ta.value && now.version===2,"draft must be saved before confirmation");
+    const preview=$("#rd-content-area .markdown-body");
+    assert(!(preview && now.content===ta.value && !preview.textContent.includes(ta.value)),"screen differs from persisted v"+now.version);
+  }
+  document.body.dataset.result="passed";
+}catch(err){document.documentElement.dataset.failed=step+" "+err.message}
+</script>

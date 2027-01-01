@@ -122,3 +122,11 @@ class ProjectBaseline(BaseModel):
     done: int = Field(ge=0, strict=True)
     target: str | None
     forecast: str | None
+
+    @field_validator("tasks", "target", "forecast")
+    @classmethod
+    def check_dates(cls, value):
+        for day in value.values() if isinstance(value, dict) else (value,):
+            if day is not None and str(date.fromisoformat(day)) != day:
+                raise ValueError("日期应为 YYYY-MM-DD")
+        return value

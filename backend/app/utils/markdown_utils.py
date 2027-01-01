@@ -9,7 +9,7 @@ import yaml
 
 from app.exceptions import AppError
 
-_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 _TAG_RE = re.compile(r"(?:^|(?<=\s))#([\w\u4e00-\u9fff\-/]+)")
 _WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
@@ -59,8 +59,20 @@ def dump_markdown(frontmatter: dict[str, Any], body: str) -> str:
 
 
 def _strip_code(text: str) -> str:
-    without_fences = _FENCED_CODE_RE.sub("", text)
-    return _INLINE_CODE_RE.sub("", without_fences)
+    lines = []
+    fence = None
+    for line in text.splitlines(keepends=True):
+        match = _FENCE.match(line)
+        if fence:
+            if (match and match[1][0] == fence[0] and len(match[1]) >= len(fence)
+                    and not match[2].strip()):
+                fence = None
+        elif match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+            lines.append("\n")
+        else:
+            lines.append(line)
+    return _INLINE_CODE_RE.sub("", "".join(lines))
 
 
 def extract_inline_tags(body: str) -> list[str]:

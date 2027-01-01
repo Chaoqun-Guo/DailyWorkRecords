@@ -8,7 +8,7 @@ from app.repositories.project_repo import ProjectRepo
 from app.repositories.report_repo import ReportRepo
 
 
-def generate(service, req):
+def _snapshot(conn, req):
     start, end = map(date.fromisoformat, (req.start_date, req.end_date))
     length = (end - start).days + 1
     if not 1 <= length <= 366 or start.toordinal() <= length:
@@ -28,31 +28,41 @@ def generate(service, req):
     def compare(label, now, before):
         return f"- {label} {now}（上期 {before}，变化 {now-before:+d}）"
 
+    for pid in req.project_ids:
+        project = ProjectRepo.get_by_id(conn, pid)
+        if not project:
+            raise AppError("E-2001", "项目不存在或已回收，请重新选择", 404)
+        lines.extend(["", "## " + " ".join(project["name"].splitlines())])
+        for kind,label,table,field,condition in stages:
+            rows = conn.execute(
+                f"SELECT id,title,substr({field},1,10) AS day FROM {table} WHERE is_deleted=0 "
+                f"AND project_id=? {condition} AND substr({field},1,10) BETWEEN ? AND ? ORDER BY day DESC,id",
+                (pid, prior, req.end_date)).fetchall()
+            now = sum(row["day"] >= req.start_date for row in rows)
+            before = len(rows)-now
+            totals[label][0] += now
+            totals[label][1] += before
+            lines.append(compare(label,now,before))
+            sources.setdefault(kind, []).extend(row["id"] for row in rows)
+            if req.template == "detail":
+                for row in rows:
+                    name = " ".join((row["title"] or row["id"][:8]).splitlines())
+                    lines.append(f"  - {row['day']} · {name}")
+    lines[3:3] = ["", "## 合计", *(compare(label,*counts) for label,counts in totals.items())]
+    return path, lines, sources
+
+
+def generate(service, req):
     with service.db.write_lock, service.db.read_conn() as conn:
         conn.execute("BEGIN")
+        path, lines, sources = _snapshot(conn, req)
         existing = ReportRepo.get_by_path(conn, path)
-        for pid in req.project_ids:
-            project = ProjectRepo.get_by_id(conn, pid)
-            if not project:
-                raise AppError("E-2001", "项目不存在或已回收，请重新选择", 404)
-            lines.extend(["", "## " + " ".join(project["name"].splitlines())])
-            for kind,label,table,field,condition in stages:
-                rows = conn.execute(
-                    f"SELECT id,title,substr({field},1,10) AS day FROM {table} WHERE is_deleted=0 "
-                    f"AND project_id=? {condition} AND substr({field},1,10) BETWEEN ? AND ? ORDER BY day DESC,id",
-                    (pid, prior, req.end_date)).fetchall()
-                now = sum(row["day"] >= req.start_date for row in rows)
-                before = len(rows)-now
-                totals[label][0] += now
-                totals[label][1] += before
-                lines.append(compare(label,now,before))
-                sources.setdefault(kind, []).extend(row["id"] for row in rows)
-                if req.template == "detail":
-                    for row in rows:
-                        name = " ".join((row["title"] or row["id"][:8]).splitlines())
-                        lines.append(f"  - {row['day']} · {name}")
-    lines[3:3] = ["", "## 合计", *(compare(label,*counts) for label,counts in totals.items())]
-    return service._save_report(existing=existing, report_type="weekly", report_date=req.end_date,
+
+    def verify_sources(conn):
+        if _snapshot(conn, req) != (path, lines, sources):
+            raise AppError("E-4007", "跨项目来源已变化，请重新生成", 409)
+
+    return service._save_report(verify_sources=verify_sources, existing=existing, report_type="weekly", report_date=req.end_date,
                                 file_path=path, content="\n\n".join(lines), status="draft",
                                 source_label="auto-generated", sources=sources, start_date=req.start_date,
-                                end_date=req.end_date, force_new_version=req.force_new_version)
+                                end_date=req.end_date, expected_version=req.expected_version, force_new_version=req.force_new_version)

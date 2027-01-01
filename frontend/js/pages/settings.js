@@ -1790,7 +1790,7 @@ export async function renderSettings(container, { query } = {}) {
           ${groups || (preview.plans?.length ? "" : "当前规则未发现待核查项目")}
           ${(preview.plans || []).map(p=>`<p>项目计划 · ${escapeHtml(p.name)} · ${p.count == null ?
             "原件不可读或格式异常，请保留原件并核对备份" :
-            `失效引用 ${Number(p.count)} 项 <a data-plan-review href="#/projects/${encodeURIComponent(p.id)}?tab=plan">定位并核对</a>`}</p>`).join("")}</div>`,
+            `${p.baseline_error ? "历史基线异常 · " : ""}失效引用 ${Number(p.count)} 项 <a data-plan-review href="#/projects/${encodeURIComponent(p.id)}?tab=plan">定位并核对</a>`}</p>`).join("")}</div>`,
           onMount(modal, close) {
             modal.querySelectorAll("[data-plan-review]").forEach(a=>a.onclick=close);
           }});

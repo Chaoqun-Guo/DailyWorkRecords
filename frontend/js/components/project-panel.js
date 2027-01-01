@@ -371,13 +371,14 @@ function renderPlanReview(box, pid, data, tasks, reload) {
   const signed = n => n > 0 ? "+"+n : String(n);
   const dates = r.delay == null ? "暂无可比日期" : "预计偏差 "+signed(r.delay)+" 天";
   box.innerHTML = `<h3>计划基线与偏差</h3>
+    ${r.baseline_error ? '<p role="alert">'+esc(r.baseline_error)+'</p>' : ""}
     ${r.saved ? `<p>保存于 ${esc(r.saved)} · 原目标 ${esc(r.target || "未定")} · 原预测 ${esc(r.forecast || "未定")} · ${dates}</p>
       <p>基线时完成 ${Number(r.initial)}/${r.total} · 当前原范围已完成 ${r.done} · 新增 ${r.added} · 移出 ${r.removed}</p>
       <p>截至昨日仍在项目内且应完成 ${r.expected} 项，实际完成 ${r.on_scope_done} 项 · 差额 ${signed(-r.late.length)}</p>
       ${r.late.length ? "延期核对 · "+r.late.map(k=>entity({...tasks.get(k),kind:"task"})).join("、") : ""}` :
       "<p>保存当前任务范围和计划日期，后续可与实际进度比较。</p>"}
     <p>任务以截止日为准，未指定则取基线时的预计完成日。未排期不计入到期数，取消项仍需核对。</p>
-    <button class="btn btn-sm" id="save-baseline">${r.saved?"更新基线":"保存基线"}</button>
+    <button class="btn btn-sm" id="save-baseline">${r.baseline_error?"重设异常基线":r.saved?"更新基线":"保存基线"}</button>
     ${active.length ? '<button class="btn btn-sm" id="batch-estimate">批量估时与模拟</button>' : ""}`;
   box.querySelector("#save-baseline").onclick = () => form("确认保存计划基线",
     "<p>仅保留一份，保存将替换原基线。不会改动任务或目标日。</p>",

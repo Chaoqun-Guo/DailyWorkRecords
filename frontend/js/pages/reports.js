@@ -4,7 +4,7 @@ import { confirmDialog, openModal } from "../components/modal.js";
 import { renderPagination } from "../components/pagination.js";
 import { emptyState, skeletonLines } from "../components/skeleton.js";
 import { showToast } from "../components/toast.js";
-import { leaveProject, mountMarkdownEditor } from "../markdown-editor.js";
+import { leaveProject, mountMarkdownEditor, pendingMarkdownEditors } from "../markdown-editor.js";
 import { mountEntityActions } from "../plugin-loader.js";
 import { syncProjectOptions } from "../project-filters.js";
 import { store } from "../state.js";
@@ -112,13 +112,30 @@ export async function renderReports(container, { param } = {}) {
     }
   }
 
-  async function generateReport(forceNew = false, overrides = null) {
+  async function withSavedReport(action) {
+    if (container.inert || !container.isConnected) return;
+    container.inert = true;
+    try {
+      for (const guard of pendingMarkdownEditors(container)) {
+        if (!await guard.flush()) return;
+      }
+      if (container.isConnected) return await action();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      container.inert = false;
+    }
+  }
+
+  async function generateReport(forceNew = false, overrides = null, expectedVersion = null) {
+    const options = { force_new_version: forceNew, expected_version: expectedVersion };
     const request = ++selection;
     try {
       let rep;
       if (activeType === "daily") {
         const d = overrides?.date || container.querySelector("#rc-date").value || todayISO();
-        rep = await api.post("/reports/daily/generate", { date: d, force_new_version: forceNew });
+        overrides = { date: d };
+        rep = await api.post("/reports/daily/generate", { ...overrides, ...options });
       } else if (activeType === "weekly") {
         const s = overrides?.start_date || container.querySelector("#rc-start").value;
         const e = overrides?.end_date || container.querySelector("#rc-end").value;
@@ -126,15 +143,19 @@ export async function renderReports(container, { param } = {}) {
         const ids = overrides?.project_ids || [...container.querySelectorAll("#rc-portfolio input:checked")].map(box => box.value);
         if (template && !ids.length) return showToast("请先选择至少一个有效项目", "warning");
         overrides = {start_date:s, end_date:e, ...(template ? {template, project_ids:ids} : {})};
-        rep = await api.post(template ? "/reports/portfolio/generate" : "/reports/weekly/generate", {...overrides, force_new_version:forceNew});
+        rep = await api.post(template ? "/reports/portfolio/generate" : "/reports/weekly/generate", {...overrides, ...options});
         if (template && !rep.confirm_required) rep.portfolio = {template, project_ids:ids};
       } else if (activeType === "monthly") {
         const m = overrides?.month || container.querySelector("#rc-month").value;
-        rep = await api.post("/reports/monthly/generate", { month: m, force_new_version: forceNew });
+        overrides = { month: m };
+        rep = await api.post("/reports/monthly/generate", { ...overrides, ...options });
       } else {
         const pid = overrides?.project_id || container.querySelector("#rc-proj")?.value;
         if (!pid) return showToast("请先创建项目", "warning");
-        rep = await api.post(`/reports/project/${pid}/generate?force_new_version=${forceNew}`);
+        overrides = { project_id: pid };
+        const query = new URLSearchParams({force_new_version:forceNew});
+        if (expectedVersion != null) query.set("expected_version", expectedVersion);
+        rep = await api.post(`/reports/project/${pid}/generate?${query}`);
       }
 
       if (request !== selection) return;
@@ -145,7 +166,7 @@ export async function renderReports(container, { param } = {}) {
           confirmText: "生成新版本",
           dangerLevel: "medium",
         });
-        if (ok) return generateReport(true, overrides);
+        if (ok) return generateReport(true, overrides, rep.version);
         return;
       }
 
@@ -204,7 +225,7 @@ export async function renderReports(container, { param } = {}) {
       )
       .join("");
     panel.querySelectorAll("[data-rep-id]").forEach((el) => {
-      el.onclick = async () => {
+      el.onclick = () => withSavedReport(async () => {
         const request = ++selection;
         const rep = await api.get(`/reports/${el.dataset.repId}`);
         if (request !== selection || !container.isConnected) return;
@@ -212,7 +233,7 @@ export async function renderReports(container, { param } = {}) {
         editMode = false;
         loadList();
         renderDetail(rep);
-      };
+      });
     });
   }
 
@@ -222,7 +243,7 @@ export async function renderReports(container, { param } = {}) {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
         <div>
           <h2 style="margin:0">${rep.type.toUpperCase()} · ${escapeHtml(rep.report_date)}</h2>
-          <span style="font-size:12px;color:var(--color-text-muted)">版本 v${rep.version} (${rep.status}) · ${escapeHtml(rep.file_path)}</span>
+          <span style="font-size:12px;color:var(--color-text-muted)"><span id="rd-revision">版本 v${rep.version} (${rep.status})</span> · ${escapeHtml(rep.file_path)}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <select id="rd-polish-style" class="select select-sm" style="width:auto" title="AI 润色风格">
@@ -249,11 +270,19 @@ export async function renderReports(container, { param } = {}) {
     const area = detail.querySelector("#rd-content-area");
     mountEntityActions(detail.querySelector("#rd-plugin-actions"), "report", rep);
     if (editMode) {
+      let baseVersion = rep.version;
       editorInstance = mountMarkdownEditor(area, {
         initialValue: rep.content,
         onSave: async (val) => {
-          const updated = await api.put(`/reports/${rep.id}`, { content: val });
-          if (area.isConnected && currentReport?.id === rep.id) currentReport = updated;
+          const updated = await api.put(`/reports/${rep.id}`, { content: val, expected_version: baseVersion });
+          baseVersion = updated.version;
+          if (area.isConnected && currentReport?.id === rep.id) {
+            currentReport = updated;
+            detail.querySelector("#rd-revision").textContent = `版本 v${updated.version} (${updated.status})`;
+            const sources = detail.querySelector("#rd-sources");
+            sources.replaceChildren();
+            bindRelated(sources, "report", updated.id, updated.version);
+          }
           loadList();
         },
       });
@@ -328,7 +357,7 @@ export async function renderReports(container, { param } = {}) {
             saveBtn.disabled = true;
             saveBtn.textContent = "保存中…";
             try {
-              const updated = await api.put(`/reports/${targetRep.id}`, { content });
+              const updated = await api.put(`/reports/${targetRep.id}`, { content, expected_version: targetRep.version });
               if (!saveBtn.isConnected) return;
               close();
               if (!container.isConnected) return;
@@ -363,7 +392,7 @@ export async function renderReports(container, { param } = {}) {
       try {
         const res = await api.post(`/reports/${rep.id}/ai-polish`, { style });
         if (!polishBtn.isConnected) return;
-        openPolishModal(rep, res);
+        openPolishModal(currentReport, res);
       } catch (err) {
         if (!polishBtn.isConnected) return;
         showToast(err.message || "AI 润色失败", "error");
@@ -377,7 +406,7 @@ export async function renderReports(container, { param } = {}) {
 
     detail.querySelector("#rd-toggle-edit").onclick = async event => {
       const button = event.currentTarget;
-      if (editMode && editorInstance && editorInstance.getValue() !== currentReport.content) {
+      if (editMode && editorInstance && pendingMarkdownEditors(detail).length) {
         button.disabled = true;
         const ok = await editorInstance.saveNow();
         button.disabled = false;
@@ -399,7 +428,7 @@ export async function renderReports(container, { param } = {}) {
           const fresh = await api.get("/reports/" + rep.id);
           if (!this.isConnected || currentReport?.id !== rep.id) return;
           if (!fresh.portfolio?.project_ids?.length) throw new Error("缺少项目来源，请在上方重新选择");
-          return generateReport(false, {start_date:fresh.start_date,end_date:fresh.end_date,...fresh.portfolio});
+          return generateReport(false, {start_date:fresh.start_date,end_date:fresh.end_date,...fresh.portfolio}, currentReport.version);
         } catch (err) { showToast(err.message, "error"); return; }
       }
       const overrides =
@@ -410,7 +439,7 @@ export async function renderReports(container, { param } = {}) {
             : rep.type === "monthly"
               ? { month: rep.report_date.slice(0, 7) }
               : { project_id: rep.project_id };
-      generateReport(false, overrides);
+      return generateReport(false, overrides, currentReport.version);
     };
     detail.querySelector("#rd-copy").onclick = async () => {
       await copyToClipboard(currentReport.content);
@@ -426,6 +455,7 @@ export async function renderReports(container, { param } = {}) {
       URL.revokeObjectURL(url);
     };
     detail.querySelector("#rd-versions").onclick = async () => {
+      const baseVersion = currentReport.version;
       const vers = await api.get(`/reports/${rep.id}/versions`);
       openModal({
         title: "报告版本历史",
@@ -446,15 +476,15 @@ export async function renderReports(container, { param } = {}) {
           : "<p>暂无旧版本快照</p>",
         onMount: (box, close) => {
           box.querySelectorAll("[data-rep-rb]").forEach((btn) => {
-            btn.onclick = async () => {
-              const updated = await api.post(`/reports/${rep.id}/versions/${btn.dataset.repRb}/rollback`);
+            btn.onclick = () => withSavedReport(async () => {
+              const updated = await api.post(`/reports/${rep.id}/versions/${btn.dataset.repRb}/rollback?expected_version=${baseVersion}`);
               currentReport = updated;
               editMode = false;
               close();
               showToast(`已回滚至 v${btn.dataset.repRb}`, "success");
               await loadList();
               renderDetail(updated);
-            };
+            });
           });
         },
       });
@@ -474,6 +504,11 @@ export async function renderReports(container, { param } = {}) {
       detail.innerHTML = emptyState("📊", "选择左侧报告或点击「生成报告」");
       await loadList();
     };
+    for (const id of ["rd-polish", "rd-versions", "rd-regen", "rd-delete"]) {
+      const button = detail.querySelector("#" + id);
+      const handle = button.onclick;
+      button.onclick = event => withSavedReport(() => handle.call(button, event));
+    }
   }
 
   const applyReportFilterChange = () => {
@@ -504,7 +539,7 @@ export async function renderReports(container, { param } = {}) {
     applyReportFilterChange();
   };
   async function clearSelection() {
-    if (!await leaveProject(container, rProjEl, filterProject)) return false;
+    if (container.inert || !await leaveProject(container, rProjEl, filterProject)) return false;
     selection++;
     currentReport = editorInstance = null;
     editMode = false;
@@ -547,7 +582,7 @@ export async function renderReports(container, { param } = {}) {
     applyReportFilterChange();
   };
 
-  container.querySelector("#rep-gen-btn").onclick = () => generateReport(false);
+  container.querySelector("#rep-gen-btn").onclick = () => withSavedReport(() => generateReport(false));
   container.querySelectorAll("[data-rtype]").forEach((btn) => {
     btn.onclick = async () => {
       if (!await clearSelection()) return;

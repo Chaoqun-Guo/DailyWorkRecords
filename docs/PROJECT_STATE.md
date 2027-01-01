@@ -100,5 +100,6 @@
 |T-084|R-09|ENHANCEMENT|P1|插件事件监控及失败诊断|流水线执行历史|按事件及结果过滤，统计失败并提供安全诊断，不自动重放|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/frontend/index.js|tests/test_project_integration.py|T-084.json|仅保留窗口内事件|本项停止，等待新授权|release|
 |T-085|R-03|ENHANCEMENT|P2|项目复盘工作量与趋势|记录日期和状态历史|比较近两周工作量与变化，标明统计范围并核对去重|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-085.json|历史有保留上限|本项停止，等待新授权|release|
 |T-086|R-08|ENHANCEMENT|P2|治理异常定位与受控修复|项目计划和治理预览|按项目定位失效计划项，预览确认和复核后仅移除失效计划引用|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-086.json|其他异常只读，不自动修复|本项停止，等待新授权|release|
+|T-087|R-04|BUG|P1|修复上线前审查的七项缺陷并固化补充回归|F-193、F-194、F-196、F-198、F-201、F-203、F-204、F-205|保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/report_service.py|tests/test_prelaunch.py|NONE|回退须配套镜像及插件，异地及外部验收独立|复核发布门禁及兼容性，验收后发布 v2.4.0 并部署|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

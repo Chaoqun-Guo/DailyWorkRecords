@@ -33,7 +33,7 @@ def _svc(request: Request, db: Database) -> ReportService:
 def generate_daily_report(
     body: DailyReportGenerateRequest, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).generate_daily(body.date, body.force_new_version))
+    return ok_response(_svc(request, db).generate_daily(body.date, body.force_new_version, body.expected_version))
 
 
 @router.get("/daily/{target_date}")
@@ -50,7 +50,7 @@ def edit_daily_report(
     request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).edit_daily(target_date, body.content))
+    return ok_response(_svc(request, db).edit_daily(target_date, body.content, body.expected_version))
 
 
 @router.post("/weekly/generate")
@@ -58,7 +58,7 @@ def generate_weekly_report(
     body: WeeklyReportGenerateRequest, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
     return ok_response(
-        _svc(request, db).generate_weekly(body.start_date, body.end_date, body.force_new_version)
+        _svc(request, db).generate_weekly(body.start_date, body.end_date, body.force_new_version, body.expected_version)
     )
 
 
@@ -72,7 +72,7 @@ def generate_portfolio(body: PortfolioRequest, request: Request, db: Database = 
 def generate_monthly_report(
     body: MonthlyReportGenerateRequest, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).generate_monthly(body.month, body.force_new_version))
+    return ok_response(_svc(request, db).generate_monthly(body.month, body.force_new_version, body.expected_version))
 
 
 @router.post("/project/{project_id}/generate")
@@ -80,9 +80,10 @@ def generate_project_report(
     project_id: str,
     request: Request,
     force_new_version: bool = False,
+    expected_version: int | None = Query(None, ge=1),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).generate_project_report(project_id, force_new_version))
+    return ok_response(_svc(request, db).generate_project_report(project_id, force_new_version, expected_version))
 
 
 @router.get("")
@@ -122,7 +123,7 @@ def get_report(report_id: str, request: Request, db: Database = Depends(get_db))
 def edit_report(
     report_id: str, body: ReportUpdateRequest, request: Request, db: Database = Depends(get_db)
 ) -> dict[str, Any]:
-    return ok_response(_svc(request, db).edit_report(report_id, body.content))
+    return ok_response(_svc(request, db).edit_report(report_id, body.content, body.expected_version))
 
 
 @router.get("/{report_id}/versions")
@@ -137,10 +138,11 @@ def rollback_report_version(
     report_id: str,
     version_number: int,
     request: Request,
+    expected_version: int | None = Query(None, ge=1),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     """Rollback a report to a specified historical version snapshot."""
-    return ok_response(_svc(request, db).rollback_version(report_id, version_number))
+    return ok_response(_svc(request, db).rollback_version(report_id, version_number, expected_version))
 
 
 @router.get("/{report_id}/export")

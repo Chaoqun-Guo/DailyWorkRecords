@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import date
 from typing import Any
 
 from app.config import Settings
@@ -228,6 +229,8 @@ class ReportService:
         end_date: str | None = None,
         project_id: str | None = None,
         force_new_version: bool = False,
+        expected_version: int | None = None,
+        verify_sources=None,
     ) -> dict[str, Any]:
         with mutation(self, "report.save_report") as batch:
             with self.db.read_conn() as conn:
@@ -237,6 +240,11 @@ class ReportService:
                     project = ProjectRepo.get_by_id(conn, pid) if pid else None
                     if not project or not file_path.startswith(f"projects/{project['slug']}/summaries/"):
                         raise AppError("E-4007", "项目已变更，报告未保存，请刷新", status_code=409)
+            # A legacy editor can make the first edit only. Later writes must identify their base.
+            if source_label == "manual-edited" and existing and expected_version is None:
+                expected_version = 1
+            if expected_version is not None and (not current or current["version"] != expected_version):
+                raise AppError("E-4007", "报告版本已变化，请复制草稿，刷新后核对最新版本", 409)
             if current != existing:
                 raise AppError("E-4007", "报告已变更，请刷新后重试", status_code=409)
             if not existing and batch.target(file_path).exists():
@@ -271,6 +279,8 @@ class ReportService:
                     fm["generation_sources"] = sources
                 batch.entity(file_path, fm, content)
                 with batch.transaction() as conn:
+                    if verify_sources:
+                        verify_sources(conn)
                     snap_path = f"versions/{existing['id']}/v{existing['version']}.md"
                     if batch.target(snap_path).exists():
                         raise AppError("E-4007", "历史版本文件冲突", status_code=409)
@@ -307,12 +317,14 @@ class ReportService:
                     fm["generation_sources"] = sources
                 batch.entity(file_path, fm, content)
                 with batch.transaction() as conn:
+                    if verify_sources:
+                        verify_sources(conn)
                     ReportRepo.insert(conn, row)
                     ReportRepo.sync_fts(conn, rep_id, f"{report_type} {report_date}", content)
 
             return {**row, "content": content, "confirm_required": False}
 
-    def generate_daily(self, date_str: str | None = None, force_new_version: bool = False) -> dict[str, Any]:
+    def generate_daily(self, date_str: str | None = None, force_new_version: bool = False, expected_version: int | None = None) -> dict[str, Any]:
         target_date = date_str or today_str(self.settings.tz)
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_daily(conn, target_date)
@@ -354,6 +366,7 @@ class ReportService:
             sources=_sources(record=records, task=done_tasks + doing_tasks + todo_tasks[:8],
                              problem=resolved_probs + open_probs),
             source_label="auto-generated",
+            expected_version=expected_version,
             force_new_version=force_new_version,
         )
 
@@ -366,7 +379,7 @@ class ReportService:
         _, content = self.md.read_entity(row["file_path"])
         return {**row, "content": content, "versions": versions}
 
-    def edit_daily(self, target_date: str, content: str) -> dict[str, Any]:
+    def edit_daily(self, target_date: str, content: str, expected_version: int | None = None) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_daily(conn, target_date)
         return self._save_report(
@@ -377,6 +390,7 @@ class ReportService:
             content=content,
             status="edited",
             source_label="manual-edited",
+            expected_version=expected_version,
             force_new_version=True,
         )
 
@@ -385,6 +399,7 @@ class ReportService:
         start_date: str | None = None,
         end_date: str | None = None,
         force_new_version: bool = False,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         if not start_date or not end_date:
             s, e = week_bounds(None, self.settings.tz)
@@ -437,10 +452,11 @@ class ReportService:
             source_label="auto-generated",
             start_date=start_date,
             end_date=end_date,
+            expected_version=expected_version,
             force_new_version=force_new_version,
         )
 
-    def generate_monthly(self, month: str | None = None, force_new_version: bool = False) -> dict[str, Any]:
+    def generate_monthly(self, month: str | None = None, force_new_version: bool = False, expected_version: int | None = None) -> dict[str, Any]:
         m = month or today_str(self.settings.tz)[:7]
         start_date, end_date = month_bounds(m)
         file_path = f"reports/monthly/{m}.md"
@@ -476,10 +492,11 @@ class ReportService:
             source_label="auto-generated",
             start_date=start_date,
             end_date=end_date,
+            expected_version=expected_version,
             force_new_version=force_new_version,
         )
 
-    def generate_project_report(self, project_id: str, force_new_version: bool = False) -> dict[str, Any]:
+    def generate_project_report(self, project_id: str, force_new_version: bool = False, expected_version: int | None = None) -> dict[str, Any]:
         today = today_str(self.settings.tz)
         with self.db.write_lock, self.db.read_conn() as conn:
             conn.execute("BEGIN")
@@ -499,6 +516,7 @@ class ReportService:
                              problem=problems, project=[proj]),
             source_label="auto-generated",
             project_id=project_id,
+            expected_version=expected_version,
             force_new_version=force_new_version,
         )
 
@@ -540,7 +558,7 @@ class ReportService:
                                     project_ids=(meta.get("generation_sources") or {}).get("project", []))
         return {**row, "content": content, "versions": versions}
 
-    def edit_report(self, report_id: str, content: str) -> dict[str, Any]:
+    def edit_report(self, report_id: str, content: str, expected_version: int | None = None) -> dict[str, Any]:
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_by_id(conn, report_id)
         if not existing:
@@ -553,6 +571,7 @@ class ReportService:
             content=content,
             status="edited",
             source_label="manual-edited",
+            expected_version=expected_version,
             force_new_version=True,
         )
 
@@ -569,7 +588,7 @@ class ReportService:
                 v["content"] = ""
         return versions
 
-    def rollback_version(self, report_id: str, version_number: int) -> dict[str, Any]:
+    def rollback_version(self, report_id: str, version_number: int, expected_version: int | None = None) -> dict[str, Any]:
         """Restore a report's content to a historical snapshot as a new version."""
         with self.db.read_conn() as conn:
             existing = ReportRepo.get_by_id(conn, report_id)
@@ -580,18 +599,31 @@ class ReportService:
         if not target:
             raise AppError("E-2001", "历史版本不存在", status_code=404)
         target_meta, content = self.md.read_entity(target["file_path"])
+        if (target_meta.get("id") != report_id or target_meta.get("report_type") != existing["type"]
+                or target_meta.get("version") != version_number or not target_meta.get("report_date")):
+            raise AppError("E-4007", "报告快照身份或日期不完整，请核对原件", 409)
+        try:
+            day = date.fromisoformat(target_meta["report_date"])
+            if existing["type"] in ("weekly", "monthly"):
+                start = date.fromisoformat(target_meta["start_date"])
+                end = date.fromisoformat(target_meta["end_date"])
+                if start > end or end != day:
+                    raise ValueError("period")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AppError("E-4007", "历史报告日期或周期异常，无法安全回滚", 409) from exc
         return self._save_report(
             existing=existing,
             report_type=existing["type"],
-            report_date=existing["report_date"],
+            report_date=target_meta["report_date"],
             file_path=existing["file_path"],
             content=content,
             status="edited",
             source_label=f"rollback-v{version_number}",
             sources=target_meta.get("generation_sources"),
-            start_date=existing.get("start_date"),
-            end_date=existing.get("end_date"),
+            start_date=target_meta.get("start_date"),
+            end_date=target_meta.get("end_date"),
             project_id=existing.get("project_id"),
+            expected_version=expected_version,
             force_new_version=True,
         )
 

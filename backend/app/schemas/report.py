@@ -9,6 +9,8 @@ ReportPolishStyle = Literal["concise", "executive", "technical"]
 
 
 class _ReportPeriod(BaseModel):
+    expected_version: int | None = Field(default=None, ge=1, strict=True)
+
     @field_validator("date", "start_date", "end_date", "month", check_fields=False)
     @classmethod
     def validate_calendar(cls, value: str | None) -> str | None:
@@ -34,6 +36,7 @@ class MonthlyReportGenerateRequest(_ReportPeriod):
 
 
 class ReportUpdateRequest(BaseModel):
+    expected_version: int | None = Field(default=None, ge=1, strict=True)
     content: str = Field(..., min_length=1)
 
 

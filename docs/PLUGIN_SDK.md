@@ -318,6 +318,10 @@ GET /records/{id}/suggestions 返回 revision 和 items。POST 同路径提交 k
 
 ### 流水线执行历史与失败重试
 
+同一事件命中多条规则时，每条动作成功后先保存执行历史及该规则计数，再开始下一条。订阅器整体失败时查单条状态，已成功和结果不确定的动作不得整批重放。执行历史和规则文件分开写入，断电或磁盘失败时先按目标及历史核对。
+
+报告写入 `PUT /reports/{id}` 及日报编辑在 JSON 中传 `{"expected_version":2,"content":"正文"}`，下一次用成功响应的 `version`。旧客户端未传版本只兼容首次编辑 v1 或新建日报。生成请求可带同名字段，项目生成与版本回滚通过查询参数传递。重新生成需确认时沿用确认响应的版号。409 表示重新获取并人工合并，不可用新版号盲重试。
+
 GET /plugins/workflow-pipelines/executions 返回持久历史。插件数据 executions.json 按 max_executions_history 保留最近 10 至 200 条（默认 50），无事件正文。POST /plugins/workflow-pipelines/executions/{id}/retry 仅对可重建的记录、任务、知识事件执行一项非通知动作。不重发事件。旧项、重复或变化返回 409，来源已删除可返回 404。初始化运行数据清理历史，定义保留沿用原策略。
 
 ### 项目驾驶舱

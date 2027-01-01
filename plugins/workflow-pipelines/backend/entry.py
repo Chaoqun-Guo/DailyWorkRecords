@@ -274,12 +274,10 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
     title = str(payload.get("title") or payload.get("name") or topic).strip()
     body = str(payload.get("content") or payload.get("summary") or json.dumps(payload, ensure_ascii=False)).strip()
     haystack = f"{title}\n{body}".lower()
-    ts = now_iso(ctx.settings.tz)
     executions: list[dict[str, Any]] = []
 
     with _LOCK:
         items = _load_pipelines(ctx)
-        changed = False
         for pipe in items:
             if not pipe.get("enabled"):
                 continue
@@ -291,8 +289,7 @@ def _execute_pipelines_for_event(ctx: PluginContext, topic: str, payload: dict[s
                 continue
 
             executions.append(_run(ctx, pipe, topic, title, body, payload))
-            changed = True
-        if changed:
+            # A later rule can fail after this rule's action and log are durable.
             _save_pipelines(ctx, items)
 
     return {"topic": topic, "matched_count": len(executions), "executions": executions}

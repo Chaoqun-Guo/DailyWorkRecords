@@ -461,7 +461,7 @@ class IntegrityService:
         from collections import defaultdict
         from app.exceptions import AppError
         from app.repositories.markdown_repo import MarkdownRepo
-        from app.schemas.project import ProjectPlan
+        from app.schemas.project import ProjectBaseline, ProjectPlan
         from app.services.project_activity import stale_plan_items
 
         members = defaultdict(set)
@@ -476,8 +476,14 @@ class IntegrityService:
                     raise ValueError("id")
                 plan = ProjectPlan.model_validate(meta.get("plan", {}))
                 stale = stale_plan_items(plan, members[pid])
-                if stale:
-                    results.append(dict(id=pid, name=name, count=len(stale)))
+                issue = dict(id=pid, name=name, count=len(stale))
+                if meta.get("baseline") is not None:
+                    try:
+                        ProjectBaseline.model_validate(meta["baseline"])
+                    except ValueError:
+                        issue["baseline_error"] = True
+                if stale or issue.get("baseline_error"):
+                    results.append(issue)
             except (AppError, OSError, ValueError):
                 results.append(dict(id=pid, name=name, count=None))
         return results
