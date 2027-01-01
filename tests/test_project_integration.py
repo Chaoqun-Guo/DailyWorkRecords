@@ -489,3 +489,20 @@ def test_pipeline_ledger(api, client):
     api(base+"pipelines/"+pipe["id"], "PATCH", name="Changed")
     assert client.post(path).status_code == 409
     assert api("tasks?q=RetryCase")["total"] == 1
+
+
+def test_dashboard_scope(api):
+    pid = api("projects","POST",name="Trend")["id"]
+    def dashboard():
+        return next(p["dashboard"] for p in api("projects?include_follow_up=true")["items"] if p["id"] == pid)
+    assert dashboard()["health"] == "clear"
+    key = api("tasks","POST",project_id=pid,title="Task")["id"]
+    assert dashboard()["health"] == "normal"
+    for status in ("done","doing"):
+        api("tasks/"+key+"/status","PATCH",status=status)
+    points = dashboard()["history"]
+    assert len(points) == 14 and points[-1]["done"] == points[-1]["reopened"] == 1
+    api("tasks/"+key,"PUT",project_id=None)
+    assert not sum(p["done"] for p in dashboard()["history"])
+    api("problems","POST",project_id=pid,title="Issue")
+    assert dashboard()["health"] == "attention"

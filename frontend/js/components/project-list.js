@@ -44,15 +44,45 @@ export function mountProjectList(root, selected, open) {
   area.before(controls);
   const search = controls.querySelector("input"), focus = controls.querySelector("#proj-focus");
   const order = controls.querySelector("#proj-order"), status = root.querySelector("#proj-status-filter");
-  let projects = null, generation = 0;
+  let projects = null, generation = 0, level = "";
+  const levels = {overdue:"有逾期",attention:"需关注",normal:"推进中",clear:"无待结"};
+  const dashboard = document.createElement("section");
+  dashboard.className = "card";
+  dashboard.id = "project-dashboard";
+  controls.before(dashboard);
+
+  function summary(items) {
+    const points = (items[0]?.dashboard?.history || []).map(({day},i) => {
+      const total = key => items.reduce((n,p) => n + p.dashboard.history[i][key], 0);
+      return {day,done:total("done"), reopened:total("reopened")};
+    });
+    const max = Math.max(1,...points.flatMap(p => [p.done,p.reopened]));
+    dashboard.innerHTML = `<h3>项目驾驶舱 · ${items.length} 个项目</h3>
+      <p>按下方筛选统计。优先标记逾期，其次是七日内到期或有未解决问题。点击健康度查看对应项目。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries({"":"全部",...levels}).map(([key,label]) =>
+        `<button class="btn btn-sm ${key === level ? "btn-primary" : ""}" aria-pressed="${key === level}" data-health="${key}">${label} · ${items.filter(p=>!key || p.dashboard.health === key).length}</button>`).join("")}</div>
+      <p>近 14 天任务 · 完成 / 离开完成（次数）${items.some(p=>p.dashboard.limited) ? " · 部分项目仅含最近 500 次变化" : ""}</p>
+      <div style="display:flex;gap:6px;overflow:auto">${points.map(p => `<div style="flex:1;min-width:50px;text-align:center;font-size:12px">
+        <div>${p.done} / ${p.reopened}</div>
+        <div style="height:50px;display:flex;align-items:end;justify-content:center;gap:2px">
+          <span style="background:var(--color-success);width:12px;height:${100*p.done/max}%"></span>
+          <span style="background:var(--color-warning);width:12px;height:${100*p.reopened/max}%"></span></div>
+        ${esc(p.day.slice(5))}</div>`).join("")}</div>`;
+    for (const btn of dashboard.querySelectorAll("[data-health]")) btn.onclick = () => {
+      level = btn.dataset.health;
+      render();
+    };
+  }
 
   function render() {
     if (!projects) return;
     const q = search.value.trim().toLowerCase();
-    const filtered = projects.filter(p =>
+    const visible = projects.filter(p =>
       (!status.value || p.status === status.value) &&
       (!q || [p.name,p.slug,p.description].some(s => s?.toLowerCase().includes(q))) &&
       (focus.value === "clear" ? !remaining(p.follow_up) : !focus.value || p.follow_up[focus.value]));
+    summary(visible);
+    const filtered = visible.filter(p => !level || p.dashboard.health === level);
     if (order.value === "urgent") filtered.sort((a,b) => b.follow_up.overdue - a.follow_up.overdue ||
       b.follow_up.upcoming - a.follow_up.upcoming);
     if (order.value === "name") filtered.sort((a,b) => a.name.localeCompare(b.name,"zh-CN"));
@@ -78,6 +108,7 @@ export function mountProjectList(root, selected, open) {
     } catch {
       if (current !== generation) return;
       projects = null;
+      dashboard.replaceChildren();
       area.textContent = "无法加载项目跟进情况，请刷新列表重试。";
     }
   }

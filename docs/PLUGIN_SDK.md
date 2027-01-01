@@ -319,3 +319,7 @@ GET /records/{id}/suggestions 返回 revision 和 items。POST 同路径提交 k
 ### 流水线执行历史与失败重试
 
 GET /plugins/workflow-pipelines/executions 返回持久历史。插件数据 executions.json 按 max_executions_history 保留最近 10 至 200 条（默认 50），无事件正文。POST /plugins/workflow-pipelines/executions/{id}/retry 仅对可重建的记录、任务、知识事件执行一项非通知动作。不重发事件。旧项、重复或变化返回 409，来源已删除可返回 404。初始化运行数据清理历史，定义保留沿用原策略。
+
+### 项目驾驶舱
+
+GET /projects?include_follow_up=true 各项新增 dashboard。health 取 overdue、attention、normal 或 clear，history 逐日返回 day、done、reopened，limited 表示项目变化达 500 条窗口上限。默认项目查询无此字段。

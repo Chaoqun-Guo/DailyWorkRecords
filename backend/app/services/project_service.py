@@ -133,7 +133,37 @@ class ProjectService:
                       *, include_follow_up: bool = False) -> list[dict[str, Any]]:
         with self.db.read_conn() as conn:
             today = today_str(self.settings.tz) if include_follow_up else None
-            return ProjectRepo.list_projects(conn, status=status, sort=sort, follow_up_day=today)
+            if today:
+                conn.execute("BEGIN")
+            rows = ProjectRepo.list_projects(conn, status=status, sort=sort, follow_up_day=today)
+            if today:
+                self._dashboard(conn, rows, today)
+            return rows
+
+    @staticmethod
+    def _dashboard(conn, rows, today):
+        from collections import defaultdict
+        from datetime import date, timedelta
+        import json
+
+        owners = defaultdict(set)
+        for pid, key in conn.execute("SELECT project_id,id FROM tasks WHERE is_deleted=0 AND project_id IS NOT NULL"):
+            owners[pid].add(key)
+        logs = dict(conn.execute("SELECT key,value FROM app_config WHERE key LIKE 'project.activity:%'"))
+        dates = [str(date.fromisoformat(today) - timedelta(days=i)) for i in reversed(range(14))]
+        for row in rows:
+            pid, counts = row["id"], row["follow_up"]
+            health = ("overdue" if counts["overdue"] else "attention" if counts["issues"] or counts["upcoming"]
+                      else "normal" if counts["tasks"] or counts["milestones"] else "clear")
+            daily = {day: {"day":day, "done":0, "reopened":0} for day in dates}
+            entries = json.loads(logs.get("project.activity:"+pid, "[]"))
+            for event in entries:
+                point = daily.get(event["timestamp"][:10])
+                if not point or event["kind"] != "task" or event["id"] not in owners[pid]:
+                    continue
+                point["done"] += int(event["after"] == "done")
+                point["reopened"] += int(event["before"] == "done")
+            row["dashboard"] = dict(health=health, history=list(daily.values()), limited=len(entries) >= 500)
 
     @staticmethod
     def _alignment_target(milestone: dict[str, Any]) -> str | None:

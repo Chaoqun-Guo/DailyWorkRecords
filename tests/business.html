@@ -569,6 +569,10 @@ try {
     search.value = "browserflow";
     search.oninput();
     check(document.querySelectorAll("[data-proj-card]").length === 1, "portfolio filter");
+    check($('[data-health="overdue"]').textContent.includes("1"), "dashboard overdue");
+    $('[data-health="clear"]').click();
+    check(!document.querySelector("[data-proj-card]"), "dashboard drill-down");
+    $('[data-health=""]').click();
     $("#ph-edit").click();
     $("#project-goal").value = "Verify reload";
     await $("#project-submit").onclick();
