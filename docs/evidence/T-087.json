@@ -1,0 +1,104 @@
+{
+  "task": "T-087",
+  "requirement": "R-04",
+  "criterion": "保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退",
+  "implementation": "backend/app/services/report_service.py",
+  "test": "tests/test_prelaunch.py",
+  "run": {
+    "task": "T-087",
+    "time": "2027-01-01T20:33:59+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-087"
+    ],
+    "contract": "f0cb28d9fc84bf38790009d8f8ded97b67c6373750b28a236e6e14622d3b2557",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-087",
+    "fingerprint": "2e2cd2c0be1fa7c66f1cdd40ee08d9aa25575e694ab50db417e5f3d4e6be94ca",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "590 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "068b04e601224fcc83157ec55530480cf03d146f",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/OPERATIONS.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "11 项 system/e2e 使用隔离 HTTP、WebDAV 与模型替身，未使用真实外部服务、异地存储或生产写入。兼容性演练使用相同 Linux 依赖和合成数据。部署只读检查另见项目状态。",
+  "review": "独立轮次复查写锁、事务提交点、保存队列、版本冲突与历史元数据、异常基线保留、插件执行时序和镜像内容。修正保存后页面版本与来源按钮更新。未发现本次阻断问题。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-087",
+      "exit": 0,
+      "result": "590 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "隔离构建范围与本机回环、冲突保护、加密传输及恢复验真通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t087-8bd860b9 .",
+      "exit": 0,
+      "result": "白名单隔离副本 sha256:71850ac5ebac1ba50a0646fad366097b952dc2148bade5e096adf796bb145154"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_prelaunch.py tests/test_prelaunch_pipeline.py tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无外网无挂载 Linux Python 3.11，matched 324，54 passed, 1 warning in 73.50s (0:01:13)"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_prelaunch.py tests/test_prelaunch_ui.py tests/test_prelaunch_pipeline.py tests/test_reports.py tests/test_project_integration.py",
+      "exit": 0,
+      "result": "原审查 17 项中 11 项失败，现已纳入正式回归并扩充。定向 59 项通过零跳过，含 7 个 Chrome 草稿场景、旧写拒绝、回滚导出和筛选、重建及异常基线重设。"
+    },
+    {
+      "command": "docker build --pull=false -f docker/sync.Dockerfile -t dailyworkrecords-sync:t087-8bd860b9 .",
+      "exit": 0,
+      "result": "sha256:9fbb43e6be64b2ee73e76c5b9c7bd67dff284efeecf11ae0e99d8d7f98e7f711，断网容器 sh -n、同步脚本与规则摘要及 rclone v1.76.0 通过，未替换同步服务"
+    },
+    {
+      "command": "python3 -IB withmock.py && docker run (network none) python -Bu - <race.py && docker run (network none) python -Bu - <journey.py",
+      "exit": 0,
+      "result": "临时合成探针，11 项 system/e2e 通过。101 项任务并发 409/200，计划、关联、报告、事件、治理和复盘跨进程验证通过"
+    },
+    {
+      "command": "docker run (network none) sh -ec 'cd /tmp; tar -xf -; python -Bu compat.py'",
+      "exit": 0,
+      "result": "临时多进程演练。ca4fc5b 创建后新版升级，回退 cdb49cd 编辑再升级保留目标、3 天工期和基线。负对照 ca4fc5b 编辑新数据丢字段且严格检查仍绿，禁止作为写入回退点"
+    },
+    {
+      "command": "make context && make webdav (base references)",
+      "exit": 0,
+      "result": "Python 3.11 slim sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34，rclone sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466，依赖及约束纳入候选指纹"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退",
+    "G02": "PASS F-204、F-205。报告切换前等待写入，快照校验，跨项目复算，日期校验及只读告警，代码围栏与流水线部分成功处理。初次发现路由形参错误已修，随后补测使一次 52 项通过的回执失效，已全部重跑。",
+    "G03": "PASS 沿用既有服务、插件接口和单进程边界",
+    "G04": "PASS 核对页面字段、路由、数据类型与错误反馈",
+    "G05": "PASS 原审查 17 项中 11 项失败，现已纳入正式回归并扩充。定向 59 项通过零跳过，含 7 个 Chrome 草稿场景、旧写拒绝、回滚导出和筛选、重建及异常基线重设。",
+    "G06": "PASS 隔离验证读回，镜像测试含备份和恢复",
+    "G07": "PASS 定向覆盖边界和失败处理",
+    "G08": "PASS 检查实体标识、引用和删除可见性，未改变库结构",
+    "G09": "PASS 回环合成数据，认证路由，差异敏感项核查",
+    "G10": "PASS 独立检查读写竞争及失效状态，沿用互斥与事务",
+    "G11": "PASS 完整门禁实际执行，零跳过",
+    "G12": "PASS 隔离浏览器及镜像集成验证",
+    "G13": "PASS 原有回归通过且源码无漂移",
+    "G14": "PASS 独立轮次复查写锁、事务提交点、保存队列、版本冲突与历史元数据、异常基线保留、插件执行时序和镜像内容。修正保存后页面版本与来源按钮更新。未发现本次阻断问题。",
+    "G15": "PASS 已修订需求、架构和手册，trace 核查",
+    "G16": "PASS 当前提交与运行回执绑定",
+    "G17": "PASS 核对差异、排除私有数据，仅提交本任务范围",
+    "G18": "PASS 候选验收，用户与部署状态分别登记"
+  }
+}
