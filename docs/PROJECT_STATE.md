@@ -2,9 +2,9 @@
 
 当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版。最新验收 5df3627，见 [T-079](evidence/T-079.json)。2027-01-01T09:18:48+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 4e21c3a6fb9a，镜像 dailyworkrecords-backend:t079-5f39d182（20d5fe861d72）。回退保留 048e0dc 配套插件与 dailyworkrecords-backend:t078-ddc36aa4，回退需另行授权。未迁库或创建标签。
+本机运行 v2.3.0 后续开发版。最新验收 43b4ac0，见 [T-080](evidence/T-080.json)。2027-01-01T09:23:54+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 e12d62ccf766，镜像 dailyworkrecords-backend:t080-9e1ab5c6（856f3e43bd9c）。回退保留 0a1eed6 配套插件与 dailyworkrecords-backend:t079-5f39d182，回退需另行授权。未迁库或创建标签。
 
-已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。已只读检查跨项目报告模板入口和周报列表，未在现用环境生成报告。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
+已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。Chrome 151 实机只读核对五种任务视图、工作分解、记录推荐、流水线历史、驾驶舱、跨项目模板和治理预览，预览无待核查项。未执行采纳、重试、报告生成或修复。隔离六项串联及重启、双容器 11 项（模型模拟）见 T-080 证据。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
 
 原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
@@ -93,6 +93,6 @@
 |T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|T-077.json|结果不明禁止重放|本项停止，等待新授权|release|
 |T-078|R-03|ENHANCEMENT|P2|项目驾驶舱|项目进展和变化|可解释健康度、趋势和风险分布，能定位项目|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/components/project-list.js|tests/test_project_integration.py|T-078.json|历史窗口有限|本项停止，等待新授权|release|
 |T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/portfolio.py|tests/test_project_integration.py|T-079.json|人工复核共享范围|本项停止，等待新授权|release|
-|T-080|R-08|ENHANCEMENT|P2|全局数据治理预览|关联和完整性|检测孤立数据与异常关联，提供无写入处置预览|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|T-080.json|预览不修改数据|本项停止，等待新授权|release|
+|T-080|R-08|ENHANCEMENT|P2|全局数据治理预览|关联和完整性|检测孤立数据与异常关联，提供无写入处置预览|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|T-080.json|预览不修改数据|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
