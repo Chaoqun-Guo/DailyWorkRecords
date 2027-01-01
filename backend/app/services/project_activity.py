@@ -148,8 +148,15 @@ def progress(conn, project, md, today, tasks, records, problems):
         return dict(id=item["id"], title=item["title"], status=item["status"],
                     changes=history[kind, item["id"]], records=links[kind, item["id"]])
 
+    timing = schedule(plan, by_id, day)
+    review = plan_review(plan, meta.get("baseline"), by_id, timing, day, project["id"])
+    for key in review["late"]:
+        alert("落后于基线", "task", by_id[key])
+    if (review["delay"] or 0) > 0:
+        alert("预计晚于基线", "project", project, project["name"])
     return dict(as_of=today, plan=plan.model_dump(include={"goal", "start", "end"}),
-                schedule=schedule(plan, by_id, day), recent_records=recent, record_count=len(records),
+                workload=workload(day, records, tasks, problems, history),
+                schedule=timing, review=review, recent_records=recent, record_count=len(records),
                 milestones=[{key: m[key] for key in ("id", "title", "target_date")} for m in milestones],
                 alerts=alerts, ready=ready, waiting=waiting,
                 tasks=[dict(**entry("task", t), priority=t["priority"], due=t["due_date"],
@@ -209,6 +216,122 @@ def schedule(plan, tasks, today):
     end = None
     if not incomplete and span and span - 1 <= (date.max - start).days:
         end = start + timedelta(days=span - 1)
-    return dict(tree=tree, start=str(start), incomplete=incomplete, critical=[k for k in finish if k in critical],
+    deadlines = {k: str(start + timedelta(days=n-1)) for k, n in finish.items()
+                 if n - 1 <= (date.max - start).days}
+    return dict(deadlines=deadlines, tree=tree, start=str(start), incomplete=incomplete, critical=[k for k in finish if k in critical],
                 days=None if incomplete else span, end=str(end) if end else None,
                 variance=(end - date.fromisoformat(plan.end)).days if end and plan.end else None)
+
+
+def revision_of(value):
+    import hashlib
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def plan_review(plan, baseline, tasks, timing, day, pid):
+    from datetime import date
+    if baseline is not None:
+        try:
+            from app.schemas.project import ProjectBaseline
+            baseline = ProjectBaseline.model_validate(baseline).model_dump()
+        except ValueError as exc:
+            raise AppError("E-4007", "项目基线格式异常，请核对原件", 409) from exc
+    revision = revision_of([pid, str(day), plan.model_dump(), baseline, {
+        k: [t["title"], t["status"], t["due_date"]] for k, t in tasks.items()
+    }])
+    def describe(key):
+        if key in tasks:
+            return tasks[key]["title"] + " · " + key[:8]
+        return "已移出或回收 · " + revision_of([pid, key])[:8]
+
+    stale = [dict(field=item["field"], key=describe(item["key"]),
+                  value=item["value"] if item["field"] == "durations" else describe(item["value"]))
+             for item in stale_plan_items(plan, tasks)]
+    result = dict(revision=revision, saved=None, late=[], delay=None, stale=stale)
+    if baseline is None:
+        return result
+    try:
+        original = baseline["tasks"]
+        common = original.keys() & tasks.keys()
+        due = {k for k in common if original[k] and date.fromisoformat(original[k]) < day}
+        complete = {k for k in common if tasks[k]["status"] == "done"}
+        target = baseline["target"]
+        if target and timing["end"]:
+            result["delay"] = (date.fromisoformat(timing["end"]) - date.fromisoformat(target)).days
+        result.update(saved=baseline["saved"], target=target, forecast=baseline["forecast"],
+                      total=len(original), initial=baseline["done"], done=len(complete),
+                      expected=len(due), on_scope_done=len(due & complete),
+                      late=sorted(due - complete), added=len(tasks)-len(common),
+                      removed=len(original)-len(common))
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise AppError("E-4007", "项目基线异常，请核对原件", 409) from exc
+    return result
+
+
+def capture_baseline(plan, tasks, timing, timestamp):
+    deadlines = {k: t["due_date"] or timing["deadlines"].get(k) for k, t in tasks.items()}
+    return dict(saved=timestamp, tasks=deadlines, done=sum(t["status"] == "done" for t in tasks.values()),
+                target=plan.end or timing["end"], forecast=timing["end"])
+
+
+def project_links(conn, project_id, records, members):
+    """One edge per unordered pair, retaining all explicit directions and sources."""
+    edges = {}
+
+    def connect(source, target, reason):
+        if source == target or any(i not in members.get(k, {}) for k, i in (source, target)):
+            return
+        pair = tuple(sorted((source, target)))
+        direction = "forward" if pair[0] == source else "reverse"
+        edges.setdefault(pair, {"forward": set(), "reverse": set()})[direction].add(reason)
+
+    for row in records:
+        for kind in ("task", "problem"):
+            connect(("record", row["id"]), (kind, row.get(kind+"_id")), "记录关联")
+    for kind, table in (("record", "records"), ("problem", "problems"), ("knowledge", "knowledge_articles")):
+        for key, target_kind, target_id in conn.execute(
+            f"SELECT w.source_id,w.target_type,w.target_id FROM wikilinks w JOIN {table} s ON s.id=w.source_id "
+            "WHERE w.source_type=? AND s.project_id=? AND s.is_deleted=0 AND w.target_id IS NOT NULL",
+            (kind, project_id)
+        ):
+            connect((kind, key), (target_kind, target_id), "正文双链")
+
+    def endpoint(kind, key):
+        return dict(kind=kind, id=key, title=members[kind][key])
+
+    return [dict(left=endpoint(*a), right=endpoint(*b), forward=sorted(m["forward"]),
+                 reverse=sorted(m["reverse"])) for (a, b), m in sorted(edges.items())]
+
+
+def workload(day, records, tasks, problems, history):
+    """Daily volume on current members. Reopening counts events, not a historic inventory."""
+    from datetime import timedelta
+    series = {str(day - timedelta(days=i)): dict(records=0, completed=0, resolved=0, reopened=0)
+              for i in reversed(range(14))}
+
+    def add(field, stamp):
+        key = (stamp or "")[:10]
+        if key in series:
+            series[key][field] += 1
+
+    for row in records:
+        add("records", row["record_date"])
+    for row in tasks:
+        if row["status"] == "done":
+            add("completed", row["completed_at"])
+        for change in history["task", row["id"]]:
+            if change["before"] == "done" and change["after"] in ("doing", "todo"):
+                add("reopened", change["timestamp"])
+    for row in problems:
+        if row["status"] == "resolved":
+            add("resolved", row["resolved_at"])
+    return [dict(day=k, **values) for k, values in series.items()]
+
+
+def stale_plan_items(plan, members):
+    obsolete = []
+    for field in ("parents", "predecessors", "durations"):
+        for key, value in getattr(plan, field).items():
+            if key not in members or (field != "durations" and value not in members):
+                obsolete.append(dict(field=field, key=key, value=value))
+    return obsolete

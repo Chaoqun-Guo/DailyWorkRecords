@@ -331,3 +331,12 @@ POST /reports/portfolio/generate 传 start_date、end_date、project_ids 和 tem
 ### 全局数据治理预览
 
 认证 GET /system/governance-preview 提供 read_only、consistent 和 groups。组含 severity、label、count、action 和最多 50 条 samples。仅返回定位标识和建议，不回传正文。不得将提示用作自动处置依据。
+
+
+### 计划评审与事件诊断
+
+认证 GET /projects/{id}/progress 的 review.revision 供 POST /projects/{id}/planning 使用。每次操作传 revision、action。保存基线用 baseline 和 confirmation 为 BASELINE。试算用 simulate 及 estimates（活动任务 ID 到 1～3650 整数或 null），返回 schedule 和 confirmation。应用用 apply 原样回传两项输入和试算确认值。先核对 review.stale，再由用户明确确认才能用 repair 和 confirmation 为 REPAIR。写入成功后重新 GET。409 表示版本冲突或预览失效，422 表示输入不合法。确认值不代替认证。
+
+progress.links 的 left、right 是实体端点，forward 和 reverse 列出各方向的依据。workload 按日升序返回 14 个点，含 records、completed、resolved、reopened。治理预览 plans 只提供待核对的项目 id、name 和失效项 count，null 表示原件需人工核查。
+
+GET /plugins/workflow-pipelines/events 每项返回 topic、source、emitted_at、subscriber_count、failed 插件 ID 列表及 outcomes 的 plugin_id 和 ok。原来的 payload_keys、订阅返回值与错误原文不再回传。请改用状态及插件 ID 排查，不能根据事件状态自动广播。

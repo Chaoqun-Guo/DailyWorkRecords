@@ -17,9 +17,10 @@ from app.schemas.project import (
     ProjectKnowledgeLinkCreate,
     ProjectSummaryCreate,
     ProjectUpdate,
+    PlanReview,
 )
 from app.services.project_service import ProjectService
-from app.services.project_activity import project_snapshot
+from app.services.project_activity import project_links, project_snapshot
 from app.utils.time_utils import today_str
 from app.services.record_service import RecordService
 from app.services.task_service import TaskService
@@ -114,8 +115,14 @@ def get_project_progress(project_id: str, request: Request, db: Database = Depen
         members["knowledge"] = dict(conn.execute(
             "SELECT id, title FROM knowledge_articles WHERE project_id=? AND is_deleted=0", (project_id,)
         ))
+        summary["links"] = project_links(conn, project_id, records, members)
         summary["events"] = request.app.state.plugin_manager.project_events(project_id, members)
     return ok_response(summary)
+
+
+@router.post("/{project_id}/planning")
+def review_planning(project_id: str, body: PlanReview, request: Request, db: Database = Depends(get_db)):
+    return ok_response(_svc(request, db).review_plan(project_id, body))
 
 
 @router.get("/{project_id}/timeline")

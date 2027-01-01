@@ -222,6 +222,83 @@ class ProjectService:
             "progress_percent": round((done_t / total_t) * 100) if total_t > 0 else 0,
         }
 
+    def review_plan(self, project_id, request):
+        from datetime import date
+        from app.services.project_activity import capture_baseline, plan_review, schedule, revision_of
+
+        def load(conn):
+            row = ProjectRepo.get_by_id(conn, project_id)
+            if not row:
+                raise AppError("E-2001", "项目不存在", 404)
+            from app.utils.markdown_utils import parse_markdown
+            raw = self.md.resolve_rel(row["file_path"]).read_bytes()
+            meta, _ = parse_markdown(raw.decode("utf-8"))
+            # Keep original line endings and blank lines in the document body.
+            delimiter = re.search(rb"\r?\n---(?:\r?\n|$)", raw)
+            if not delimiter:
+                raise AppError("E-4007", "项目文件头不完整", 409)
+            body = raw[delimiter.end():]
+            plan = self._read_plan(meta)
+            items, _ = TaskRepo.list_tasks(conn, project_id=project_id, page_size=-1)
+            tasks = {t["id"]: t for t in items}
+            day = date.fromisoformat(today_str(self.settings.tz))
+            timing = schedule(plan, tasks, day)
+            review = plan_review(plan, meta.get("baseline"), tasks, timing, day, project_id)
+            if meta.get("id") != project_id or request.revision != review["revision"]:
+                raise AppError("E-4007", "项目或任务已变化，请刷新后重新核对", 409)
+            return row, meta, raw, body, plan, tasks, day, timing
+
+        def simulate(plan, tasks, day):
+            if not request.estimates or any(
+                tasks.get(k, {}).get("status") not in ("todo", "doing") for k in request.estimates
+            ):
+                raise AppError("E-3001", "请选择当前项目待办或进行中的任务", 422)
+            for key, value in request.estimates.items():
+                if value is None:
+                    plan.durations.pop(key, None)
+                else:
+                    plan.durations[key] = value
+            if len(plan.durations) > 5000:
+                raise AppError("E-3001", "估时数量超限", 422)
+            return dict(schedule=schedule(plan, tasks, day),
+                        confirmation=revision_of([request.revision, request.estimates]))
+
+        if request.action == "simulate":
+            with self.db.write_lock, self.db.read_conn() as conn:
+                conn.execute("BEGIN")
+                _, _, _, _, plan, tasks, day, _ = load(conn)
+                return simulate(plan, tasks, day)
+        with mutation(self, "project.planning") as batch, batch.transaction() as conn:
+            row, meta, raw, body, plan, tasks, day, timing = load(conn)
+            ts = now_iso(self.settings.tz)
+            if request.action == "apply":
+                preview = simulate(plan, tasks, day)
+                if request.confirmation != preview["confirmation"]:
+                    raise AppError("E-4007", "请重新模拟后再应用", 409)
+                meta.setdefault("plan", {})["durations"] = plan.durations
+            elif request.action == "repair" and request.confirmation == "REPAIR" and not request.estimates:
+                from app.services.project_activity import stale_plan_items
+                stale = stale_plan_items(plan, tasks)
+                if not stale:
+                    raise AppError("E-4007", "无待修复计划项", 409)
+                # Preserve even unknown metadata. Only remove the previewed orphan keys.
+                for item in stale:
+                    del meta["plan"][item["field"]][item["key"]]
+                self._read_plan(meta)
+            elif request.action == "baseline" and request.confirmation == "BASELINE" and not request.estimates:
+                meta["baseline"] = capture_baseline(plan, tasks, timing, ts)
+            else:
+                raise AppError("E-3001", "请先核对本次操作并明确确认", 422)
+            updated = {**row, "updated_at": ts}
+            meta["updated_at"] = ts
+            from app.utils.markdown_utils import dump_markdown
+            path = row["file_path"]
+            batch.put(path, dump_markdown(meta, "").encode() + body)
+            if path in batch.changes and batch.changes[path][0] != raw:
+                raise AppError("E-4007", "项目文件已改变，请刷新后重试", 409)
+            ProjectRepo.update(conn, project_id, updated)
+        return {"saved": True}
+
     def update_project(self, project_id: str, req: ProjectUpdate) -> dict[str, Any]:
         with mutation(self, "project.update_project") as batch:
             with self.db.read_conn() as conn:

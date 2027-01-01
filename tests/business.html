@@ -555,6 +555,10 @@ try {
     location.hash = "#/workflow-pipelines";
     await navigate();
     await until(() => $("#wp-history")?.textContent.includes("暂无执行历史"), "history panel");
+    await until(() => $("#wp-monitor-result"), "event diagnostics");
+    $("#wp-monitor-result").value="failed";
+    $("#wp-monitor-result").onchange();
+    check($("#wp-monitor-count").textContent.includes("订阅失败"),"event status filter");
     step = "project plans";
     const p = await api.post("/projects",{name:"BrowserFlow",template:"research"});
     const dated = (await api.get("/projects/" + p.id + "/tasks")).items[0];
@@ -597,6 +601,18 @@ try {
     await $("#project-submit").onclick();
     await until(() => $("#project-wbs")?.textContent.includes("3 天"), "estimate reload");
     check((await api.get("/projects/" + p.id)).plan.durations[estimateId] === 3, "estimate persisted");
+    $("#save-baseline").click();
+    await $("#project-submit").onclick();
+    await until(() => $("#plan-review")?.textContent.includes("保存于"), "baseline");
+    $("#batch-estimate").click();
+    for (const field of document.querySelectorAll("[data-days]")) {
+      field.value = "2";
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    await until(() => $("#apply-days") && !$("#apply-days").disabled, "simulate estimate");
+    check($("#simulation").textContent.includes("关键任务"), "critical estimates");
+    await $("#apply-days").onclick();
+    await until(() => $("#project-wbs")?.textContent.includes("2 天"), "batch reload");
     $("#plan-before").selectedIndex = 2;
     await $("#plan-save").onclick();
     await until(() => main.textContent.includes("等待 "), "missing dependency");
@@ -634,6 +650,13 @@ try {
     $('[data-phtab="resources"]').click();
     await until(() => $('#ph-tab-body a[href*="project-retro-aggregator"]'), "missing tools");
     await until(() => $("#project-events")?.textContent.includes("PortfolioProbe"), "project events");
+    step = "relationship explorer";
+    check(document.querySelectorAll("#project-workload tbody tr").length===14, "daily workload");
+    const follow = key => $('#project-links [data-follow="'+key+'"]').click();
+    follow("task:"+dated.id);
+    check($("#relation-results").querySelectorAll("a").length===2, "task to record");
+    follow("record:"+log.id);
+    check($("#relation-results").textContent.includes("PanelIssue"), "reverse to issue");
     await until(() => $("#project-outputs")?.textContent.includes("复盘成果"), "project outputs");
     const retro = $('#ph-tab-body a[href*="project-retro-aggregator"]').hash;
     const tools = [...document.querySelectorAll("#ph-tab-body a[href*='?project_id=']")].map(a => a.hash);
@@ -740,9 +763,26 @@ try {
   }
   await renderSettings(main);
   step = "governance preview";
+  const repair = await api.post("/projects",{name:"CheckOrphans"});
+  const orphan = await api.post("/tasks",{title:"Retain",project_id:repair.id});
+  const initial = await api.get("/projects/"+repair.id);
+  await api.put("/projects/"+repair.id,{expected_plan:initial.plan,plan:{durations:{[orphan.id]:2}}});
+  await api.put("/tasks/"+orphan.id,{project_id:null});
   await $("#set-governance").onclick();
   check($("#governance-preview")?.textContent.includes("只读核查"), "read-only review");
+  check($('[data-plan-review][href="#/projects/'+repair.id+'?tab=plan"]'), "locate stale plan");
   $("#modal-close-x").click();
+  await renderProjects(main,{param:repair.id,query:new URLSearchParams("tab=plan")});
+  await until(()=>$("#review-repair"), "review repair");
+  $("#review-repair").click();
+  $("#modal-close-x").click();
+  check((await api.get("/projects/"+repair.id)).plan.durations[orphan.id]===2,"cancel repair");
+  $("#review-repair").click();
+  $("#repair-word").value="REPAIR";
+  await $("#project-submit").onclick();
+  await until(()=>$("#plan-review") && !$("#review-repair"), "repaired");
+  check((await api.get("/tasks/"+orphan.id)).title==="Retain","task preserved");
+  await renderSettings(main);
   step = "daily ZIP catch-up";
   {
     const save = $("#bk-sched-save");

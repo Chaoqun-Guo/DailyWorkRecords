@@ -480,6 +480,14 @@ def register(ctx: PluginContext) -> None:
 
     @router.get("/events")
     def list_events():
-        return ok_response({"items": ctx.list_recent_events(limit=40)})
+        items = []
+        for event in ctx.list_recent_events(limit=40):
+            # Subscriber results and exception text may contain document content or credentials.
+            outcomes = [dict(plugin_id=item["plugin_id"], ok=item["ok"] is True)
+                        for item in event["outcomes"]]
+            items.append(dict(topic=event["topic"], source=event["source"], emitted_at=event["emitted_at"],
+                              subscriber_count=len(outcomes), outcomes=outcomes,
+                              failed=[o["plugin_id"] for o in outcomes if not o["ok"]]))
+        return ok_response({"items": items})
 
     ctx.include_router(router)

@@ -192,6 +192,7 @@ function renderPlan(el, project, data, timeline, reload) {
     <section class="card" id="plan-ready"><h3>可推进 · ${ready.length}　等待前置 · ${waiting.size}</h3>
       <p>按优先级、截止日排序，仅供安排。今天及未来六天到期的任务会提示。</p>
       ${rows(ready, "暂无可推进任务，请核对阻塞或结项条件")}</section>
+    <section class="card" id="plan-review"></section>
     <section class="card" id="project-wbs"></section>
     <h3>前置任务</h3><p>仅作计划提醒，不自动修改任务状态。</p>
     ${tasks.length ? `<div class="grid-2">
@@ -219,6 +220,7 @@ function renderPlan(el, project, data, timeline, reload) {
     <h3>日程 · 按目标日</h3>
     ${days.length ? '<label>月份（清空查看全部）<input type="month" class="input" id="plan-month"></label><div id="plan-dates"></div>' : "暂无已排期事项"}`;
   if (days.length) calendar(el, days, today);
+  renderPlanReview(el.querySelector("#plan-review"), project.id, data, byId, reload);
   if (!tasks.length) return;
   renderBreakdown(el.querySelector("#project-wbs"), project, data.schedule, byId, options, reload);
   const next = el.querySelector("#plan-next"), before = el.querySelector("#plan-before");
@@ -261,6 +263,8 @@ export async function renderProjectPanel(el, tab, project, tasks, records, timel
       el.innerHTML = `<h3>项目工具</h3><div style="display:flex;gap:8px;flex-wrap:wrap">${actions.join("") || "暂无启用工具"}</div>
         <h3>报告与版本</h3>${rows(reports.items.map(r => link("reports",r.id, (r.report_date || "")+" · "+(r.title || project.name))),"暂无报告，请在阶段总结生成")}
         <h3>附件 · 打开来源记录</h3>${rows(attachments,"暂无记录附件")}
+        <section id="project-workload" class="card">正在汇总工作量…</section>
+        <section id="project-links" class="card">正在核对关联…</section>
         <div id="project-outputs"></div>
         <h3>近期联动</h3><p>从本次运行最近 60 条事件中筛选。箭头指向流水线生成项，仅展示仍属于本项目的内容。</p>
         <div id="project-events">读取事件中…</div>`;
@@ -271,12 +275,20 @@ export async function renderProjectPanel(el, tab, project, tasks, records, timel
             entity(item) + " · " + esc(item.time)), "本项目暂无可用的复盘成果");
         }).catch(() => { outputs.textContent = "复盘成果读取失败，请检查插件状态"; });
       }
+      const workload = el.querySelector("#project-workload");
+      const links = el.querySelector("#project-links");
       const events = el.querySelector("#project-events");
       try {
         const data = await api.get(`/projects/${pid}/progress`);
         supplyExcerpts(data, records);
+        workload.innerHTML = workloadReview(data.workload);
+        renderLinks(links, data.links, records);
         events.innerHTML = eventList(data.events);
-      } catch { events.textContent = "事件读取失败，请重新进入查看"; }
+      } catch {
+        workload.textContent = "工作量读取失败，请刷新核对";
+        links.textContent = "关联读取失败，请刷新核对";
+        events.textContent = "事件读取失败，请重新进入查看";
+      }
       return;
     }
     if (tab === "plan") {
@@ -350,4 +362,147 @@ function renderBreakdown(box, project, schedule, tasks, options, reload) {
     for (const item of select.options) item.disabled = item.value === id;
     document.querySelector("#wbs-days").value = plan.durations?.[id] || "";
   };
+}
+
+function renderPlanReview(box, pid, data, tasks, reload) {
+  const r = data.review, plan = data.schedule;
+  const active = plan.tree.filter(t => ["todo","doing"].includes(tasks.get(t.id).status));
+  const request = (action, extra) => api.post("/projects/"+pid+"/planning", {action, revision:r.revision, ...extra});
+  const signed = n => n > 0 ? "+"+n : String(n);
+  const dates = r.delay == null ? "暂无可比日期" : "预计偏差 "+signed(r.delay)+" 天";
+  box.innerHTML = `<h3>计划基线与偏差</h3>
+    ${r.saved ? `<p>保存于 ${esc(r.saved)} · 原目标 ${esc(r.target || "未定")} · 原预测 ${esc(r.forecast || "未定")} · ${dates}</p>
+      <p>基线时完成 ${Number(r.initial)}/${r.total} · 当前原范围已完成 ${r.done} · 新增 ${r.added} · 移出 ${r.removed}</p>
+      <p>截至昨日仍在项目内且应完成 ${r.expected} 项，实际完成 ${r.on_scope_done} 项 · 差额 ${signed(-r.late.length)}</p>
+      ${r.late.length ? "延期核对 · "+r.late.map(k=>entity({...tasks.get(k),kind:"task"})).join("、") : ""}` :
+      "<p>保存当前任务范围和计划日期，后续可与实际进度比较。</p>"}
+    <p>任务以截止日为准，未指定则取基线时的预计完成日。未排期不计入到期数，取消项仍需核对。</p>
+    <button class="btn btn-sm" id="save-baseline">${r.saved?"更新基线":"保存基线"}</button>
+    ${active.length ? '<button class="btn btn-sm" id="batch-estimate">批量估时与模拟</button>' : ""}`;
+  box.querySelector("#save-baseline").onclick = () => form("确认保存计划基线",
+    "<p>仅保留一份，保存将替换原基线。不会改动任务或目标日。</p>",
+    () => request("baseline",{confirmation:"BASELINE"}), reload);
+  if (r.stale.length) {
+    const labels = {durations:"估时", parents:"上级", predecessors:"前置"};
+    const list = r.stale.map(item => esc(labels[item.field])+" · "+esc(item.key)+" → "+esc(String(item.value)));
+    box.insertAdjacentHTML("afterbegin", `<details open><summary>待核对的计划引用 · ${list.length} 项</summary>
+      ${rows(list,"")}<p>来源已移出或回收。若要恢复任务请先恢复再刷新。修复会移除以上计划项，可能解除依赖阻塞。</p>
+      <button class="btn btn-sm" id="review-repair">核对修复</button></details>`);
+    box.querySelector("#review-repair").onclick = () => form("仅移除本项目列出的失效计划项",
+      rows(list,"")+'<p>不会删除任务、正文或历史基线。请确认已验真备份。</p><label>输入 REPAIR 确认<input id="repair-word" class="input" autocomplete="off"></label>',
+      value => {
+        if (value("repair-word")!=="REPAIR") throw new Error("请输入 REPAIR");
+        return request("repair",{confirmation:"REPAIR"});
+      }, reload);
+  }
+  if (!active.length) return;
+  box.querySelector("#batch-estimate").onclick = () => {
+    const fields = active.map(t => `<label class="form-group">${esc(tasks.get(t.id).title)}
+      <input type="number" class="input" min="1" max="3650" step="1" data-days="${esc(t.id)}" value="${t.days || ""}"></label>`).join("");
+    openModal({title:"批量估时与模拟", bodyHtml:`
+      <p>填剩余自然日，清空可撤销该项估时。修改后自动模拟，应用前不保存。</p>
+      ${fields}<p id="simulation" aria-live="polite">请调整估时</p>`,
+      footerHtml:'<button class="btn btn-primary" id="apply-days" disabled>应用本次估时</button>',
+      onMount(modal, close) {
+        const apply = modal.querySelector("#apply-days"), output = modal.querySelector("#simulation");
+        const inputs = Array.from(modal.querySelectorAll("[data-days]"));
+        let seq = 0, timer, draft;
+        modal.oninput = () => {
+          clearTimeout(timer);
+          const id = ++seq;
+          draft = null;
+          apply.disabled = true;
+          if (inputs.some(i => !i.validity.valid)) {
+            output.textContent = "请填写 1 至 3650 的整数或留空";
+            return;
+          }
+          const estimates = Object.fromEntries(inputs.filter(i=>i.value !== i.defaultValue)
+            .map(i=>[i.dataset.days,i.value ? Number(i.value) : null]));
+          const count = Object.keys(estimates).length;
+          if (!count) { output.textContent = "请调整估时"; return; }
+          output.textContent = "模拟中…";
+          timer = setTimeout(async () => {
+            if (!modal.isConnected) return;
+            try {
+              const result = await request("simulate", {estimates});
+              if (seq !== id || !modal.isConnected) return;
+              const s = result.schedule;
+              const delta = s.days != null && plan.days != null ? " · 较当前 "+signed(s.days-plan.days)+" 天" : "";
+              output.textContent = "变更 "+count+" 项 · "+(s.incomplete.length ?
+                s.incomplete.length+" 项估时或依赖待核对，暂不预测" :
+                s.days+" 天"+delta+" · "+(s.end || "日期超出范围")+" · 关键任务（含并列） "+
+                s.critical.map(k=>tasks.get(k).title).join("、"));
+              draft = {estimates, confirmation:result.confirmation};
+              apply.disabled = false;
+            } catch (err) { if (seq===id) output.textContent = err.message; }
+          }, 220);
+        };
+        apply.onclick = async () => {
+          if (!draft || apply.disabled) return;
+          apply.disabled = true;
+          inputs.forEach(i=>i.disabled=true);
+          try { await request("apply",draft); }
+          catch (err) {
+            output.textContent = err.message;
+            inputs.forEach(i=>i.disabled=false);
+            return;
+          }
+          if (modal.isConnected) close();
+          if (box.isConnected) {
+            try { await reload(); }
+            catch { showToast("估时已保存，请刷新查看", "warning"); }
+          }
+        };
+      }
+    });
+  };
+}
+
+function renderLinks(box, links, records) {
+  const labels = {task:"任务", record:"记录", problem:"问题", knowledge:"知识"};
+  const excerpts = new Map(records.map(r=>[r.id, (r.excerpt || "").slice(0, 60)]));
+  const nodes = new Map();
+  const key = item => item.kind + ":" + item.id;
+  const label = item => labels[item.kind]+" · "+(item.title || (item.kind==="record" && excerpts.get(item.id)) || "无标题");
+  for (const {left,right} of links) for (const node of [left,right]) nodes.set(key(node),node);
+  box.innerHTML = `<h3>双向关联 · ${links.length} 组</h3>
+    <p>仅显示当前归属本项目的有效关系。箭头从引用方指向目标，点「追踪」可切换到另一端。</p>
+    <select class="select" aria-label="关联起点" id="relation-origin">
+    <option value="">全部关联</option>${Array.from(nodes, ([k,n])=>`<option value="${esc(k)}">${esc(label(n))} · ${esc(n.id.slice(0,8))}</option>`).join("")}</select>
+    <div id="relation-results"></div>`;
+  const select = box.querySelector("select"), result = box.querySelector("#relation-results");
+  const endpoint = n => entity({...n,title:label(n)})+
+    ` <button class="btn btn-sm" data-follow="${esc(key(n))}">追踪</button>`;
+  select.onchange = () => {
+    const visible = links.filter(e=>!select.value || [key(e.left),key(e.right)].includes(select.value));
+    result.innerHTML = rows(visible.map(({left,right,forward,reverse}) => {
+      const arrow = forward.length ? (reverse.length ? "↔" : "→") : "←";
+      return endpoint(left)+" "+arrow+" "+endpoint(right)+" · "+esc([...new Set([...forward,...reverse])].join("、"));
+    }),"暂无项目内关联，可在记录详情关联任务、问题或插入知识双链。");
+  };
+  result.onclick = event => {
+    const button = event.target.closest("[data-follow]");
+    if (button) { select.value = button.dataset.follow; select.onchange(); }
+  };
+  select.onchange();
+}
+
+function workloadReview(points) {
+  const fields = {records:"工作记录", completed:"完成任务", resolved:"解决问题", reopened:"任务重开"};
+  const summary = Object.entries(fields).map(([field,label])=>{
+    const total = rows=>rows.reduce((v,row)=>v+row[field],0);
+    const current = total(points.slice(7)), previous = total(points.slice(0,7));
+    const delta = current-previous;
+    return `<p><strong>${label} ${current}</strong> · 上期 ${previous} · 变化 ${delta>0?"+":""}${delta}</p>`;
+  });
+  const peak = Math.max(1,...points.map(p=>p.records));
+  return `<h3>工作量复盘 · 近 7 天对比前 7 天</h3>
+    <p>按当前归属和记录日期、最新完成及解决日期统计，含今天。重开按保留的状态变更计次。数量不代表工时。</p>
+    <div class="grid-2">${summary.join("")}</div>
+    <details><summary>逐日趋势 · ${esc(points[0].day)} 至 ${esc(points.at(-1).day)}</summary>
+      <div style="overflow:auto"><table class="table"><thead><tr><th>日期</th>
+      ${Object.values(fields).map(name=>"<th>"+name+"</th>").join("")}</tr></thead>
+      <tbody>${points.map(p=>`<tr><td>${esc(p.day)}</td>
+        <td><progress style="width:5em" value="${p.records}" max="${peak}"></progress> ${p.records}</td>
+        <td>${p.completed}</td><td>${p.resolved}</td><td>${p.reopened}</td></tr>`).join("")}</tbody></table></div></details>`;
 }

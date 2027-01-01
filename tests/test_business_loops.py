@@ -161,7 +161,8 @@ def test_business_browser(tmp_path, isolated_env, client, auth_headers, monkeypa
             self.end_headers()
             self.wfile.write(data)
 
-    run_browser(tmp_path, Handler)
+    # Extra project navigation, debounced simulations and confirmation dialogs.
+    run_browser(tmp_path, Handler, virtual_ms=24000)
     assert pulls == ["confirmed"]
     assert not errors
 

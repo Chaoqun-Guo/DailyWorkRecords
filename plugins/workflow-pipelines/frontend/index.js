@@ -235,6 +235,7 @@ export function register(uiCtx) {
   async function renderPage(container) {
     let pipelines = [];
     let events = [];
+    let monitoredTopic = "", monitoredResult = "";
     let stats = { total_pipelines: 0, enabled_pipelines: 0, disabled_pipelines: 0, total_runs: 0 };
     let filterQ = "";
     let filterStatus = "";
@@ -549,22 +550,39 @@ export function register(uiCtx) {
 
       syncBatchUi();
 
-      evEl.innerHTML = events.length
-        ? events
-            .slice(0, 12)
-            .map(
-              (ev) => `
-                <div class="wp-card" style="font-size:12px">
-                  <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-                    <b>📡 ${esc(ev.topic)} (${esc(ev.source)})</b>
-                    <span style="color:var(--color-text-muted)">${esc(fmtTime(ev.emitted_at))}</span>
-                  </div>
-                  <div style="color:var(--color-text-muted);margin-top:4px">响应订阅器数：${esc(String(ev.subscriber_count))}</div>
-                </div>
-              `
-            )
-            .join("")
-        : `<div class="wp-empty-box">暂无事件总线记录，广播会执行实际动作</div>`;
+      const topics = [...new Set(events.map(e=>e.topic))];
+      if (!topics.includes(monitoredTopic)) monitoredTopic = "";
+      evEl.innerHTML = `<p>本进程最近 40 条，刷新可更新。订阅成功不等于外部送达。</p>
+        <select class="select" id="wp-monitor-topic" aria-label="事件主题">
+          <option value="">全部主题</option>${topics.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select>
+        <select class="select" id="wp-monitor-result" aria-label="订阅结果">
+          <option value="">全部结果</option><option value="failed">订阅失败</option>
+          <option value="success">订阅成功</option><option value="empty">无响应订阅器</option>
+        </select><p id="wp-monitor-count"></p><div id="wp-monitor-items"></div>`;
+      const topic = evEl.querySelector("#wp-monitor-topic"), result = evEl.querySelector("#wp-monitor-result");
+      topic.value = monitoredTopic;
+      result.value = monitoredResult;
+      const status = e => !Array.isArray(e.failed) ? "unknown" :
+        e.failed.length ? "failed" : e.subscriber_count ? "success" : "empty";
+      topic.onchange = result.onchange = () => {
+        monitoredTopic = topic.value;
+        monitoredResult = result.value;
+        const selected = events.filter(e=>!topic.value || e.topic===topic.value);
+        const count = code => selected.filter(e=>status(e)===code).length;
+        const visible = selected.filter(e=>!result.value || status(e)===result.value);
+        evEl.querySelector("#wp-monitor-count").textContent =
+          `主题内 ${selected.length} 条 · 订阅失败 ${count("failed")} · 无响应 ${count("empty")} · 当前显示 ${visible.length} 条`;
+        evEl.querySelector("#wp-monitor-items").innerHTML = visible.map(ev => {
+          const issue = status(ev)==="failed";
+          const advice = issue ? "部分动作可能已生效。核对下方插件配置、执行历史和目标数据，勿重复广播。" :
+            status(ev)==="empty" ? "检查插件启用状态及订阅主题。" :
+            status(ev)==="unknown" ? "结果未知，请核对插件版本。" : "订阅回调成功";
+          return `<div class="wp-card"><b>${esc(ev.topic)} · ${esc(ev.source)}</b>
+            <p>${esc(fmtTime(ev.emitted_at))} · ${Number(ev.subscriber_count)} 个响应 · ${advice}</p>
+            ${(ev.outcomes || []).map(o=>esc(o.plugin_id)+(o.ok?" ✓":" 失败")).join("、")}</div>`;
+        }).join("") || '<div class="wp-empty-box">暂无匹配事件</div>';
+      };
+      topic.onchange();
     }
 
     async function history(seq) {
@@ -578,11 +596,15 @@ export function register(uiCtx) {
       try {
         const {items} = await uiCtx.api.get("executions");
         if (seq !== loadSeq) return;
+        const hints = {unknown:"先查目标是否生成，不能直接重试。", unconfirmed:"请核对目标和通知送达记录，勿重复广播。",
+          blocked:"检查同步锁及来源是否可重建，勿直接重放。", retried:"按原执行编号查找后续结果。",
+          retryable:"等待同步空闲后核对来源和规则，仅可单次重试。"};
         panel.innerHTML = items.map(row => `<div class="wp-card">
           <strong>${esc(labels[row.state] || "待核查")}</strong> · ${esc(fmtTime(row.time))} · #${esc(row.id.slice(0,8))}
           ${row.retry_of ? "重试自 #"+esc(row.retry_of.slice(0,8)) : ""}
           <div>规则 ${esc(row.pipeline_id)} · ${esc(row.topic)} ${ref(row.topic.split(".")[0], row.source_id)}
            → ${esc(row.action)} ${ref(row.target_type,row.target_id)}</div>
+          ${esc(hints[row.state] || "")}
           ${row.state === "retryable" ? `<button class="btn btn-sm" data-wp-retry="${esc(row.id)}">重试此动作</button>` : ""}
           </div>`).join("") || "暂无执行历史";
         for (const btn of panel.querySelectorAll("[data-wp-retry]")) btn.onclick = async () => {
@@ -627,6 +649,7 @@ export function register(uiCtx) {
       } catch (err) {
         if (seq !== loadSeq) return;
         uiCtx.showToast(err.message || "加载流水线数据失败", "error");
+        evEl.textContent = "事件读取失败，请刷新核对";
         listEl.innerHTML = `<div class="wp-empty-box" style="color:var(--color-danger)">加载失败：${esc(err.message || "未知错误")}</div>`;
       }
     }

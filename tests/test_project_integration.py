@@ -476,6 +476,10 @@ def test_pipeline_ledger(api, client):
             client.app.state.plugin_manager.emit_event("record.created", rec)
         row = history()[0]
         assert row["state"] == "retryable" and "Private" not in str(history())
+        event = api(base+"events")["items"][0]
+        assert "workflow-pipelines" in event["failed"]
+        assert all(set(o)=={"plugin_id", "ok"} for o in event["outcomes"])
+        assert "Private" not in str(event) and "payload_keys" not in event
         return "/api/v1/"+base+"executions/"+row["id"]+"/retry"
     rec = api("records", "POST", title="Origin", content="Private")
     rec = api("records/"+rec["id"], "PUT", title="RetryCase")
@@ -549,3 +553,142 @@ def test_governance_preview(api, client, isolated_env):
     assert api("system/governance-preview")==preview and extra.read_text().endswith("Confidential")
     with db.read_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM wikilinks WHERE target_id='lost'").fetchone()[0]==1
+
+
+def test_baseline_drift(api, client):
+    pid = api("projects", "POST", name="Baseline")["id"]
+    path = "projects/"+pid
+    a = api("tasks", "POST", project_id=pid, title="A", due_date="2020-01-01")["id"]
+    api(path, "PUT", plan={"end": "2020-02-02", "durations": {a: 3}}, expected_plan=api(path)["plan"])
+    payload = dict(action="baseline", revision=api(path+"/progress")["review"]["revision"])
+    assert client.post("/api/v1/"+path+"/planning", json=payload).status_code == 422
+    payload["confirmation"] = "BASELINE"
+    api(path+"/planning", "POST", **payload)
+    assert client.post("/api/v1/"+path+"/planning", json=payload).status_code == 409
+    saved = api(path+"/progress")["review"]
+    assert saved["late"] == [a] and saved["expected"] == 1 and saved["delay"] > 0
+    api(path, "PUT", content="Still here")
+    api("tasks/"+a+"/status", "PATCH", status="done")
+    assert api(path+"/progress")["review"]["on_scope_done"] == 1
+    api("tasks/"+a, "PUT", project_id=None)
+    api("tasks", "POST", project_id=pid, title="Another")
+    result = api(path+"/progress")["review"]
+    assert result["late"] == [] and result["added"] == result["removed"] == 1 and a not in str(result)
+
+
+def test_schedule_scenario(api, client):
+    pid = api("projects", "POST", name="Scenario")["id"]
+    path = "projects/"+pid
+    url = path+"/planning"
+    a,b,c = [api("tasks","POST",project_id=pid,title=t)["id"] for t in "ABC"]
+    original = api(path, "PUT", plan=dict(predecessors={b:a}))["plan"]
+    data = dict(revision=api(path+"/progress")["review"]["revision"], estimates={a:2,b:3,c:5})
+    preview = api(url,"POST",action="simulate",**data)
+    assert set(preview["schedule"]["critical"]) == {a,b,c} and api(path)["plan"] == original
+    for estimates in ({a:True}, {a:0}, {b:3651}, {"lost":2}):
+        assert client.post("/api/v1/"+url, json={**data, "action":"simulate","estimates":estimates}).status_code == 422
+    save = dict(**data, action="apply", confirmation=preview["confirmation"])
+    assert client.post("/api/v1/"+url,json={**save,"estimates":{a:1}}).status_code == 409
+    api(url, "POST", **save)
+    assert api(path+"/progress")["schedule"] == preview["schedule"]
+    clear = dict(revision=api(path+"/progress")["review"]["revision"], estimates={a:None})
+    result = api(url,"POST",action="simulate",**clear)
+    assert result["schedule"]["days"] is None
+    api("tasks/"+c+"/status","PATCH", status="done")
+    assert client.post("/api/v1/"+url,json=dict(**clear,action="apply",confirmation=result["confirmation"])).status_code == 409
+    assert api(path)["plan"]["durations"][a] == 2
+
+
+def test_project_link_explorer(api):
+    pid = api("projects","POST",name="Graph")["id"]
+    url = "projects/"+pid+"/progress"
+    task = api("tasks","POST",title="T",project_id=pid)["id"]
+    issue = api("problems","POST",title="P",project_id=pid)["id"]
+    doc = api("knowledge/articles","POST",title="D",content="private",project_id=pid)["id"]
+    rec = api("records","POST",title="R",content=f"[[{doc}]] [[{doc}]]",project_id=pid,
+              task_id=task, problem_id=issue)["id"]
+    api("knowledge/articles/"+doc,"PUT",content=f"[[{rec}]]")
+    links = api(url)["links"]
+    assert len(links) == 3 and "private" not in str(links)
+    assert sum(bool(e["forward"] and e["reverse"]) for e in links) == 1
+    assert {n["id"] for e in links for n in (e["left"],e["right"])} == {doc,task,issue,rec}
+    api("tasks/"+task,"PUT",project_id=None)
+    api("knowledge/articles/"+doc,"DELETE")
+    after = api(url)["links"]
+    assert len(after) == 1 and issue in str(after) and doc not in str(after) and task not in str(after)
+
+
+def test_project_workload(api):
+    from datetime import date, timedelta
+    pid = api("projects","POST",name="Volume")["id"]
+    path = "projects/"+pid+"/progress"
+    today = date.fromisoformat(api(path)["as_of"])
+    task = api("tasks","POST",title="Task",project_id=pid)["id"]
+    issue = api("problems","POST",title="Issue",project_id=pid)["id"]
+    for age in (0, 6, 7, 13, 14, -1):
+        api("records","POST",project_id=pid,task_id=task,problem_id=issue,content="Memo",
+            record_date=str(today-timedelta(days=age)))
+    api("tasks/"+task+"/status","PATCH",status="done")
+    series = api(path)["workload"]
+    assert len(series) == 14 and series[-1]["completed"] == 1
+    assert [r["records"] for r in series] == [1,0,0,0,0,0,1]*2
+    api("tasks/"+task+"/status","PATCH",status="doing")
+    last = api(path)["workload"][-1]
+    assert last["reopened"] == 1 and last["completed"] == 0
+    api("tasks/"+task,"PUT",project_id=None)
+    assert api(path)["workload"][-1]["reopened"] == 0
+
+
+def test_repair_review(api, client, isolated_env):
+    pid = api("projects","POST",name="Repair",content="Retain")["id"]
+    path = "projects/"+pid
+    a,b,c = [api("tasks","POST",title=t,project_id=pid)["id"] for t in "ABC"]
+    plan = api(path,"PUT",expected_plan=api(path)["plan"],
+               plan=dict(parents={a:b},predecessors={c:a},durations={a:2,c:4}))["plan"]
+    def review():
+        return api(path+"/progress")["review"]
+    api(path+"/planning","POST",revision=review()["revision"], action="baseline", confirmation="BASELINE")
+    api("tasks/"+a,"PUT",project_id=None)
+    original = isolated_env["worklog"]/api(path)["file_path"]
+    original.write_bytes(original.read_bytes().replace(b"\nRetain\n", b"\r\nRetain\r\n\r\n"))
+    before = review()
+    assert len(before["stale"]) == 3 and a not in str(before)
+    data = api("system/governance-preview")
+    assert any(p["id"] == pid and p["count"] == 3 for p in data["plans"])
+    assert api(path)["plan"] == plan
+    url = "/api/v1/"+path+"/planning"
+    body = dict(revision=before["revision"],action="repair")
+    assert client.post(url,json=body).status_code == 422
+    api("tasks/"+a,"PUT",project_id=pid)
+    body["confirmation"] = "REPAIR"
+    assert client.post(url,json=body).status_code == 409
+    assert api(path)["plan"] == plan
+    api("tasks/"+a,"PUT",project_id=None)
+    body["revision"] = review()["revision"]
+    api(path+"/planning","POST",**body)
+    assert client.post(url,json=body).status_code == 409
+    current = api(path)
+    assert current["plan"]["durations"] == {c:4} and current["plan"]["predecessors"] == {}
+    assert current["content"].strip() == "Retain" and api("tasks/"+a)["title"] == "A"
+    assert original.read_bytes().endswith(b"\r\nRetain\r\n\r\n")
+    assert not review()["stale"] and review()["saved"] == before["saved"]
+    assert not any(p["id"] == pid for p in api("system/governance-preview")["plans"])
+
+
+def test_planning_external_edit(api, client, monkeypatch, isolated_env):
+    from app.services.file_batch import FileBatch
+    pid = api("projects","POST", name="Concurrent", content="Before")["id"]
+    path = "projects/"+pid
+    revision = api(path+"/progress")["review"]["revision"]
+    original = isolated_env["worklog"]/api(path)["file_path"]
+    put = FileBatch.put
+
+    def mutate(self, rel, data):
+        original.write_bytes(original.read_bytes().replace(b"Before",b"External"))
+        put(self, rel, data)
+
+    monkeypatch.setattr(FileBatch, "put", mutate)
+    r = client.post("/api/v1/"+path+"/planning",
+                    json=dict(action="baseline",revision=revision,confirmation="BASELINE"))
+    assert r.status_code == 409 and "External" in original.read_text()
+    assert api(path+"/progress")["review"]["saved"] is None

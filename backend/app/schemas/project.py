@@ -97,3 +97,28 @@ class MilestoneUpdate(_Calendar):
 class ProjectSummaryCreate(BaseModel):
     title: str = Field(..., min_length=1)
     content: str = ""
+
+
+class PlanReview(BaseModel):
+    model_config = {"extra": "forbid"}
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    action: Literal["baseline", "simulate", "apply", "repair"]
+    estimates: dict[str, int | None] = Field(default_factory=dict, max_length=5000)
+    confirmation: str = ""
+
+    @field_validator("estimates", mode="before")
+    @classmethod
+    def check_estimates(cls, values):
+        if not isinstance(values, dict) or any(
+            v is not None and (type(v) is not int or not 1 <= v <= 3650) for v in values.values()
+        ):
+            raise ValueError("请输入 1 至 3650 的整数或留空")
+        return values
+
+
+class ProjectBaseline(BaseModel):
+    saved: str
+    tasks: dict[str, str | None]
+    done: int = Field(ge=0, strict=True)
+    target: str | None
+    forecast: str | None

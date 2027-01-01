@@ -9,7 +9,7 @@ import { mountEntityActions } from "../plugin-loader.js";
 import { refreshLookups } from "../state.js";
 import { entityHref, escapeHtml, formatTimeShort } from "../utils.js";
 
-export async function renderProjects(container, { param }) {
+export async function renderProjects(container, { param, query }) {
   let selectedId = param || "";
   const pending = () => pendingMarkdownEditors(container.querySelector("#proj-home-area"));
   async function flushHome() {
@@ -874,5 +874,5 @@ export async function renderProjects(container, { param }) {
   }
 
   await loadProjects();
-  if (selectedId) await loadProjectHome(selectedId);
+  if (selectedId) await loadProjectHome(selectedId, query?.get?.("tab")==="plan" ? "plan" : "overview");
 }

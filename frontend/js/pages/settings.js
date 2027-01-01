@@ -1787,7 +1787,13 @@ export async function renderSettings(container, { query } = {}) {
           ${g.samples.length < g.count ? "仅显示前 50 项" : ""}</details>`).join("");
         openModal({title:"数据治理预览", bodyHtml:`<div id="governance-preview"><p>只读核查，未修改数据。分组可能重叠，提示项须人工核对。操作前请验真备份。</p>
           <p>严格检查 · ${preview.consistent ? "通过" : "存在异常"}</p>
-          ${groups || "当前规则未发现待核查项目"}</div>`});
+          ${groups || (preview.plans?.length ? "" : "当前规则未发现待核查项目")}
+          ${(preview.plans || []).map(p=>`<p>项目计划 · ${escapeHtml(p.name)} · ${p.count == null ?
+            "原件不可读或格式异常，请保留原件并核对备份" :
+            `失效引用 ${Number(p.count)} 项 <a data-plan-review href="#/projects/${encodeURIComponent(p.id)}?tab=plan">定位并核对</a>`}</p>`).join("")}</div>`,
+          onMount(modal, close) {
+            modal.querySelectorAll("[data-plan-review]").forEach(a=>a.onclick=close);
+          }});
       } catch (err) { showToast(err.message || "预览不可用，请重新核查", "error"); }
       finally { this.disabled = false; this.textContent = "数据治理预览"; }
     };

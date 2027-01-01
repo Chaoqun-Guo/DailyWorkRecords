@@ -454,4 +454,30 @@ class IntegrityService:
                 ).fetchall()
                 add("双链缺失目标 · "+kind, [dict(row) for row in rows],
                     "核对双链目标标识及历史版本，不按相同标题自动替换。", "提示")
-        return {"read_only": True, "consistent": audit["is_consistent"], "groups": groups}
+            plans = self._plan_issues(conn)
+        return {"read_only": True, "consistent": audit["is_consistent"], "groups": groups, "plans": plans}
+
+    def _plan_issues(self, conn):
+        from collections import defaultdict
+        from app.exceptions import AppError
+        from app.repositories.markdown_repo import MarkdownRepo
+        from app.schemas.project import ProjectPlan
+        from app.services.project_activity import stale_plan_items
+
+        members = defaultdict(set)
+        for pid, key in conn.execute("SELECT project_id,id FROM tasks WHERE is_deleted=0 AND project_id IS NOT NULL"):
+            members[pid].add(key)
+        md = MarkdownRepo(self.settings.root_path)
+        results = []
+        for pid, name, path in conn.execute("SELECT id,name,file_path FROM projects WHERE is_deleted=0 ORDER BY id"):
+            try:
+                meta, _ = md.read_entity(path)
+                if meta.get("id") != pid:
+                    raise ValueError("id")
+                plan = ProjectPlan.model_validate(meta.get("plan", {}))
+                stale = stale_plan_items(plan, members[pid])
+                if stale:
+                    results.append(dict(id=pid, name=name, count=len(stale)))
+            except (AppError, OSError, ValueError):
+                results.append(dict(id=pid, name=name, count=None))
+        return results
