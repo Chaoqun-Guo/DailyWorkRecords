@@ -1,12 +1,12 @@
 # 项目状态与任务池
 
-当前公开版本为 [v2.3.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.3.0)（ca4fc5b，2026-12-28），主程序版本、兼容性及发布审计见 [T-055](evidence/T-055.json)、[T-056](evidence/T-056.json)。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
+当前公开版本为 [v2.4.0](https://github.com/Chaoqun-Guo/DailyWorkRecords/releases/tag/v2.4.0)（a00d9ce，2027-01-01）。最新提交以 `git log -1 --oneline` 为准，运行 `make resume` 核对本机检查点。接手基线 e98638b，历史 Markdown 删除见 834eb47。原始需求与增量附录已按编号并入[统一需求](REQUIREMENTS.md)，按[文档联动表](DEVELOPMENT.md#doc-sync)执行。
 
-本机运行 v2.3.0 后续开发版。最新验收 a9a8ca0，联合交付 T-081 至 T-086，逐项证据见任务表及 [T-086](evidence/T-086.json)。2027-01-01T14:29:11+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 234334d6dff4，镜像 dailyworkrecords-backend:t081-f06b9be4（863c2e383978）。回退保留 b9d7d5c 配套插件与 dailyworkrecords-backend:t080-9e1ab5c6，回退需另行授权。未迁库或创建标签。
+本机运行 v2.4.0。最新验收 a00d9ce，见 [T-087](evidence/T-087.json)。2027-01-01T20:43:59+08:00 已新建加密恢复点并验证密文、清单和 SQLite v1，保留旧包。已快进 main，重建 backend。容器 1bc75f23b68d，镜像 dailyworkrecords-backend:t087-8bd860b9（71850ac5ebac）。回退保留 cdb49cd 配套插件与 dailyworkrecords-backend:t081-f06b9be4，回退需另行授权。已核实公开标签与验收提交一致，未迁库。
 
-已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。Chrome 151 核对任务筛选、基线与估时入口、双向跟踪、两周复盘、事件筛选及治理预览。治理没有报告失效计划。未保存基线、估时或执行任何线上修复。镜像重启、并发与两容器联动采用合成数据，模型使用替身。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
+已核对运行文件摘要、挂载、鉴权、健康、严格一致性、恢复门控、38 个插件及项目关联。324 个运行文件摘要匹配。Chrome 151 回查筛选、计划与基线入口、关联追踪、推荐、两周复盘、流水线事件、报告模板及治理预览。治理未报告计划异常。模型使用替身，公开 v2.3.0 写入回退可能丢失基线和计划。生产只读抽查，写入使用隔离数据。原第三方核验边界见 [T-068](evidence/T-068.json)。
 
-原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。空源保护 SOURCE_EMPTY 仍阻断上传，界面将其与读取失败分开显示。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
+原 sync 9b6ae2d1da7d 与内置 WebDAV cb7327667533 保持运行。copy 每 300 秒调度，不传播删除、不自动拉取。2027-01-01 20:47:54 +08:00 部署后自动调度状态 success，未手动触发同步或拉取。 T-024 为随源码分发的测试设施，不进入生产运行镜像。工程验收与历史业务签收分别记录。
 
 ## 唯一任务表
 
@@ -100,6 +100,6 @@
 |T-084|R-09|ENHANCEMENT|P1|插件事件监控及失败诊断|流水线执行历史|按事件及结果过滤，统计失败并提供安全诊断，不自动重放|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/frontend/index.js|tests/test_project_integration.py|T-084.json|仅保留窗口内事件|本项停止，等待新授权|release|
 |T-085|R-03|ENHANCEMENT|P2|项目复盘工作量与趋势|记录日期和状态历史|比较近两周工作量与变化，标明统计范围并核对去重|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-085.json|历史有保留上限|本项停止，等待新授权|release|
 |T-086|R-08|ENHANCEMENT|P2|治理异常定位与受控修复|项目计划和治理预览|按项目定位失效计划项，预览确认和复核后仅移除失效计划引用|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-086.json|其他异常只读，不自动修复|本项停止，等待新授权|release|
-|T-087|R-04|BUG|P1|修复上线前审查的七项缺陷并固化补充回归|F-193、F-194、F-196、F-198、F-201、F-203、F-204、F-205|保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/report_service.py|tests/test_prelaunch.py|T-087.json|回退须配套镜像及插件，异地及外部验收独立|本项停止，等待新授权|release|
+|T-087|R-04|BUG|P1|修复上线前审查的七项缺陷并固化补充回归|F-193、F-194、F-196、F-198、F-201、F-203、F-204、F-205|保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/report_service.py|tests/test_prelaunch.py|T-087.json|回退须配套镜像及插件，异地及外部验收独立|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
