@@ -1,0 +1,83 @@
+{
+  "task": "T-079",
+  "requirement": "R-04",
+  "criterion": "汇总所选项目，选择模板，比较阶段，保存回读",
+  "implementation": "backend/app/services/portfolio.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-079",
+    "time": "2027-01-01T06:00:52+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-079"
+    ],
+    "contract": "b0a092758d7909ccca9f4903236aa391488aaf74544d0a7eefdb82e89d2ba1f9",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-079",
+    "fingerprint": "b16b5b15060b872765310183aea99400fedf8ed22bc50a2e28cc4725bb228088",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "559 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "f9c0fd6ef66eee11ea90379a9e1327add071a5e6",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "未执行 11 项实机 system/e2e，未使用真实服务、异地存储或生产写入。部署只读检查另见项目状态。",
+  "review": "首次定向 1 失败，报告详情未返回原选择。修正回读位置并新增浏览器重生成断言。复核后通过。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-079",
+      "exit": 0,
+      "result": "559 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "隔离构建范围与本机回环、冲突保护、加密传输及恢复验真通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t079-5f39d182 .",
+      "exit": 0,
+      "result": "白名单隔离副本 sha256:20d5fe861d72aee4da70f21ca9529fabade265d332bbf50c5d02c21ab01e0231"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无外网无挂载 Linux Python 3.11，matched 324，30 passed, 1 warning in 27.37s"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_portfolio tests/test_reports.py tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "7 passed，隔离验证日期边界、越界与重复拒绝、模板、回读及浏览器重生成"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 汇总所选项目，选择模板，比较阶段，保存回读",
+    "G02": "PASS 简报明细分开保存，与相邻周期比较。主归属过滤且普通周报独立。",
+    "G03": "PASS 沿用既有服务、插件接口和单进程边界",
+    "G04": "PASS 核对页面字段、路由、数据类型与错误反馈",
+    "G05": "PASS 7 passed，隔离验证日期边界、越界与重复拒绝、模板、回读及浏览器重生成",
+    "G06": "PASS 隔离验证读回，镜像测试含备份和恢复",
+    "G07": "PASS 定向覆盖边界和失败处理",
+    "G08": "PASS 检查实体标识、引用和删除可见性，未改变库结构",
+    "G09": "PASS 回环合成数据，认证路由，差异敏感项核查",
+    "G10": "PASS 独立检查读写竞争及失效状态，沿用互斥与事务",
+    "G11": "PASS 完整门禁实际执行，零跳过",
+    "G12": "PASS 隔离浏览器及镜像集成验证",
+    "G13": "PASS 原有回归通过且源码无漂移",
+    "G14": "PASS 首次定向 1 失败，报告详情未返回原选择。修正回读位置并新增浏览器重生成断言。复核后通过。",
+    "G15": "PASS 已修订需求、架构和手册，trace 核查",
+    "G16": "PASS 当前提交与运行回执绑定",
+    "G17": "PASS 核对差异、排除私有数据，仅提交本任务范围",
+    "G18": "PASS 候选验收，用户与部署状态分别登记"
+  }
+}
