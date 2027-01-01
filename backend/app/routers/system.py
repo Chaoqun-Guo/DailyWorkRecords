@@ -179,6 +179,12 @@ def integrity_check(
     return ok_response(service.check_strict() if strict else service.check())
 
 
+@router.get("/system/governance-preview")
+def governance_preview(request: Request, _user: dict[str, Any] = Depends(require_auth),
+                       db: Database = Depends(get_db)) -> dict[str, Any]:
+    return ok_response(IntegrityService(db, request.app.state.settings).governance_preview())
+
+
 @router.get("/system/recovery/status")
 def system_recovery_status(
     request: Request,

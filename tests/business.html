@@ -739,6 +739,10 @@ try {
     window.fetch = originalFetch;
   }
   await renderSettings(main);
+  step = "governance preview";
+  await $("#set-governance").onclick();
+  check($("#governance-preview")?.textContent.includes("只读核查"), "read-only review");
+  $("#modal-close-x").click();
   step = "daily ZIP catch-up";
   {
     const save = $("#bk-sched-save");

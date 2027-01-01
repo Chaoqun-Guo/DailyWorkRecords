@@ -526,3 +526,26 @@ def test_portfolio(api,client):
     assert len({report["id"],brief["id"],normal["id"]})==3 and "Sample" not in brief["content"]
     for ids in ([],[a,a],["missing"]):
         assert client.post("/api/v1/"+path,json={**args,"project_ids":ids}).status_code in (404,422)
+
+
+def test_governance_preview(api, client, isolated_env):
+    root = isolated_env["worklog"]
+    pid = api("projects","POST",name="Audit")["id"]
+    task = api("tasks","POST",project_id=pid,title="Source")["id"]
+    api(f"projects/{pid}/milestones","POST",source_type="task",source_id=task,title="Checkpoint")
+    api("tasks/"+task,"PUT",project_id=None)
+    db = client.app.state.db
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO wikilinks(source_type,source_id,target_title,target_type,target_id,created_at) "
+                     "VALUES('project',?,'Confidential','knowledge','lost','2026-12-31')", (pid,))
+    extra = root / "records" / "stray.md"
+    extra.write_text("---\nid: stray\ntype: log\n---\nConfidential")
+    preview = api("system/governance-preview")
+    assert preview["read_only"] and not preview["consistent"] and "Confidential" not in str(preview)
+    groups = {g["label"]: g for g in preview["groups"]}
+    assert groups["未索引正文"]["severity"] == "异常"
+    assert groups["双链缺失目标 · knowledge"]["severity"] == "提示"
+    assert task in str(groups["里程碑来源待核对 · task"])
+    assert api("system/governance-preview")==preview and extra.read_text().endswith("Confidential")
+    with db.read_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM wikilinks WHERE target_id='lost'").fetchone()[0]==1

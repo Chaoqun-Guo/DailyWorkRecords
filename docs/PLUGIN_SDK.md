@@ -327,3 +327,7 @@ GET /projects?include_follow_up=true 各项新增 dashboard。health 取 overdue
 ### 跨项目报告与阶段对比
 
 POST /reports/portfolio/generate 传 start_date、end_date、project_ids 和 template（brief 或 detail）。日期均含首尾，项目不可重复。404 表示项目无效，422 表示范围不合法。重写人工稿沿用 force_new_version 确认。报告详情 portfolio 返回原模板及项目 ID，来源缺失需重选。
+
+### 全局数据治理预览
+
+认证 GET /system/governance-preview 提供 read_only、consistent 和 groups。组含 severity、label、count、action 和最多 50 条 samples。仅返回定位标识和建议，不回传正文。不得将提示用作自动处置依据。

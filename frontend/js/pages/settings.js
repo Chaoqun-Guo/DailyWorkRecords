@@ -1331,6 +1331,7 @@ export async function renderSettings(container, { query } = {}) {
       <div id="set-zip-import-status" role="status" style="font-size:12px;color:var(--color-text-muted);margin-bottom:10px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         <button class="btn btn-sm" id="set-rebuild">🔧 重建 SQLite 索引</button>
+        <button class="btn btn-sm" id="set-governance">数据治理预览</button>
         <button class="btn btn-sm" id="set-integrity">🔍 数据完整性检查</button>
         <button class="btn btn-sm" id="set-trash-clean">🗑 清理 30 天前回收站</button>
         <a href="#/notes?view=trash" class="btn btn-sm">🗂 查看回收站</a>
@@ -1771,6 +1772,24 @@ export async function renderSettings(container, { query } = {}) {
       } catch (err) {
         showToast(escapeHtml(err.message || "索引重建失败"), "error");
       }
+    };
+
+    container.querySelector("#set-governance").onclick = async function () {
+      this.disabled = true;
+      this.textContent = "正在核查…";
+      try {
+        const preview = await api.get("/system/governance-preview");
+        if (!this.isConnected) return;
+        const groups = preview.groups.map(g => `<details class="card" style="overflow-wrap:anywhere">
+          <summary>${escapeHtml(g.severity)} · ${escapeHtml(g.label)}（${Number(g.count)}）</summary>
+          <p>建议处理方式 · ${escapeHtml(g.action)}</p>
+          <ol>${g.samples.map(v => "<li>" + escapeHtml(v) + "</li>").join("")}</ol>
+          ${g.samples.length < g.count ? "仅显示前 50 项" : ""}</details>`).join("");
+        openModal({title:"数据治理预览", bodyHtml:`<div id="governance-preview"><p>只读核查，未修改数据。分组可能重叠，提示项须人工核对。操作前请验真备份。</p>
+          <p>严格检查 · ${preview.consistent ? "通过" : "存在异常"}</p>
+          ${groups || "当前规则未发现待核查项目"}</div>`});
+      } catch (err) { showToast(err.message || "预览不可用，请重新核查", "error"); }
+      finally { this.disabled = false; this.textContent = "数据治理预览"; }
     };
 
     container.querySelector("#set-integrity").onclick = async () => {

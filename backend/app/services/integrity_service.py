@@ -397,3 +397,61 @@ class IntegrityService:
             "fts5_mismatches": fts5_mismatches,
             "manifest_mismatches": manifest_mismatches,
         }
+
+    def governance_preview(self):
+        """Plan only. Unowned, reversible and historical relationships need human review."""
+        audit = self.check_strict()
+        groups = []
+
+        def add(label, entries, action, severity="异常"):
+            if not entries:
+                return
+            def pointer(row):
+                if isinstance(row, str):
+                    return row
+                fields = ("entity_table", "entity_type", "id", "entity_id", "record_id", "file_path",
+                          "reason", "ref_id", "missing_ref_id", "target_id", "table", "rowid", "fts_table")
+                return " · ".join(str(row[k]) for k in fields if row.get(k) is not None) or "见严格检查"
+            groups.append(dict(label=label, severity=severity, count=len(entries), action=action,
+                               samples=[pointer(r) for r in entries[:50]]))
+
+        if audit["sqlite_integrity"] != "ok":
+            add("数据库完整性", ["SQLite"], "暂停写入，先验真历史加密备份，在隔离环境恢复原库。")
+        for label, field, action in (
+            ("外键失效", "foreign_key_violations", "核对原库及历史目标，保留未解析的关系。"),
+            ("正文缺失", "missing_files_in_disk", "从验真备份找回同 ID 原件，核对版本和摘要。"),
+            ("未索引正文", "unindexed_files_in_disk", "逐份比对文件头、原库和回收区，禁止直接覆盖。"),
+            ("关系断开", "broken_relations", "核对主记录的目标与原件，优先找回来源，再确认是否解除关联。"),
+            ("文件头损坏", "corrupted_frontmatter", "保留原件，隔离比较历史版本。"),
+            ("标识重复", "duplicate_ids", "比较两个来源及所有引用，勿自动合并。"),
+            ("附件缺失", "missing_attachment_files", "从原库及验真包找回附件，不猜测名称和时间。"),
+            ("未登记附件", "unindexed_attachment_files", "比对原始清单、文件摘要与正文引用，保留文件。"),
+            ("附件引用异常", "broken_attachment_refs", "按原始标识核对附件与正文，检查回收区。"),
+            ("全文索引差异", "fts5_mismatches", "先验证原库与正文一致，再在隔离副本核对索引。"),
+        ):
+            add(label, audit[field], action)
+        add("跨项目关联", audit["cross_project_links"], "核对是否为已确认的跨项目协作，保留合法关系。", "提示")
+        with self.db.read_conn() as conn:
+            conn.execute("BEGIN")
+            unowned = conn.execute(
+                "SELECT id FROM attachments WHERE record_id IS NULL OR record_id='' ORDER BY id"
+            ).fetchall()
+            add("无直接归属的附件", [r[0] for r in unowned],
+                "可能为待插入附件或其他正文共用，核对所有引用，禁止据此删除。", "提示")
+            for kind, table in (("task", "tasks"), ("problem", "problems"), ("record", "records")):
+                rows = conn.execute(
+                    f"SELECT m.id,m.source_id AS target_id FROM milestones m JOIN projects p ON p.id=m.project_id "
+                    f"LEFT JOIN {table} t ON t.id=m.source_id AND t.is_deleted=0 AND t.project_id=m.project_id "
+                    "WHERE m.source_type=? AND p.is_deleted=0 AND t.id IS NULL ORDER BY m.id", (kind,)
+                ).fetchall()
+                add("里程碑来源待核对 · "+kind, [dict(row) for row in rows],
+                    "核对来源是否已移出或回收，保留独立里程碑及历史状态。", "提示")
+            for kind, table in (("knowledge", "knowledge_articles"), ("problem", "problems"),
+                                ("record", "records"), ("project", "projects")):
+                rows = conn.execute(
+                    f"SELECT w.source_id AS id,w.target_id FROM wikilinks w LEFT JOIN {table} t ON t.id=w.target_id "
+                    "WHERE w.target_type=? AND w.target_id IS NOT NULL AND t.id IS NULL ORDER BY w.id", (kind,)
+                ).fetchall()
+                add("双链缺失目标 · "+kind, [dict(row) for row in rows],
+                    "核对双链目标标识及历史版本，不按相同标题自动替换。", "提示")
+        return {"read_only": True, "consistent": audit["is_consistent"], "groups": groups}
