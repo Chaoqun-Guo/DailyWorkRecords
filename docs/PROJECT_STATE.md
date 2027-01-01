@@ -92,7 +92,7 @@
 |T-076|R-02|ENHANCEMENT|P1|工作记录关联推荐|当前项目有效条目|按内容推荐任务问题知识，手动采纳，回读链接|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_matches.py|tests/test_project_integration.py|T-076.json|相似度不代表正确性|本项停止，等待新授权|release|
 |T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|CLOSED|NOT_REVIEWED|DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|T-077.json|结果不明禁止重放|本项停止，等待新授权|release|
 |T-078|R-03|ENHANCEMENT|P2|项目驾驶舱|项目进展和变化|可解释健康度、趋势和风险分布，能定位项目|CLOSED|NOT_REVIEWED|DEPLOYED|frontend/js/components/project-list.js|tests/test_project_integration.py|T-078.json|历史窗口有限|本项停止，等待新授权|release|
-|T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/reports.js|tests/test_project_integration.py|NONE|人工复核共享范围|按序实施和验证|release|
+|T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/portfolio.py|tests/test_project_integration.py|NONE|人工复核共享范围|按序实施和验证|release|
 |T-080|R-08|ENHANCEMENT|P2|全局数据治理预览|关联和完整性|检测孤立数据与异常关联，提供无写入处置预览|PENDING|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|NONE|预览不修改数据|按序实施和验证|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。

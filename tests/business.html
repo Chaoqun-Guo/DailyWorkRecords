@@ -321,6 +321,15 @@ try {
   $("#rep-proj-filter").value = project_id;
   await $("#rep-proj-filter").onchange();
   check(!$("#rd-delete"), "stale report still actionable");
+  step = "portfolio comparison";
+  await $('[data-rtype="weekly"]').onclick();
+  $("#rc-format").value = "brief";
+  $("#rc-format").dispatchEvent(new Event("change"));
+  document.querySelector('#rc-portfolio input[value="' + project_id + '"]').checked = true;
+  await $("#rep-gen-btn").onclick();
+  check($("#rep-detail-panel").textContent.includes("跨项目阶段对比"), "portfolio generated");
+  await $("#rd-regen").onclick();
+  check($("#rep-detail-panel").textContent.includes("跨项目阶段对比"), "portfolio regeneration");
   step = "scoped record search";
   {
     const keyword = "TagSweep";

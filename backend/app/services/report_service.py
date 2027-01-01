@@ -534,7 +534,10 @@ class ReportService:
             if not row:
                 raise AppError("E-2001", "报告不存在", status_code=404)
             versions = RecordRepo.list_versions(conn, "report", report_id)
-        _, content = self.md.read_entity(row["file_path"])
+        meta, content = self.md.read_entity(row["file_path"])
+        if row["file_path"].startswith("reports/weekly/portfolio-"):
+            row["portfolio"] = dict(template=row["file_path"].split("/")[-1].split("-")[1],
+                                    project_ids=(meta.get("generation_sources") or {}).get("project", []))
         return {**row, "content": content, "versions": versions}
 
     def edit_report(self, report_id: str, content: str) -> dict[str, Any]:

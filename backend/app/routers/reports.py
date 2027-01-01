@@ -16,6 +16,7 @@ from app.schemas.report import (
     ReportPolishRequest,
     ReportUpdateRequest,
     WeeklyReportGenerateRequest,
+    PortfolioRequest,
 )
 from app.services.report_service import ReportService
 
@@ -59,6 +60,12 @@ def generate_weekly_report(
     return ok_response(
         _svc(request, db).generate_weekly(body.start_date, body.end_date, body.force_new_version)
     )
+
+
+@router.post("/portfolio/generate")
+def generate_portfolio(body: PortfolioRequest, request: Request, db: Database = Depends(get_db)):
+    from app.services.portfolio import generate
+    return ok_response(generate(_svc(request, db), body))
 
 
 @router.post("/monthly/generate")

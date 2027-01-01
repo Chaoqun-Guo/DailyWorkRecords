@@ -97,7 +97,14 @@ export async function renderReports(container, { param } = {}) {
       ctrl.innerHTML = `<label>日期:</label><input id="rc-date" type="date" class="input" style="width:160px" value="${today}" />`;
     } else if (activeType === "weekly") {
       const wk = currentWeekBounds();
-      ctrl.innerHTML = `<label>起止:</label><input id="rc-start" type="date" class="input" style="width:150px" value="${wk.start}" /> ~ <input id="rc-end" type="date" class="input" style="width:150px" value="${wk.end}" />`;
+      ctrl.innerHTML = `<label>起止:</label><input id="rc-start" type="date" class="input" style="width:150px" value="${wk.start}" /> ~ <input id="rc-end" type="date" class="input" style="width:150px" value="${wk.end}" />
+        <select id="rc-format" class="select" aria-label="报告模板" style="width:170px">
+          <option value="">普通周报</option><option value="brief">跨项目阶段简报</option><option value="detail">跨项目阶段明细</option>
+        </select>
+        <details id="rc-portfolio" hidden><summary>选择项目（与前一等长时段对比）</summary>
+          <div style="max-height:200px;overflow:auto">${store.projects.map(p => `<label style="display:block"><input type="checkbox" value="${escapeHtml(p.id)}"> ${escapeHtml(p.name)}</label>`).join("")}</div>
+        </details>`;
+      ctrl.querySelector("#rc-format").onchange = e => { ctrl.querySelector("#rc-portfolio").hidden = !e.target.value; };
     } else if (activeType === "monthly") {
       ctrl.innerHTML = `<label>月份:</label><input id="rc-month" type="month" class="input" style="width:160px" value="${today.slice(0, 7)}" />`;
     } else {
@@ -115,7 +122,12 @@ export async function renderReports(container, { param } = {}) {
       } else if (activeType === "weekly") {
         const s = overrides?.start_date || container.querySelector("#rc-start").value;
         const e = overrides?.end_date || container.querySelector("#rc-end").value;
-        rep = await api.post("/reports/weekly/generate", { start_date: s, end_date: e, force_new_version: forceNew });
+        const template = overrides ? overrides.template : container.querySelector("#rc-format").value;
+        const ids = overrides?.project_ids || [...container.querySelectorAll("#rc-portfolio input:checked")].map(box => box.value);
+        if (template && !ids.length) return showToast("请先选择至少一个有效项目", "warning");
+        overrides = {start_date:s, end_date:e, ...(template ? {template, project_ids:ids} : {})};
+        rep = await api.post(template ? "/reports/portfolio/generate" : "/reports/weekly/generate", {...overrides, force_new_version:forceNew});
+        if (template && !rep.confirm_required) rep.portfolio = {template, project_ids:ids};
       } else if (activeType === "monthly") {
         const m = overrides?.month || container.querySelector("#rc-month").value;
         rep = await api.post("/reports/monthly/generate", { month: m, force_new_version: forceNew });
@@ -187,7 +199,7 @@ export async function renderReports(container, { param } = {}) {
           <strong>${escapeHtml(r.report_date)}</strong>
           <span class="badge ${r.status === "edited" ? "badge-primary" : ""}">v${r.version} · ${r.status}</span>
         </div>
-        <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">${escapeHtml(r.file_path)}${r.project_name ? ` · ${escapeHtml(r.project_name)}` : ""}</div>
+        <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px">${r.file_path.startsWith("reports/weekly/portfolio-") ? "跨项目 · " : ""}${escapeHtml(r.file_path)}${r.project_name ? ` · ${escapeHtml(r.project_name)}` : ""}</div>
       </div>`
       )
       .join("");
@@ -381,12 +393,20 @@ export async function renderReports(container, { param } = {}) {
         title: `${rep.type.toUpperCase()} · ${rep.report_date}`,
       });
     };
-    detail.querySelector("#rd-regen").onclick = () => {
+    detail.querySelector("#rd-regen").onclick = async function () {
+      if (rep.file_path.startsWith("reports/weekly/portfolio-")) {
+        try {
+          const fresh = await api.get("/reports/" + rep.id);
+          if (!this.isConnected || currentReport?.id !== rep.id) return;
+          if (!fresh.portfolio?.project_ids?.length) throw new Error("缺少项目来源，请在上方重新选择");
+          return generateReport(false, {start_date:fresh.start_date,end_date:fresh.end_date,...fresh.portfolio});
+        } catch (err) { showToast(err.message, "error"); return; }
+      }
       const overrides =
         rep.type === "daily"
           ? { date: rep.report_date }
           : rep.type === "weekly"
-            ? { start_date: rep.start_date, end_date: rep.end_date }
+            ? { start_date: rep.start_date, end_date: rep.end_date, ...rep.portfolio }
             : rep.type === "monthly"
               ? { month: rep.report_date.slice(0, 7) }
               : { project_id: rep.project_id };

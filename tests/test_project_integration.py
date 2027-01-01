@@ -506,3 +506,23 @@ def test_dashboard_scope(api):
     assert not sum(p["done"] for p in dashboard()["history"])
     api("problems","POST",project_id=pid,title="Issue")
     assert dashboard()["health"] == "attention"
+
+
+def test_portfolio(api,client):
+    a,b,c = [api("projects","POST",name=x)["id"] for x in ["One","Two","Hidden"]]
+    for pid,day in ((a,1),(b,3),(a,4),(c,4)):
+        api("records","POST",title="Sample",content="NotInSummary",project_id=pid,record_date=f"2026-10-0{day}")
+    path = "reports/portfolio/generate"
+    period = dict(start_date="2026-10-03",end_date="2026-10-04")
+    args = dict(**period,project_ids=[b,a],template="detail")
+    normal = api("reports/weekly/generate","POST",**period)
+    report = api(path,"POST",**args)
+    assert "工作记录 2（上期 1，变化 +1）" in report["content"]
+    assert report["content"].count("Sample")==3 and "Hidden" not in report["content"] and "NotInSummary" not in report["content"]
+    url = "reports/"+report["id"]
+    assert api(url+"/sources")["total"]==5 and api(url)["portfolio"]["project_ids"]==sorted([a,b])
+    assert api(path,"POST",**{**args,"project_ids":[a,b]})["version"]==2
+    brief = api(path,"POST",**{**args,"template":"brief"})
+    assert len({report["id"],brief["id"],normal["id"]})==3 and "Sample" not in brief["content"]
+    for ids in ([],[a,a],["missing"]):
+        assert client.post("/api/v1/"+path,json={**args,"project_ids":ids}).status_code in (404,422)

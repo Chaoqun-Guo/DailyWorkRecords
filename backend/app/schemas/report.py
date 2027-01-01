@@ -40,3 +40,18 @@ class ReportUpdateRequest(BaseModel):
 class ReportPolishRequest(BaseModel):
     style: ReportPolishStyle = "concise"
     instructions: str = Field(default="", max_length=500)
+
+
+class PortfolioRequest(_ReportPeriod):
+    start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    project_ids: list[str] = Field(min_length=1, max_length=30)
+    template: Literal["brief", "detail"]
+    force_new_version: bool = False
+
+    @field_validator("project_ids")
+    @classmethod
+    def distinct(cls, ids):
+        if len(set(ids)) != len(ids) or not all(ids):
+            raise ValueError("项目选择必须有效且不重复")
+        return sorted(ids)
