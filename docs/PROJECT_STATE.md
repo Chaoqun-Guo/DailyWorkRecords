@@ -90,7 +90,7 @@
 |T-074|R-03|ENHANCEMENT|P1|增强项目依赖预警、记录进展、插件追踪和阶段报告，第三轮集成审计|项目计划与事件总线|预警和建议可解释，记录和插件可追溯，阶段报告与项目口径一致，隔离核验跨项目和异常|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-074.json|瞬时事件不替代历史|本项停止，等待新授权|release|
 |T-075|R-03|ENHANCEMENT|P1|项目工作分解与关键路径|项目计划和前置关系|可编辑层次与工期，识别环和阻塞，显示关键路径和预测|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-075.json|估算非承诺|本项停止，等待新授权|release|
 |T-076|R-02|ENHANCEMENT|P1|工作记录关联推荐|当前项目有效条目|按内容推荐任务问题知识，手动采纳，回读链接|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/record_matches.py|tests/test_project_integration.py|T-076.json|相似度不代表正确性|本项停止，等待新授权|release|
-|T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|NONE|结果不明禁止重放|按序实施和验证|release|
+|T-077|R-09|ENHANCEMENT|P1|流水线执行历史与失败重试|插件事件和生命周期|保存脱敏历史，追踪产物，安全重试防重放|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|plugins/workflow-pipelines/backend/entry.py|tests/test_project_integration.py|T-077.json|结果不明禁止重放|本项停止，等待新授权|release|
 |T-078|R-03|ENHANCEMENT|P2|项目驾驶舱|项目进展和变化|可解释健康度、趋势和风险分布，能定位项目|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/projects.js|tests/test_project_integration.py|NONE|历史窗口有限|按序实施和验证|release|
 |T-079|R-04|ENHANCEMENT|P2|跨项目报告与阶段对比|项目与报告|汇总所选项目，选择模板，比较阶段，保存回读|PENDING|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/pages/reports.js|tests/test_project_integration.py|NONE|人工复核共享范围|按序实施和验证|release|
 |T-080|R-08|ENHANCEMENT|P2|全局数据治理预览|关联和完整性|检测孤立数据与异常关联，提供无写入处置预览|PENDING|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/integrity_service.py|tests/test_project_integration.py|NONE|预览不修改数据|按序实施和验证|release|

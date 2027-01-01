@@ -1,0 +1,83 @@
+{
+  "task": "T-077",
+  "requirement": "R-09",
+  "criterion": "保存脱敏历史，追踪产物，安全重试防重放",
+  "implementation": "plugins/workflow-pipelines/backend/entry.py",
+  "test": "tests/test_project_integration.py",
+  "run": {
+    "task": "T-077",
+    "time": "2027-01-01T05:54:26+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-077"
+    ],
+    "contract": "a3b70735671efdb95bbe613f2ab64ff700b0bc9ef0ee63bdad90367c904be2ba",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-077",
+    "fingerprint": "e25f40be36e4100ce1cdbf6cdeaf7494cefdc460b4981987cdbfa3264ba3a3e2",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "557 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "81e06dab2f54554c1225f5c1ab85b89afabcbb75",
+  "documentation": [
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md",
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md"
+  ],
+  "boundary": "未执行 11 项实机 system/e2e，未使用真实服务、异地存储或生产写入。部署只读检查另见项目状态。",
+  "review": "独立检查写入前预留、跨进程锁失败分类、来源和规则指纹、单动作重试、敏感字段过滤。未知结果或意外中断不重放。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-077",
+      "exit": 0,
+      "result": "557 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "隔离构建范围与本机回环、冲突保护、加密传输及恢复验真通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t077-c20cdfee .",
+      "exit": 0,
+      "result": "白名单隔离副本 sha256:681fe52b5a303b59b6353395ff960b7649f32a580ea999102d385432bb1460c7"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_project_integration.py tests/test_project_filters.py::test_all_task_views_respect_project tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "无外网无挂载 Linux Python 3.11，matched 323，28 passed, 1 warning in 29.99s"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_project_integration.py::test_pipeline_ledger tests/test_phase4_platform_upgrades.py tests/test_plugin_sdk_integration.py tests/test_business_loops.py::test_business_browser",
+      "exit": 0,
+      "result": "16 passed，含锁冲突、重复拒绝、规则变化、部分提交及浏览器历史入口"
+    }
+  ],
+  "gates": {
+    "G01": "PASS 保存脱敏历史，追踪产物，安全重试防重放",
+    "G02": "PASS 流水线执行记录持久化，锁占用时独立受控重试，单次消费。",
+    "G03": "PASS 沿用既有服务、插件接口和单进程边界",
+    "G04": "PASS 核对页面字段、路由、数据类型与错误反馈",
+    "G05": "PASS 16 passed，含锁冲突、重复拒绝、规则变化、部分提交及浏览器历史入口",
+    "G06": "PASS 隔离验证读回，镜像测试含备份和恢复",
+    "G07": "PASS 定向覆盖边界和失败处理",
+    "G08": "PASS 检查实体标识、引用和删除可见性，未改变库结构",
+    "G09": "PASS 回环合成数据，认证路由，差异敏感项核查",
+    "G10": "PASS 独立检查读写竞争及失效状态，沿用互斥与事务",
+    "G11": "PASS 完整门禁实际执行，零跳过",
+    "G12": "PASS 隔离浏览器及镜像集成验证",
+    "G13": "PASS 原有回归通过且源码无漂移",
+    "G14": "PASS 独立检查写入前预留、跨进程锁失败分类、来源和规则指纹、单动作重试、敏感字段过滤。未知结果或意外中断不重放。",
+    "G15": "PASS 已修订需求、架构和手册，trace 核查",
+    "G16": "PASS 当前提交与运行回执绑定",
+    "G17": "PASS 核对差异、排除私有数据，仅提交本任务范围",
+    "G18": "PASS 候选验收，用户与部署状态分别登记"
+  }
+}
