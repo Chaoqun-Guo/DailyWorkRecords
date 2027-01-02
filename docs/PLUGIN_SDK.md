@@ -344,3 +344,10 @@ POST /reports/portfolio/generate 传 start_date、end_date、project_ids 和 tem
 progress.links 的 left、right 是实体端点，forward 和 reverse 列出各方向的依据。workload 按日升序返回 14 个点，含 records、completed、resolved、reopened。治理预览 plans 只提供待核对的项目 id、name 和失效项 count，null 表示原件需人工核查。
 
 GET /plugins/workflow-pipelines/events 每项返回 topic、source、emitted_at、subscriber_count、failed 插件 ID 列表及 outcomes 的 plugin_id 和 ok。原来的 payload_keys、订阅返回值与错误原文不再回传。请改用状态及插件 ID 排查，不能根据事件状态自动广播。
+
+### 负载、记录建议和恢复核对接口
+
+- `GET /projects/{id}/progress` 中 `schedule.starts` 和 `deadlines` 按任务 ID 给出预计起止日期。`load` 为 `{start,end,count}` 数组，区间内并行任务相同，空闲区间省略。
+- 记录详情的 `suggested_type` 和 `GET /records/{id}/suggestions` 的 `classification` 可为空。非空时仅向原建议路径 POST 服务端返回的 `kind`、`id`、`title` 和本次 `revision`，例如 `kind=classification`、`id=meeting`。409 时重新读建议，不重放写入。`review` 返回记录标识、日期、标题与原因，不含其他记录正文。
+- 管理员清单的 `affected_plugins` 包含间接使用者并排除自身。已知装载失败的提供方会阻止后续依赖方在本轮启动或重装注册。缺失声明目标、版本告警及循环沿用兼容策略。订阅器收到独立数据副本，抛出异常或 SystemExit 计为失败，不回滚已完成的业务动作。插件仍是进程内可信代码。
+- `GET /backup/inspection` 可能附带 `archive`，其中 `drill` 取 matched、pending、failed、changed 或 unknown。只有 matched 表示巡检时该密文与有效演练匹配。`POST /backup/system-archives/{filename}/rehearse?expected_sha256=…` 可传验真返回的 64 位小写十六进制摘要，格式错误返回 422，摘要不符返回 409。旧调用仍可省略，网页始终传入。

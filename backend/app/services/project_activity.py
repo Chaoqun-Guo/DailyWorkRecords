@@ -218,7 +218,22 @@ def schedule(plan, tasks, today):
         end = start + timedelta(days=span - 1)
     deadlines = {k: str(start + timedelta(days=n-1)) for k, n in finish.items()
                  if n - 1 <= (date.max - start).days}
-    return dict(deadlines=deadlines, tree=tree, start=str(start), incomplete=incomplete, critical=[k for k in finish if k in critical],
+    # Inclusive calendar-day estimates. Never expand long ranges into daily arrays.
+    starts = {k: str(start + timedelta(days=finish[k] - plan.durations[k])) for k in deadlines}
+    changes = defaultdict(int)
+    for k, end_day in deadlines.items():
+        changes[date.fromisoformat(starts[k]).toordinal()] += 1
+        changes[date.fromisoformat(end_day).toordinal() + 1] -= 1
+    load = []
+    count = 0
+    previous = None
+    for point, delta in sorted(changes.items()):
+        if count:
+            load.append(dict(start=str(date.fromordinal(previous)), end=str(date.fromordinal(point - 1)),
+                             count=count))
+        count += delta
+        previous = point
+    return dict(starts=starts, load=load, deadlines=deadlines, tree=tree, start=str(start), incomplete=incomplete, critical=[k for k in finish if k in critical],
                 days=None if incomplete else span, end=str(end) if end else None,
                 variance=(end - date.fromisoformat(plan.end)).days if end and plan.end else None)
 

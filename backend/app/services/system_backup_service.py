@@ -916,7 +916,7 @@ class SystemBackupService:
             blob = target.read_bytes()
             digest = _sha256_bytes(blob)
             if expected_digest is not None and digest != expected_digest:
-                raise AppError("E-4009", "恢复点摘要与初始化记录不符", 409)
+                raise AppError("E-4009", "恢复点摘要与预期不符，请核对来源后重新验真", 409)
             temp_root = Path(tempfile.gettempdir()).resolve()
             if any(temp_root.is_relative_to(path) for path in (
                 self.settings.root_path, self.settings.data_path, self.settings.plugins_path

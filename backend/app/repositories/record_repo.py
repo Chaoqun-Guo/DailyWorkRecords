@@ -84,6 +84,26 @@ class RecordRepo:
         conn.execute("DELETE FROM records_fts WHERE id = ?", (record_id,))
 
     @staticmethod
+    def page_relations(conn, ids):
+        """Batch metadata without multiplying tag rows by attachment rows."""
+        from collections import defaultdict
+
+        tags, attachments = defaultdict(list), defaultdict(list)
+        for start in range(0, len(ids), 400):
+            keys = ids[start:start + 400]
+            markers = ",".join("?" for _ in keys)
+            for key, name in conn.execute(
+                "SELECT rt.record_id, t.name FROM record_tags rt JOIN tags t ON t.id=rt.tag_id "
+                f"WHERE rt.record_id IN ({markers}) ORDER BY rt.record_id, t.name", keys
+            ):
+                tags[key].append(name)
+            for item in conn.execute(
+                f"SELECT * FROM attachments WHERE record_id IN ({markers}) ORDER BY record_id, created_at", keys
+            ):
+                attachments[item["record_id"]].append(dict(item))
+        return tags, attachments
+
+    @staticmethod
     def list_records(
         conn: sqlite3.Connection,
         status: str | None = None,
@@ -157,7 +177,7 @@ class RecordRepo:
             FROM records r
             LEFT JOIN projects p ON p.id = r.project_id AND p.is_deleted = 0
             WHERE {where_sql}
-            ORDER BY {order_by}
+            ORDER BY {order_by}, r.id DESC
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],

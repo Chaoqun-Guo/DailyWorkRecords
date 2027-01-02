@@ -187,6 +187,7 @@ function systemArchiveRows(result) {
 }
 
 function bindSystemArchives(container) {
+  const verifiedDigests = new Map();
   const panel = container.querySelector("#system-archives");
   const rows = panel.querySelector("[data-system-list]");
   const status = panel.querySelector("[role=status]");
@@ -214,10 +215,18 @@ function bindSystemArchives(container) {
       const base = systemArchivesPath + "/" + encodeURIComponent(filename);
       if (btn.dataset.rehearseSystem) {
         status.textContent = "正在临时目录恢复并核对文件、数据库和索引…";
-        const drill = await api.post(base + "/rehearse");
-        if (!drill?.verified || !drill.isolated || drill.restored_counts?.db !== 1) throw new Error("演练未确认通过");
+        let digest = verifiedDigests.get(filename);
+        if (!digest) {
+          const check = await api.post(base + "/verify");
+          if (!check.valid || check.db_integrity !== "ok" || !check.sha256) throw new Error("请先核对备份");
+          digest = check.sha256;
+          verifiedDigests.set(filename, digest);
+        }
+        if (!panel.isConnected) return;
+        const drill = await api.post(base + "/rehearse?expected_sha256=" + encodeURIComponent(digest));
+        if (!drill?.verified || drill.sha256 !== digest || !drill.isolated || drill.restored_counts?.db !== 1) throw new Error("演练未确认通过");
         const counts = drill.restored_counts;
-        status.textContent = `${filename} 隔离恢复演练通过。正文与附件等 ${counts.worklog} 个文件，插件数据 ${counts.plugins_data} 个文件。未覆盖现用业务数据，外部服务未验证。`;
+        status.textContent = `${filename} 隔离恢复演练通过。正文与附件等 ${counts.worklog} 个文件，插件数据 ${counts.plugins_data} 个文件。未覆盖现用业务数据，外部服务未验证。请重新巡检更新快照。`;
         return;
       }
       const verified = await api.post(base + "/verify");
@@ -225,6 +234,7 @@ function bindSystemArchives(container) {
         throw new Error("系统包完整性检查未通过");
       }
       if (!panel.isConnected) return;
+      verifiedDigests.set(filename, verified.sha256);
       if (btn.dataset.downloadSystem) {
         if (!globalThis.crypto?.subtle) throw new Error("请通过 HTTPS 或 localhost 访问以校验下载摘要");
         const { blob } = await api.download(base + "/download");
@@ -950,6 +960,7 @@ function renderPluginsSection(pluginsRes, prefsRes = { pinned: [], hidden: [] })
                 · 作业 ${escapeHtml(p.health.job || "无")} ${escapeHtml(p.health.last_run || "")}
                 · 最近事件 ${p.health.event_ok == null ? "暂无" : p.health.event_ok ? "成功" : "失败"}
                 ${p.depends_on?.length ? `<div>依赖 · ${escapeHtml(p.depends_on.join("、"))}</div>` : ""}
+                ${p.affected_plugins?.length ? `<div>停用影响（含间接依赖） · ${escapeHtml(p.affected_plugins.join("、"))}</div>` : ""}
                 ${p.required_by?.length ? `<div>被依赖 · ${escapeHtml(p.required_by.join("、"))}</div>` : ""}
                 ${p.health.issues.map(msg => `<div style="color:var(--color-danger)">${escapeHtml(msg)}</div>`).join("")}
               </div>` : ""}
@@ -1299,7 +1310,7 @@ export async function renderSettings(container, { query } = {}) {
         <p class="settings-row-meta">按系统时区每天 04:00 后检查原库、文件和索引，并解密验真最新系统包。期间暂停写入，请预留内存和临时空间。仅在站内提醒。</p>
         <button class="btn btn-sm" id="inspect-policy" disabled>读取计划中</button>
         <button class="btn btn-sm" id="inspect-now">立即巡检</button>
-        <p id="inspect-result" role="status"></p>
+        <p id="inspect-result" role="status" style="overflow-wrap:anywhere"></p>
         <button class="btn btn-sm" id="inspect-cost">查看查询与资源</button>
         <div id="inspect-metrics" role="status"></div>
       </section>
@@ -1882,7 +1893,12 @@ export async function renderSettings(container, { query } = {}) {
         policy.dataset.enabled = String(data.enabled);
         policy.textContent = data.enabled ? "停用每日巡检" : "启用每日巡检";
         result.textContent = (data.time ? "最近巡检 " + data.time : "尚无巡检结果") +
-          (data.alerts.length ? " · " + data.alerts.join(" · ") : data.time ? " · 检查通过" : "");
+          (data.alerts.length ? " · " + data.alerts.join(" · ") : data.time ? " · 一致性及验真通过" : "");
+        if (data.archive) {
+          const labels = {matched:"隔离演练摘要一致", pending:"尚无匹配演练，请在下方选择对应包演练",
+            failed:"演练失败", changed:"演练摘要失效", unknown:"演练记录不可用"};
+          result.textContent += " · 巡检时最新包 " + data.archive.filename + " · " + labels[data.archive.drill];
+        }
         policy.disabled = false;
       } catch (err) {
         policy.textContent = "请刷新核对";
@@ -2418,8 +2434,8 @@ export async function renderSettings(container, { query } = {}) {
         const plg = pluginsMap.get(btn.dataset.togglePlugin);
         if (!plg) return;
         const action = plg.enabled ? "disable" : "enable";
-        if (plg.enabled && plg.required_by?.length &&
-            !window.confirm("停用可能影响 " + plg.required_by.join("、") + "。确认停用？")) return;
+        if (plg.enabled && (plg.affected_plugins ?? plg.required_by)?.length &&
+            !window.confirm("停用可能影响 " + (plg.affected_plugins ?? plg.required_by).join("、") + "。确认停用？")) return;
         if (!plg.enabled && plg.health?.compatible === false &&
             !window.confirm("依赖或版本检查未通过，仍要启用？")) return;
         try {
@@ -2464,7 +2480,7 @@ export async function renderSettings(container, { query } = {}) {
           title: `卸载插件：${pname}`,
           bodyHtml: `
             <p style="margin:0 0 10px">
-              ${pinfo?.required_by?.length ? `卸载可能影响 ${escapeHtml(pinfo.required_by.join("、"))}。` : ""}
+              ${(pinfo?.affected_plugins ?? pinfo?.required_by)?.length ? `卸载可能影响 ${escapeHtml((pinfo.affected_plugins ?? pinfo.required_by).join("、"))}。` : ""}
               确定要卸载${isCustom ? "自定义" : "内置"}插件 <strong>${escapeHtml(pname)}</strong> (<code>${escapeHtml(pid)}</code>) 吗？
             </p>
             <p style="font-size:12px;color:var(--color-text-muted);margin:0 0 12px">

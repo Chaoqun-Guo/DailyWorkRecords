@@ -73,7 +73,7 @@ class RecordBatchRequest(BaseModel):
 
 
 class SuggestedLink(BaseModel):
-    kind: Literal["knowledge", "task", "problem"]
+    kind: Literal["knowledge", "task", "problem", "classification"]
     id: str
     revision: str
     title: str

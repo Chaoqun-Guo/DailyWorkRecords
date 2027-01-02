@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import importlib.util
 import inspect
 import ipaddress
@@ -1095,6 +1096,7 @@ class PluginManager:
         self._event_logs: list[dict[str, Any]] = []
         self._event_depth = ContextVar("dwr_event_depth", default=0)
         self._mounted_plugin_ids: set[str] = set()
+        self._mount_errors: dict[str, str] = {}
         self._frontend_route_registered = False
         self._im_bot_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
@@ -1169,9 +1171,9 @@ class PluginManager:
                 if not self.is_enabled(pid):
                     continue
                 try:
-                    res = fn(clean_topic, dict(payload or {}))
+                    res = fn(clean_topic, deepcopy(dict(payload or {})))
                     outcomes.append({"plugin_id": pid, "ok": True, "result": res})
-                except Exception as exc:
+                except (Exception, SystemExit) as exc:
                     logger.warning(
                         "Event subscriber error",
                         extra={"data": {"plugin": pid, "topic": clean_topic, "error": str(exc)}},
@@ -1232,7 +1234,7 @@ class PluginManager:
 
     def is_enabled(self, plugin_id: str) -> bool:
         entry = self._discovered.get(plugin_id)
-        if not entry or entry.get("load_error"):
+        if not entry or entry.get("load_error") or plugin_id in self._mount_errors:
             return False
         default_en = bool(entry["manifest"].get("default_enabled", True))
         try:
@@ -1362,6 +1364,7 @@ class PluginManager:
                 "source": "custom", "manifest": {"id": pid, "name": pid},
                 "load_error": "recovery_failed",
             }
+        self._mount_errors = {pid: msg for pid, msg in self._mount_errors.items() if pid in found}
         self._discovered = found
         return found
 
@@ -1483,6 +1486,7 @@ class PluginManager:
             self._remove_plugin_routes(self._app, plugin_id)
         self._routers.pop(plugin_id, None)
         self._mounted_plugin_ids.discard(plugin_id)
+        self._mount_errors.pop(plugin_id, None)
         self._scheduled_jobs = [job for job in self._scheduled_jobs if job["plugin_id"] != plugin_id]
         for topic, subscribers in list(self._event_subscribers.items()):
             subscribers.pop(plugin_id, None)
@@ -1546,6 +1550,24 @@ class PluginManager:
                 self._route_objects[plugin_id] = [r for r in routes if id(r) not in before]
                 self._app.openapi_schema = None
 
+    def _assemble_one(self, pid, entry):
+        # Keep legacy missing/version diagnostics. A known failed provider is unsafe to call.
+        blocked = [dep for dep in self._dependencies(entry)
+                   if dep in self._mount_errors or self._discovered.get(dep, {}).get("load_error")]
+        if blocked:
+            self._mount_errors[pid] = "依赖装载失败，已隔离 " + "、".join(blocked)
+            return False
+        self._mount_errors.pop(pid, None)
+        try:
+            self.mount_single_plugin(pid)
+            return pid in self._mounted_plugin_ids
+        except (Exception, SystemExit) as exc:
+            self.unload(pid)
+            self._mount_errors[pid] = type(exc).__name__
+            self._discovered[pid] = entry
+            logger.error("Plugin assembly failed: %s %s", pid, type(exc).__name__)
+            return False
+
     def reset_runtime(self, *, data_ids: set[str], reload_all: bool) -> None:
         """Reload only selected callbacks unless global settings also changed."""
         previous = self._mounted_plugin_ids.copy()
@@ -1569,14 +1591,7 @@ class PluginManager:
         for pid, entry in self._assembly():
             if pid not in reload_ids and not (reload_all and entry["source"] == "builtin"):
                 continue
-            try:
-                self.mount_single_plugin(pid)
-                if pid not in self._mounted_plugin_ids:
-                    failed.append(pid)
-            except (Exception, SystemExit) as exc:
-                self.unload(pid)
-                entry["load_error"] = type(exc).__name__
-                self._discovered[pid] = entry
+            if not self._assemble_one(pid, entry):
                 failed.append(pid)
         for job in self._scheduled_jobs:
             if not reload_all and job["plugin_id"] not in data_ids:
@@ -1597,13 +1612,7 @@ class PluginManager:
                     continue
                 if entry.get("load_error") or pid in self._mounted_plugin_ids:
                     continue
-                try:
-                    self.mount_single_plugin(pid)
-                except (Exception, SystemExit) as exc:
-                    self.unload(pid)
-                    logger.error("Plugin startup failed: %s %s", pid, type(exc).__name__)
-                    entry["load_error"] = type(exc).__name__
-                    self._discovered[pid] = entry
+                self._assemble_one(pid, entry)
 
             for transaction in pending.values():
                 transaction.freeze()
@@ -2016,7 +2025,7 @@ class PluginManager:
         manifest = entry["manifest"]
         fe = manifest.get("frontend") or {}
         mounted = plugin_id in self._mounted_plugin_ids
-        error = entry.get("load_error")
+        error = entry.get("load_error") or self._mount_errors.get(plugin_id)
         if self._app is not None and not mounted and not error:
             error = "插件未挂载，请检查装载结果"
         has_error = bool(error)
@@ -2070,6 +2079,14 @@ class PluginManager:
             info["order_index"] = idx
             info["depends_on"] = list(self._dependencies(self._discovered[pid]))
             info["required_by"] = consumers.get(pid, [])
+            pending = list(info["required_by"])
+            seen = {pid}
+            while pending:
+                target = pending.pop()
+                if target not in seen:
+                    seen.add(target)
+                    pending.extend(consumers.get(target, ()))
+            info["affected_plugins"] = sorted(seen - {pid})
             out.append(info)
         return out
 

@@ -243,8 +243,11 @@ def create_system_archive(
 
 
 @router.post("/system-archives/{filename}/rehearse")
-def rehearse_archive(filename: str, request: Request, db: Database = Depends(get_db)) -> dict[str, Any]:
-    return ok_response(_svc(request, db).run_drill(filename))
+def rehearse_archive(
+    filename: str, request: Request, db: Database = Depends(get_db),
+    expected_sha256: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+) -> dict[str, Any]:
+    return ok_response(_svc(request, db).run_drill(filename, expected_sha256))
 
 
 @router.post("/system-archives/{filename:path}/verify")

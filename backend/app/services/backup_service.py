@@ -920,14 +920,14 @@ class BackupService:
         with self.db.read_conn() as conn:
             return self._drills(conn)
 
-    def run_drill(self, filename):
+    def run_drill(self, filename, expected_sha256=None):
         from app.services.system_backup_service import SYSTEM_ARCHIVE_NAME_RE, SystemBackupService
 
         if not SYSTEM_ARCHIVE_NAME_RE.fullmatch(filename):
             raise AppError("E-2001", "找不到对应的加密恢复点", 404)
         result = None
         try:
-            result = SystemBackupService(self.db, self.settings).rehearse(filename)
+            result = SystemBackupService(self.db, self.settings).rehearse(filename, expected_sha256)
             return result
         finally:
             ts = now_iso(self.settings.tz)

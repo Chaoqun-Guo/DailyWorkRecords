@@ -145,6 +145,72 @@ function eventList(events) {
   }), "近期未找到本项目事件");
 }
 
+function gantt(box, {tasks, as_of:today, schedule}, byId, waiting) {
+  const critical = new Set(schedule.critical);
+  const active = tasks.filter(t => ["todo", "doing"].includes(t.status));
+  const planned = active.filter(t => schedule.starts[t.id]);
+  const peak = schedule.load.reduce((max, slot) => Math.max(max, slot.count), 0);
+  box.innerHTML = `<p>已排期 ${planned.length}/${active.length} · 峰值并行 ${peak} 项 · 未计入 ${active.length-planned.length} 项</p>
+    <p>按本项目未完成任务的剩余工期与前置关系估算，含周末。缺估时、前置未排定或日期超界的任务不计入负载。仅供安排，不修改计划。</p>
+    <label>并行上限 <input class="input" type="number" min="1" step="1" value="1" style="width:6em" id="gantt-limit"></label>
+    <label>时间轴 <select id="gantt-mode" class="select" style="width:auto"><option value="due">创建至截止</option>
+    <option value="forecast">预计工期</option><option value="critical">关键任务</option></select></label>
+    <div id="gantt-over" role="status"></div><div id="gantt-bars"></div>`;
+  const mode = box.querySelector("#gantt-mode");
+  const limit = box.querySelector("#gantt-limit");
+  const over = box.querySelector("#gantt-over");
+  const bars = box.querySelector("#gantt-bars");
+  function update() {
+    const n = limit.valueAsNumber;
+    if (!Number.isSafeInteger(n) || n < 1) {
+      over.textContent = "请输入正整数";
+      return draw();
+    }
+    const busy = schedule.load.filter(slot => slot.count > n);
+    over.innerHTML = busy.length ? `<label>超载时段 <select class="select" id="gantt-slot">
+      <option value="">查看全部任务</option>${busy.map((slot,i) =>
+        `<option value="${i}">${slot.start} 至 ${slot.end} · ${slot.count} 项</option>`).join("")}</select></label>` :
+      (peak ? "已排期范围内没有超载" : "尚无可分析的排期");
+    const select = over.querySelector("select");
+    if (select) select.onchange = () => {
+      if (select.value) mode.value = "forecast";
+      draw(busy[select.value]);
+    };
+    draw();
+  }
+  function draw(slot) {
+    const forecast = mode.value !== "due";
+    const spans = (forecast ? planned : tasks).map(t => {
+      const end = Date.parse(forecast ? schedule.deadlines[t.id] : t.due);
+      const start = Date.parse(forecast ? schedule.starts[t.id] : t.created);
+      return {t, start:Math.min(start,end), end};
+    }).filter(({t,start,end}) => Number.isFinite(start) && Number.isFinite(end) &&
+      (forecast || new Date(end).toISOString().slice(0,10) === t.due) &&
+      (mode.value !== "critical" || critical.has(t.id)) &&
+      (!slot || (schedule.starts[t.id] <= slot.end && schedule.deadlines[t.id] >= slot.start)));
+    const first = spans.reduce((a,b) => Math.min(a,b.start), Infinity);
+    const last = spans.reduce((a,b) => Math.max(a,b.end), -Infinity);
+    const width = last - first + 86400000;
+    bars.innerHTML = `    ${spans.length ? `<div class="gantt-axis"><span>${new Date(first).toISOString().slice(0,10)}</span><span>${new Date(last).toISOString().slice(0,10)}</span></div>` : ""}
+    ${rows(spans.sort((a,b) => a.end-b.end).map(({t,start,end}) => {
+      const state = waiting.has(t.id) ? "waiting" : t.status;
+      const names = {waiting:"等待前置",todo:"待办",doing:"进行中",done:"已完成",cancelled:"已取消"};
+      const parent = byId.get(t.predecessor);
+      const after = t.blocks.map(id => link("tasks",id,byId.get(id).title));
+      const marker = (Date.parse(today)-first)/width;
+      return `${link("tasks",t.id,t.title)} · ${esc(names[state] || state)} · ${forecast ? schedule.starts[t.id]+" 至 "+schedule.deadlines[t.id] : esc(t.due)}
+        ${parent ? " · 前置 " + link("tasks",parent.id,parent.title) : ""}
+        ${after.length ? " · 影响 " + after.join("、") : ""}
+        <span class="gantt-track"><span class="gantt-span" data-state="${esc(state)}"
+          style="left:${100*(start-first)/width}%;width:${100*(end-start+86400000)/width}%"></span>
+          ${marker >= 0 && marker < 1 ? `<i title="今天" style="left:${100*marker}%"></i>` : ""}</span>`;
+    }),"当前范围暂无任务，请核对截止日、估时和前置关系")}
+`;
+  }
+  mode.onchange = limit.oninput = update;
+  update();
+}
+
 function renderPlan(el, project, data, timeline, reload) {
   const { milestones } = data;
   // Preserve the original optimistic-lock token, including broken links pending confirmation.
@@ -173,13 +239,6 @@ function renderPlan(el, project, data, timeline, reload) {
     if (e.before === "done") count[1]++;
     if (count[0] || count[1]) trend.set(day, count);
   }
-  const spans = dated.map(t => {
-    const end = Date.parse(t.due);
-    return { t, start: Math.min(Date.parse(t.created), end), end };
-  }).filter(x => Number.isFinite(x.start) && Number.isFinite(x.end));
-  const first = spans.reduce((a,b) => Math.min(a,b.start), Infinity);
-  const last = spans.reduce((a,b) => Math.max(a,b.end), -Infinity);
-  const width = last - first + 86400000;
   const options = tasks.map(t => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("");
   el.innerHTML = `<div class="grid-2">
       <section class="card"><h3>目标与进度</h3><p>${esc(data.plan.goal || "尚未填写目标")}</p>
@@ -199,26 +258,11 @@ function renderPlan(el, project, data, timeline, reload) {
       <label>任务<select class="select" id="plan-next">${options}</select></label>
       <label>等待完成<select class="select" id="plan-before"><option value="">无前置任务</option>${options}</select></label>
       </div><button class="btn btn-sm" id="plan-save">保存依赖</button>` : "请先创建任务"}
-    <h3>甘特图 · 创建日至截止日</h3>
-    <div id="project-gantt">
-    ${spans.length ? `<div class="gantt-axis"><span>${new Date(first).toISOString().slice(0,10)}</span><span>${new Date(last).toISOString().slice(0,10)}</span></div>` : ""}
-    ${rows(spans.sort((a,b) => a.end-b.end).map(({t,start,end}) => {
-      const state = waiting.has(t.id) ? "waiting" : t.status;
-      const names = {waiting:"等待前置",todo:"待办",doing:"进行中",done:"已完成",cancelled:"已取消"};
-      const parent = byId.get(t.predecessor);
-      const after = t.blocks.map(id => link("tasks",id,byId.get(id).title));
-      const marker = (Date.parse(today)-first)/width;
-      return `${link("tasks",t.id,t.title)} · ${esc(names[state] || state)} · ${esc(t.due)}
-        ${parent ? " · 前置 " + link("tasks",parent.id,parent.title) : ""}
-        ${after.length ? " · 影响 " + after.join("、") : ""}
-        <span class="gantt-track"><span class="gantt-span" data-state="${esc(state)}"
-          style="left:${100*(start-first)/width}%;width:${100*(end-start+86400000)/width}%"></span>
-          ${marker >= 0 && marker < 1 ? `<i title="今天" style="left:${100*marker}%"></i>` : ""}</span>`;
-    }),"暂无带截止日的任务")}
-    </div>
+    <section class="card"><h3>甘特图与个人负载</h3><div id="project-gantt"></div></section>
     ${evidence(data)}
     <h3>日程 · 按目标日</h3>
     ${days.length ? '<label>月份（清空查看全部）<input type="month" class="input" id="plan-month"></label><div id="plan-dates"></div>' : "暂无已排期事项"}`;
+  gantt(el.querySelector("#project-gantt"), data, byId, waiting);
   if (days.length) calendar(el, days, today);
   renderPlanReview(el.querySelector("#plan-review"), project.id, data, byId, reload);
   if (!tasks.length) return;

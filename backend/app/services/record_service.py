@@ -87,24 +87,18 @@ class RecordService:
         with self.db.read_conn() as conn:
             tags = TagRepo.get_record_tag_names(conn, row["id"])
             attachments = AttachmentRepo.list_by_record(conn, row["id"])
-            backlinks = (
-                WikilinkRepo.get_backlinks(conn, "record", row["id"], row.get("title", ""))
-                if include_content
-                else []
-            )
-            outgoing_links = (
-                WikilinkRepo.get_outgoing_links(conn, "record", row["id"])
-                if include_content
-                else []
-            )
-            project_name = row.get("project_name")
-            if project_name is None and row.get("project_id"):
-                p = conn.execute(
+            backlinks = WikilinkRepo.get_backlinks(conn, "record", row["id"], row.get("title", "")) if include_content else []
+            outgoing = WikilinkRepo.get_outgoing_links(conn, "record", row["id"]) if include_content else []
+            if row.get("project_name") is None and row.get("project_id"):
+                project = conn.execute(
                     "SELECT name FROM projects WHERE id = ? AND is_deleted = 0",
                     (row["project_id"],),
                 ).fetchone()
-                project_name = p["name"] if p else None
+                row = {**row, "project_name": project["name"] if project else None}
+        return self._present_record(row, tags, attachments, include_content, backlinks, outgoing)
 
+    def _present_record(self, row, tags, attachments, include_content=False, backlinks=None, outgoing_links=None):
+        project_name = row.get("project_name")
         try:
             meta, body = self.md.read_entity(row["file_path"])
         except AppError:
@@ -133,7 +127,9 @@ class RecordService:
             "excerpt": body[:200],
         }
         if include_content:
+            from app.services.record_matches import classification
             data.update(conversion_detail(self.db, meta))
+            data["suggested_type"] = classification(row, (row["title"] or "") + " " + body[:20000])
             data["content"] = body
             data["urls"] = extract_urls(body)
             data["backlinks"] = backlinks
@@ -219,6 +215,7 @@ class RecordService:
         page_size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
         with self.db.read_conn() as conn:
+            conn.execute("BEGIN")
             rows, total = RecordRepo.list_records(
                 conn,
                 status=status,
@@ -234,7 +231,8 @@ class RecordService:
                 page=page,
                 page_size=page_size,
             )
-        items = [self._enrich_record(r, include_content=False) for r in rows]
+            tags, attachments = RecordRepo.page_relations(conn, [r["id"] for r in rows])
+        items = [self._present_record(r, tags[r["id"]], attachments[r["id"]]) for r in rows]
         return items, total
 
     def update_record(self, record_id: str, req: RecordUpdate) -> dict[str, Any]:

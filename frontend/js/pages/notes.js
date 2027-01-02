@@ -752,7 +752,7 @@ export async function renderNotes(container, { param, query }) {
           <input id="det-tags" class="input" style="flex:1;min-width:120px" value="${escapeHtml((rec.tags || []).join(", "))}" placeholder="标签，逗号分隔" />
         </div>
         <div id="det-editor-mount"></div>
-        <button id="det-suggest" class="btn btn-sm">按记录推荐关联</button>
+        <button id="det-suggest" class="btn btn-sm">分类、关联与复盘</button>
         <div id="det-matches" role="status"></div>
         <div style="margin-top:12px">
           <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:4px">文件: <code>${escapeHtml(rec.file_path)}</code></div>
@@ -812,6 +812,8 @@ export async function renderNotes(container, { param, query }) {
         if (detail.isConnected) {
           refreshRecLinksUI(rec);
           renderAttachments();
+          updateHint();
+          matches.replaceChildren();
         }
         await refreshLookups();
         loadList();
@@ -827,19 +829,24 @@ export async function renderNotes(container, { param, query }) {
 
       const suggest = detail.querySelector("#det-suggest");
       const matches = detail.querySelector("#det-matches");
+      function updateHint() {
+        suggest.textContent = rec.suggested_type ? "建议分类为" + rec.suggested_type.title + " · 查看分类、关联与复盘" : "分类、关联与复盘";
+      }
+      updateHint();
       const matchPath = "/records/" + id + "/suggestions";
       suggest.onclick = async () => {
         if (pendingMarkdownEditors(detail).length) return showToast("请先保存，再获取推荐", "warning");
         suggest.disabled = true;
         matches.textContent = "正在查找同项目标题…";
         try {
-          const {revision, items} = await api.get(matchPath);
+          const {revision, items, classification, review = []} = await api.get(matchPath);
+          if (classification) items.unshift(classification);
           if (!detail.isConnected) return;
           matches.textContent = items.length ? "仅点击采纳才会保存。知识链接将追加到正文。" :
             "暂无匹配项，请检查项目和已保存的内容。已有任务或问题不会被替换。";
           for (const {kind, id:target, title, matches:words} of items) {
             const line = document.createElement("p");
-            line.textContent = conversionNames[kind] + " · " + title + "（匹配 " + words.join("、") + "） ";
+            line.textContent = (kind === "classification" ? "建议分类" : conversionNames[kind]) + " · " + title + "（匹配 " + words.join("、") + "） ";
             const adopt = document.createElement("button");
             adopt.textContent = "采纳";
             adopt.className = "btn btn-sm";
@@ -849,13 +856,29 @@ export async function renderNotes(container, { param, query }) {
               detail.inert = true;
               try {
                 await api.post(matchPath, {revision, kind, title, id:target});
-                if (detail.isConnected) await loadDetail(id);
-                showToast("已关联", "success");
+                if (detail.isConnected) {
+                  await loadDetail(id);
+                  if (container.isConnected) loadList();
+                }
+                showToast(kind === "classification" ? "已更新分类" : "已关联", "success");
               } catch (err) { matches.textContent = err.message || "未能确认关联，请刷新核对"; }
               finally { detail.inert = false; }
             };
             line.append(adopt);
             matches.append(line);
+          }
+          if (review.length) {
+            const heading = document.createElement("strong");
+            heading.textContent = "同项目回顾 · 截至记录日，最近五条相关记录";
+            matches.append(heading);
+            for (const item of review) {
+              const line = document.createElement("p");
+              const link = document.createElement("a");
+              link.href = "#/notes/" + encodeURIComponent(item.id);
+              link.textContent = item.date + " · " + (item.title || "无标题");
+              line.append(link, " · " + item.reasons.join("、"));
+              matches.append(line);
+            }
           }
         } catch (err) { matches.textContent = err.message || "推荐读取失败，请重试"; }
         finally { suggest.disabled = false; }
