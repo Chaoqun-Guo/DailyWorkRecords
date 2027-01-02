@@ -1,0 +1,98 @@
+{
+  "task": "T-092",
+  "requirement": "R-07",
+  "criterion": "精确关联最新包与演练结果，异常告警、隔离恢复和重验",
+  "implementation": "backend/app/services/inspection.py",
+  "test": "tests/test_next.py",
+  "run": {
+    "task": "T-092",
+    "time": "2027-01-02T08:01:24+08:00",
+    "status": "PASS",
+    "kind": "release",
+    "exit": 0,
+    "group": [
+      "T-088",
+      "T-089",
+      "T-090",
+      "T-091",
+      "T-092"
+    ],
+    "contract": "8929fdd37f244113b36c3b4d64cbe6299aa2982e167587db163b76eddb09d24d",
+    "command": ".venv/bin/python -IB scripts/quality.py release --task T-088 --task T-089 --task T-090 --task T-091 --task T-092",
+    "fingerprint": "778e24b88b7a571737df48d999768ced035e23e732e47be67234238c1652d7e8",
+    "environment": {
+      "python": "3.15.3",
+      "os": "Darwin",
+      "arch": "arm64",
+      "packages": "35227c7cf09fe9713a67fc176f8185c397b0aefaa6a9892bc2bf88130bca4dc0"
+    },
+    "summary": "597 passed, 0 skipped, system/e2e live NOT_RUN"
+  },
+  "implementationCommit": "b08822c45fe58c5c77b13b095908e7a79131d3bf",
+  "documentation": [
+    "docs/REQUIREMENTS.md",
+    "docs/USER_GUIDE.md",
+    "docs/OPERATIONS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/PLUGIN_SDK.md"
+  ],
+  "boundary": "联合候选。生产仅部署后无损回查，另见项目状态。未访问真实第三方服务，未做异地验收。不替代异地灾备",
+  "review": "复核摘要与实际恢复字节，巡检只返回快照，未自动演练。",
+  "checks": [
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py release --task T-088 --task T-089 --task T-090 --task T-091 --task T-092",
+      "exit": 0,
+      "result": "597 passed, 0 skipped, system/e2e live NOT_RUN"
+    },
+    {
+      "command": ".venv/bin/python -IB scripts/quality.py test tests/test_next.py tests/test_business_loops.py::test_business_browser tests/test_records.py tests/test_workflows.py::test_drill_log tests/test_project_integration.py::test_record_matches",
+      "exit": 0,
+      "result": "19 passed，含 Chrome 业务链"
+    },
+    {
+      "command": "make context && make webdav",
+      "exit": 0,
+      "result": "同一隔离副本范围，WebDAV 合成回环、冲突与加密往返通过"
+    },
+    {
+      "command": "docker build --pull=false -f backend/Dockerfile -t dailyworkrecords-backend:t092-e68421eb . && docker build --pull=false -f docker/sync.Dockerfile -t dailyworkrecords-sync:t092-e68421eb .",
+      "exit": 0,
+      "result": "初次 --network=none 获取系统依赖失败 100，标准构建命中缓存。backend sha256:0712fbb5b82213d25708aa6fdbb15804229c644bfc591692dea5df19f3680e9e，sync sha256:9fbb43e6be64b2ee73e76c5b9c7bd67dff284efeecf11ae0e99d8d7f98e7f711，断网核对脚本和规则摘要、rclone 1.76.0"
+    },
+    {
+      "command": "python -m pip check && python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_next.py tests/test_project_integration.py tests/test_workbench.py tests/test_system_backup.py tests/test_notifications_reliability.py::test_full_migration_and_isolated_restore",
+      "exit": 0,
+      "result": "Linux arm64 Python 3.11 断网只读容器，324 文件摘要匹配，49 passed，含旧库迁移与恢复"
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/test_system_e2e_live.py --dwr-live-config=/tmp/isolated.env --dwr-live-writes",
+      "exit": 0,
+      "result": "临时无外网容器，合成数据、回环 WebDAV、HTTP 模型替身，11 passed"
+    },
+    {
+      "command": "python -Bu - <race.py && python -Bu - <journey.py && python -Bu compat.py",
+      "exit": 0,
+      "result": "分别在独立临时容器运行合成探针。101 项任务并发 409/200，重启两轮联动，653481f→候选→653481f 编辑→候选，计划、分类、巡检与严格一致性通过"
+    }
+  ],
+  "gates": {
+    "G01": "PASS F-210 精确关联最新包与演练结果，异常告警、隔离恢复和重验",
+    "G02": "PASS 最新包与较旧履历分离、同名替换失效、过期摘要拒绝、复验后恢复匹配、旧版读取。",
+    "G03": "PASS 沿用现有模块与单进程边界",
+    "G04": "PASS 接口响应及页面交互纳入集成回归",
+    "G05": "PASS test_inspection_exact_archive + tests/business.html",
+    "G06": "PASS 隔离写入与跨版本重启回读",
+    "G07": "PASS 定向检查无效输入、冲突或失败路径",
+    "G08": "PASS 文件、关联、严格一致性及恢复验证",
+    "G09": "PASS 隔离路径、鉴权、输出与差异审查",
+    "G10": "PASS 事务、回调与并发读写验证",
+    "G11": "PASS 联合回归零跳过",
+    "G12": "PASS 隔离容器与浏览器联动",
+    "G13": "PASS 完整回归、镜像摘要与插件集成通过",
+    "G14": "PASS 独立审查轮次。复核摘要与实际恢复字节，巡检只返回快照，未自动演练。",
+    "G15": "PASS 对应正文同提交，trace 通过",
+    "G16": "PASS 运行回执、指纹和实现提交可追溯",
+    "G17": "PASS 仅本任务组提交，可配套回退 653481f",
+    "G18": "PASS 候选验收与实际部署分开登记"
+  }
+}

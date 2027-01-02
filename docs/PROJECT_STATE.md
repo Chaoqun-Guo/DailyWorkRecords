@@ -101,10 +101,10 @@
 |T-085|R-03|ENHANCEMENT|P2|项目复盘工作量与趋势|记录日期和状态历史|比较近两周工作量与变化，标明统计范围并核对去重|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_activity.py|tests/test_project_integration.py|T-085.json|历史有保留上限|本项停止，等待新授权|release|
 |T-086|R-08|ENHANCEMENT|P2|治理异常定位与受控修复|项目计划和治理预览|按项目定位失效计划项，预览确认和复核后仅移除失效计划引用|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/project_service.py|tests/test_project_integration.py|T-086.json|其他异常只读，不自动修复|本项停止，等待新授权|release|
 |T-087|R-04|BUG|P1|修复上线前审查的七项缺陷并固化补充回归|F-193、F-194、F-196、F-198、F-201、F-203、F-204、F-205|保留草稿、拒绝旧写、基线容错、来源复核、周期回滚、代码区保护及部分成功计数，重验升级回退|CLOSED|NOT_REVIEWED|DEPLOYED|backend/app/services/report_service.py|tests/test_prelaunch.py|T-087.json|回退须配套镜像及插件，异地及外部验收独立|本项停止，等待新授权|release|
-|T-088|R-03|ENHANCEMENT|P2|交互甘特与个人负载|项目计划、前置及工期|两种时间轴，筛选关键任务，调整并行上限并定位超载日期和任务|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/components/project-panel.js|tests/test_next.py|NONE|未知工期与超界日期不估算|待联合回归与技术验收|release|
-|T-089|R-02|ENHANCEMENT|P2|工作记录分类与复盘|已保存记录、同项目标题|可解释分类经确认保存，关联推荐、相关记录回顾和过期保护|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_matches.py|tests/test_next.py|NONE|仅本地规则，不代用户改变收件箱流程|待联合回归与技术验收|release|
-|T-090|R-09|ENHANCEMENT|P2|插件依赖装配与故障隔离|现有 SDK 及装配序列|隔离故障依赖，保留独立插件，防止回调串改事件，诊断可查|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_next.py|NONE|可信同进程插件不具进程级沙箱|待联合回归与技术验收|release|
-|T-091|R-05|PERFORMANCE|P2|大数据量检索与推荐优化|隔离合成数据和前后对照|大样本跨模块查询和分页结果正确，限制候选内存并实测|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_matches.py|tests/test_next.py|NONE|合成负载不代表生产时延|待联合回归与技术验收|release|
-|T-092|R-07|ENHANCEMENT|P2|备份巡检与恢复演练联动|现有加密包和隔离演练|精确关联最新包与演练结果，异常告警、隔离恢复和重验|IMPLEMENTED_UNVERIFIED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/inspection.py|tests/test_next.py|NONE|不替代异地灾备|待联合回归与技术验收|release|
+|T-088|R-03|ENHANCEMENT|P2|交互甘特与个人负载|项目计划、前置及工期|两种时间轴，筛选关键任务，调整并行上限并定位超载日期和任务|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|frontend/js/components/project-panel.js|tests/test_next.py|T-088.json|未知工期与超界日期不估算|本项停止，等待新授权|release|
+|T-089|R-02|ENHANCEMENT|P2|工作记录分类与复盘|已保存记录、同项目标题|可解释分类经确认保存，关联推荐、相关记录回顾和过期保护|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_matches.py|tests/test_next.py|T-089.json|仅本地规则，不代用户改变收件箱流程|本项停止，等待新授权|release|
+|T-090|R-09|ENHANCEMENT|P2|插件依赖装配与故障隔离|现有 SDK 及装配序列|隔离故障依赖，保留独立插件，防止回调串改事件，诊断可查|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/plugins/manager.py|tests/test_next.py|T-090.json|可信同进程插件不具进程级沙箱|本项停止，等待新授权|release|
+|T-091|R-05|PERFORMANCE|P2|大数据量检索与推荐优化|隔离合成数据和前后对照|大样本跨模块查询和分页结果正确，限制候选内存并实测|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/record_matches.py|tests/test_next.py|T-091.json|合成负载不代表生产时延|本项停止，等待新授权|release|
+|T-092|R-07|ENHANCEMENT|P2|备份巡检与恢复演练联动|现有加密包和隔离演练|精确关联最新包与演练结果，异常告警、隔离恢复和重验|CLOSED|NOT_REVIEWED|NOT_DEPLOYED|backend/app/services/inspection.py|tests/test_next.py|T-092.json|不替代异地灾备|本项停止，等待新授权|release|
 
 历史索引以 `git show e98638b:docs/PROJECT_STATUS.md`、`git show e98638b:docs/01-audit/TECH_DEBT.md` 和该提交的 PRODUCT_BACKLOG 为线索。曾记载 WM1～5 离线 408 通过、11 实机排除。历史报告不能代替当前验证。已关闭行仅保留最近一组，按[流程](DEVELOPMENT.md)用 Git 和证据文件归档。最新测试按任务证据及检查点查看。
